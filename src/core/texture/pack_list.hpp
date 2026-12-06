@@ -19,8 +19,9 @@
 
 namespace mc::texture {
 
-// Where packs and import sources live on the card.
-inline constexpr char kPacksDir[] = "sdmc:/alpha/packs";
+// Where packs and import sources live on the card. Each port names it in
+// src/platform/port/port.cpp ("sdmc:/alpha/packs" on a 3DS or a Switch).
+extern const char kPacksDir[];
 
 // The 58 PNG names in a real a1.1.2 client jar, read out of it rather than
 // copied from a wiki. This is the single source of truth for the "n of 58"

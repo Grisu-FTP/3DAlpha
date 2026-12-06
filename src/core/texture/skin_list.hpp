@@ -40,7 +40,9 @@
 namespace mc::texture {
 
 // Where a player drops skins. Beside `packs/`, and named for what is in it.
-inline constexpr char kSkinsDir[] = "sdmc:/alpha/skins";
+// Each port names it in src/platform/port/port.cpp ("sdmc:/alpha/skins" on a
+// 3DS or a Switch).
+extern const char kSkinsDir[];
 
 // Where a row's image comes from.
 enum class SkinSource : u8 {

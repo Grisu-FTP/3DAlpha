@@ -37,9 +37,11 @@ namespace mc::net::ac {
 // `wiiUIdentityFor`: two people sharing a console are two identities, and one
 // key file between them would mean the second offering the first's key for a
 // row it does not own, which the server refuses. The platform layer builds the
-// name; this is the folder and the extension around it.
-inline constexpr char kIdentityKeyPath[] = "sdmc:/alpha/identity.key";
-inline constexpr char kIdentityKeyPrefix[] = "sdmc:/alpha/identity-";
+// name; this is the folder and the extension around it. The two paths are the
+// port's (src/platform/port/port.cpp: "sdmc:/alpha/identity.key" and
+// "sdmc:/alpha/identity-" on a 3DS or a Switch); the extension is core's.
+extern const char kIdentityKeyPath[];
+extern const char kIdentityKeyPrefix[];
 inline constexpr char kIdentityKeySuffix[] = ".key";
 
 // The check byte inside a 3DS friend code: `sha1(principalId as little-endian

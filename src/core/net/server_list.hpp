@@ -24,7 +24,9 @@
 
 namespace mc::net {
 
-inline constexpr char kServerListPath[] = "sdmc:/alpha/servers.txt";
+// Where the list lives: the port's, in src/platform/port/port.cpp
+// ("sdmc:/alpha/servers.txt" on a 3DS or a Switch).
+extern const char kServerListPath[];
 inline constexpr u16 kDefaultPort = 25565;
 
 // A friend-list screen name is ten UTF-16 units; this is the ceiling a name

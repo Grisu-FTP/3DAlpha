@@ -8,7 +8,7 @@ together. The summary is the first sentence of the file's header comment, so if 
 row here is unhelpful, the fix is in that comment. Line counts say where the
 weight is, not what is important.
 
-**25 directories, 305 modules, 165,128 lines.**
+**25 directories, 305 modules, 165,169 lines.**
 
 ## `src/core/audio/`
 
@@ -19,7 +19,7 @@ weight is, not what is important.
 | `effect_preload.{hpp,cpp}` | 141 | **The whole set of effect keys this port can make a noise about, in one place.** It exists because two callers have to agree on it and used to not. |
 | `music_ticker.{hpp,cpp}` | 133 | The countdown that decides when background music starts. |
 | `pcm_source.hpp` | 63 | "Give me the next N frames." The one thing the platform's mixer needs from anything that makes sound, and the reason ndsp never learns what Vorbis is. |
-| `resource_index.{hpp,cpp}` | 237 | What the player dropped in `alpha/resources/`, sorted into the three pools a1.1.2 keeps. a1.1.2 never shipped its sounds. |
+| `resource_index.{hpp,cpp}` | 238 | What the player dropped in `alpha/resources/`, sorted into the three pools a1.1.2 keeps. a1.1.2 never shipped its sounds. |
 | `sample.{hpp,cpp}` | 139 | A sound effect, decoded once and held whole in memory -- the other half of `PcmSource`, and deliberately not the same thing. |
 | `sample_stage.{hpp,cpp}` | 142 | **Where a decoded effect waits between the worker that decoded it and the main thread that hands it to the backend.** The boot used to decode every effect `preloadEffects` names -- 110 samples and 7 MB of PCM against a real resources folder -- on the audio worker and then *join* it, so the first menu waited for all of it: Tremor on an ARM11 plus an SD round trip per file, with a black top screen. |
 | `sound_engine.{hpp,cpp}` | 812 | a1.1.2's SoundManager, above the output seam: it owns the pools, the music counter and the volumes, and it is the one thing the game's frame loop talks to about sound. |
@@ -161,7 +161,7 @@ weight is, not what is important.
 | Module | Lines | What it is |
 |---|--:|---|
 | `ac_client.{hpp,cpp}` | 941 | The console's side of AlphaComputer: logging in, staying logged in, opening a session, finding one, and the two account errands the Profile screen runs. |
-| `ac_identity.{hpp,cpp}` | 431 | Who this console is to AlphaComputer, and the one secret it keeps. |
+| `ac_identity.{hpp,cpp}` | 433 | Who this console is to AlphaComputer, and the one secret it keeps. |
 | `ac_link.{hpp,cpp}` | 700 | One socket, three kinds of traffic, and the thing that sorts them out. |
 | `ac_wire.{hpp,cpp}` | 804 | The control protocol a console speaks to AlphaComputer, the rendezvous server that introduces two consoles so that neither has to forward a port. |
 | `chunk_payload.{hpp,cpp}` | 363 | Map Chunk (0x33) payloads: inflating them, writing them into columns, and making them, the last for tests and the host harness. |
@@ -175,7 +175,7 @@ weight is, not what is important.
 | `pending_edits.{hpp,cpp}` | 124 | A multiplayer client's own block edits are provisional for four seconds: unless the server says something about that block in the meantime, the edit is put back. |
 | `player_skin.{hpp,cpp}` | 282 | **A player's skin, as it crosses the link and as the other end keeps it.** a1.1.2 fetched a skin from a Mojang URL by name, and that service is gone, so here each console sends the skin it is wearing to the host and the host passes it on (`packet::PlayerSkin`, `0xE3`). |
 | `player_sync.{hpp,cpp}` | 465 | What a multiplayer client tells the server about its own player every tick: where it is, which way it faces, and -- once a second -- what it carries. |
-| `server_list.{hpp,cpp}` | 285 | The multiplayer server list on the card, the address a player types, and the name the client logs in with. a1.1.2 has neither a list nor a name to choose: its Multiplayer screen (`gc`) is one text field whose last value goes to `options.txt` as `lastServer`, and the name is whatever the launcher passed. |
+| `server_list.{hpp,cpp}` | 287 | The multiplayer server list on the card, the address a player types, and the name the client logs in with. a1.1.2 has neither a list nor a name to choose: its Multiplayer screen (`gc`) is one text field whose last value goes to `options.txt` as `lastServer`, and the name is whatever the launcher passed. |
 | `session.{hpp,cpp}` | 1105 | A 3DAlpha session as the two ends see it: one console hosting a world it has open, and up to three others that found it and joined. |
 | `tcp_socket.{hpp,cpp}` | 391 | A non-blocking TCP connection over the BSD socket API, which is the one network interface both targets share. |
 | `terrain_share.{hpp,cpp}` | 490 | Terrain generated on one console for another's world. |
@@ -243,7 +243,7 @@ weight is, not what is important.
 | `ini.{hpp,cpp}` | 103 | The `key=value` reader both settings files share. |
 | `online_privacy.{hpp,cpp}` | 129 | **Who may reach a world this console opens on the internet.** Three answers, asked once, before the world is even chosen -- because the answer decides what the rendezvous server is told when the session is registered, and that happens before anybody can join. |
 | `sensitivity.{hpp,cpp}` | 99 | How fast the view turns, as a1.1.2's own slider. |
-| `settings_file.{hpp,cpp}` | 563 | The port's settings file -- `kSettingsPath`, alpha/3ds.ini on a 3DS -- and the handful of choices that have to survive a power cycle. docs/assets.md has named this file since before anything wrote it. |
+| `settings_file.{hpp,cpp}` | 564 | The port's settings file -- `kSettingsPath`, alpha/3ds.ini on a 3DS -- and the handful of choices that have to survive a power cycle. docs/assets.md has named this file since before anything wrote it. |
 | `world_settings.{hpp,cpp}` | 639 | `<world>/3dalpha.ini` -- the settings that belong to one world and that the Alpha level format has nowhere to put. |
 
 ## `src/core/texture/` -- Texture packs, atlases, PNG and zip
@@ -261,11 +261,11 @@ weight is, not what is important.
 | `icon_sheet.{hpp,cpp}` | 208 | `gui/icons.png` -- **the sheet the hearts come off**, and what `GuiIngame` (GuiIngame) draws from it. a1.1.2's in-game overlay binds this sheet once and cuts 9 x 9 cells out of it by absolute texel: the heart's empty container and a flashing one, full and half hearts and their flashing outlines, the armour row's three states, and the air bubble whole and popping. |
 | `jar_import.{hpp,cpp}` | 257 | Turning a player's own minecraft.jar into a texture pack. a1.1.2 predates the in-game texture-pack selector -- that arrived in a1.2.2 -- so "an a1.1.2 texture pack" means the pre-1.5 jar layout, which is what every alpha- and beta-era pack uses. |
 | `jar_version.{hpp,cpp}` | 142 | Which Minecraft version a jar -- and so a pack extracted from it -- belongs to. |
-| `pack_list.{hpp,cpp}` | 377 | The packs folder as a list, for the texture-pack screen. |
+| `pack_list.{hpp,cpp}` | 378 | The packs folder as a list, for the texture-pack screen. |
 | `particle_sheet.{hpp,cpp}` | 193 | **`particles.png`, the third sheet a particle can come off.** Two of a1.1.2's twelve particle kinds are cut out of images this project already uploads -- a block's tile off `terrain.png`, an item's icon off `gui/items.png` -- and the other ten are sprites on a sheet of their own that nothing else in the game reads. |
 | `png.{hpp,cpp}` | 404 | A PNG decoder, scoped to what a texture pack actually contains. |
 | `shadow_image.{hpp,cpp}` | 76 | **`shadow.png`, the disc an entity's shadow is stamped from.** At the root of the pack; a1.1.2's is 64 x 64, a hard-edged opaque circle -- the softness of a shadow is per-quad alpha (core/render/shadow_mesh.hpp), not the picture. |
-| `skin_list.{hpp,cpp}` | 363 | **Which player skins the card has**, for the Skins screen. |
+| `skin_list.{hpp,cpp}` | 365 | **Which player skins the card has**, for the Skins screen. |
 | `snow_image.{hpp,cpp}` | 80 | **`snow.png`, the picture the falling snow is drawn from.** `EntityRenderer.renderSnow` (a1.1.2_01: `iq.h(F)V`) binds `/snow.png` and draws a column of two crossed quads over every cell around the camera in a world that rolled `SnowCovered`. |
 | `splash_text.{hpp,cpp}` | 82 | Splash texts: the yellow one-liners on the title screen. a1.1.2 keeps them in `title/splashes.txt`, one per line, inside the jar -- so a texture pack carries them at the same path and the jar importer copies that file across unchanged. |
 | `texture_fx.{hpp,cpp}` | 365 | The tiles a1.1.2 **generates** instead of reading out of terrain.png. |
@@ -280,7 +280,7 @@ weight is, not what is important.
 
 | Module | Lines | What it is |
 |---|--:|---|
-| `behaviour.{hpp,cpp}` | 1922 | What each kind of block does when the world ticks it, and when a neighbour changes under it. |
+| `behaviour.{hpp,cpp}` | 1921 | What each kind of block does when the world ticks it, and when a neighbour changes under it. |
 | `display.{hpp,cpp}` | 421 | **`Block.randomDisplayTick`, and the loop that drives it** -- `World.randomDisplayUpdates`, which `Minecraft.i()` calls once a tick round the player. |
 | `drop.{hpp,cpp}` | 329 | **What a block leaves on the ground when it goes** -- `Block`'s method, which is `dropBlockAsItem`, and the two generated methods it reads. |
 | `fire.{hpp,cpp}` | 218 | Fire: how it ages out, what it sets alight, and how far it jumps. |
@@ -290,7 +290,7 @@ weight is, not what is important.
 | `redstone.{hpp,cpp}` | 1071 | Redstone: the wire that carries a signal, and the torch that inverts one. |
 | `tick_scheduler.{hpp,cpp}` | 323 | Blocks that have asked to be updated at a stated tick, in the order the original would reach them. |
 | `tick_timer.{hpp,cpp}` | 116 | The 20 Hz clock: how many whole world ticks a rendered frame owes, and how far between two of them the frame is being drawn. |
-| `tick_world.{hpp,cpp}` | 1660 | The world as a block tick sees it: read a block, write a block, wake the neighbours, come back later. |
+| `tick_world.{hpp,cpp}` | 1667 | The world as a block tick sees it: read a block, write a block, wake the neighbours, come back later. |
 
 ## `src/core/util/` -- Small shared utilities
 
@@ -438,5 +438,5 @@ weight is, not what is important.
 | Module | Lines | What it is |
 |---|--:|---|
 | `about.{hpp,cpp}` | 248 | What this build is, and whose work it carries. |
-| `port.cpp` | 20 | What core asks each port to name: the parts of the shared core that differ between consoles only by a word. |
+| `port.cpp` | 46 | What core asks each port to name: the parts of the shared core that differ between consoles only by a word. |
 

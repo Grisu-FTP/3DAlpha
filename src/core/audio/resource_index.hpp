@@ -48,8 +48,9 @@
 namespace mc::audio {
 
 // Beside texture::kPacksDir, and for the same reason: a name the game knows
-// rather than a path the player is asked for.
-inline constexpr char kResourcesDir[] = "sdmc:/alpha/resources";
+// rather than a path the player is asked for. Each port names it in
+// src/platform/port/port.cpp ("sdmc:/alpha/resources" on a 3DS or a Switch).
+extern const char kResourcesDir[];
 
 // A card can hold anything, and a runaway directory tree would otherwise be a
 // hang at boot. Deep enough for `newsound/mob/…`, which is the deepest the

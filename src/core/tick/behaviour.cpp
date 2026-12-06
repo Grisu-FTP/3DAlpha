@@ -505,12 +505,11 @@ constexpr int kLeafPassBudget = 100;
 
 // The original's counter is one field on the shared Block object. It is zeroed by the
 // neighbour-changed entry and by `updateTick`'s metadata-0 branch only; the random-roll branch
-// spends from whatever is left. thread_local keeps the "one shared counter" semantics per ticking thread.
-thread_local int g_leafBudget = 0;
-
+// spends from whatever is left. It lives on the world (`TickWorld::leafPassCounter`), which keeps
+// the "one shared counter" semantics per ticking world without thread-local storage.
 void leafPass(TickWorld& world, i32 x, int y, i32 z, BlockId self)
 {
-    if (g_leafBudget++ >= kLeafPassBudget) return;
+    if (world.leafPassCounter()++ >= kLeafPassBudget) return;
 
     int best = block::def(world.blockAt(x, y - 1, z)).solid ? 16 : 0;
 
@@ -553,7 +552,7 @@ void leavesTick(TickWorld& world, i32 x, int y, i32 z, BlockId self, JavaRandom&
 {
     const u8 md = world.dataAt(x, y, z);
     if (md == 0) {
-        g_leafBudget = 0;
+        world.leafPassCounter() = 0;
         leafPass(world, x, y, z, self);
     } else if (md == 1) {
         // a field of another original class -- out of reach of any log, so it goes.
@@ -1524,7 +1523,7 @@ void neighbourChanged(TickWorld& world, i32 x, int y, i32 z, BlockId fromId)
         checkPlantChange(world, x, y, z, self);
         break;
     case TickBehaviour::Leaves:
-        g_leafBudget = 0;
+        world.leafPassCounter() = 0;
         leafPass(world, x, y, z, self);
         break;
     case TickBehaviour::Torch:

@@ -761,6 +761,12 @@ public:
     TickScheduler& scheduler() { return scheduler_; }
     const TickScheduler& scheduler() const { return scheduler_; }
     JavaRandom& random() { return random_; }
+    // `BlockLeaves`'s pass counter, `if (counter++ >= 100) return;` -- see
+    // `leafPass` in behaviour.cpp. A field on the shared block object in the
+    // original, so one per world here: a world ticks on one thread, and a
+    // `thread_local` would not do instead, because the Wii U's RPX format has
+    // no thread-local storage (elf2rpl refuses the TLS relocations).
+    int& leafPassCounter() { return leafPassCounter_; }
     const Stats& stats() const { return stats_; }
 
 private:
@@ -776,6 +782,7 @@ private:
     std::vector<GrowthWait> growthWaits_;
     void runGrowthWaits();
     JavaRandom random_;
+    int leafPassCounter_ = 0;
 
     // `World`'s field and `World`'s field: the update LCG and the constant it advances by. The
     // positions a random tick visits come out of this and *not* out of

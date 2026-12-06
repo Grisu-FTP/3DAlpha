@@ -25,7 +25,8 @@ namespace mc::settings {
 
 // **Where this port keeps the file.** Not core's to say: each port names its
 // own in src/platform/port/port.cpp -- "sdmc:/alpha/3ds.ini" on a 3DS,
-// "sdmc:/alpha/settings.ini" on a Switch.
+// "sdmc:/alpha/settings.ini" on a Switch, the same name under
+// "fs:/vol/external01/alpha" on a Wii U.
 extern const char kSettingsPath[];
 
 struct GameSettings {

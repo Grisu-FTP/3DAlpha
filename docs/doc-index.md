@@ -148,7 +148,7 @@ grep -n 'geometry shader' docs/*.md   # find which section first
 
 ## `docs/current-work.md`
 
-3,794 lines, ~68,558 tokens.
+3,807 lines, ~68,770 tokens.
 
 - **6-26** Performance mod ideas (2026-11-10)
 - **27-39** Armour on other players, and block icons at the jar's width (2026-11-09)
@@ -277,7 +277,7 @@ grep -n 'geometry shader' docs/*.md   # find which section first
 - **3631-3651** Arrow and minecart follow-up
 - **3652-3665** Verification evidence
 - **3666-3720** Done, uncommitted (2026-12-05): Switch backport round 2
-- **3721-3794** One core for both ports (2026-12-06)
+- **3721-3807** One core for both ports (2026-12-06)
 
 ## `docs/entity-render-a1.1.2.md`
 

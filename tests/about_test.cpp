@@ -126,7 +126,9 @@ TEST(the_licence_notice_says_what_gplv3_asks_for)
     CHECK(std::strstr(about::kLicence, "General Public License") != nullptr);
     CHECK(std::strstr(about::kLicence, "NO WARRANTY") != nullptr);
     CHECK(std::strstr(about::kLicence, "redistribute") != nullptr);
-    // How to read the licence. There is no shell on a 3DS and nothing ships
+    // How to read the licence. There is no shell on a console and nothing ships
     // inside the title, so the pointer to the repository is the whole of it.
-    CHECK(std::strstr(about::kLicence, "github.com/Grisu-FTP/3DAlpha") != nullptr);
+    // Each port names its own repository; the test is shared, so it checks the
+    // owner every port's repository lives under.
+    CHECK(std::strstr(about::kLicence, "github.com/Grisu-FTP/") != nullptr);
 }

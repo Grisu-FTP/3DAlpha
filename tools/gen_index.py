@@ -24,30 +24,30 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Directory -> what the subsystem is for. The map groups by directory, and a
 # bare path is not self-explanatory to someone who has not read the tree.
 GROUPS = {
-    "src/core/block": "Block table and registry",
-    "src/core/diag": "Diagnostics: section timers and self-checks",
-    "src/core/entity": "Entities",
-    "src/core/gui": "GUI primitives shared by the menu and the HUD",
-    "src/core/io": "Filesystem abstraction",
-    "src/core/item": "Item stacks",
-    "src/core/map": "The bottom-screen map",
-    "src/core/mesh": "Section -> quads",
-    "src/core/nbt": "NBT reader, writer and tag preservation",
-    "src/core/net": "Protocol 2 networking",
-    "src/core/render": "What is loaded, meshed and drawn around the camera",
-    "src/core/settings": "INI settings, console-wide and per-world",
-    "src/core/texture": "Texture packs, atlases, PNG and zip",
-    "src/core/util": "Small shared utilities",
-    "src/core/world": "Chunks, sections, lighting, storage",
-    "src/core/world/format": "The Packed container format",
-    "src/impl/entitydata": "Version slot: entity data",
-    "src/impl/storage": "Version slot: on-disk world format",
-    "src/impl/strings": "Version slot: strings",
-    "src/impl/worldgen": "Version slot: world generation",
+    "AlphaCore/src/core/block": "Block table and registry",
+    "AlphaCore/src/core/diag": "Diagnostics: section timers and self-checks",
+    "AlphaCore/src/core/entity": "Entities",
+    "AlphaCore/src/core/gui": "GUI primitives shared by the menu and the HUD",
+    "AlphaCore/src/core/io": "Filesystem abstraction",
+    "AlphaCore/src/core/item": "Item stacks",
+    "AlphaCore/src/core/map": "The bottom-screen map",
+    "AlphaCore/src/core/mesh": "Section -> quads",
+    "AlphaCore/src/core/nbt": "NBT reader, writer and tag preservation",
+    "AlphaCore/src/core/net": "Protocol 2 networking",
+    "AlphaCore/src/core/render": "What is loaded, meshed and drawn around the camera",
+    "AlphaCore/src/core/settings": "INI settings, console-wide and per-world",
+    "AlphaCore/src/core/texture": "Texture packs, atlases, PNG and zip",
+    "AlphaCore/src/core/util": "Small shared utilities",
+    "AlphaCore/src/core/world": "Chunks, sections, lighting, storage",
+    "AlphaCore/src/core/world/format": "The Packed container format",
+    "AlphaCore/src/impl/entitydata": "Version slot: entity data",
+    "AlphaCore/src/impl/storage": "Version slot: on-disk world format",
+    "AlphaCore/src/impl/strings": "Version slot: strings",
+    "AlphaCore/src/impl/worldgen": "Version slot: world generation",
     "src/platform/ctr": "3DS: GPU, screens, menus, HUD",
     "src/platform/port": "This port's values core asks for: settings path, game tag, About text",
     "src/platform/host": "Linux/SDL2 harness",
-    "tests": "Host test suite",
+    "AlphaCore/tests": "Host test suite",
 }
 
 
@@ -84,7 +84,13 @@ def loc(path):
 
 def build_code_map():
     modules = {}  # group -> list of (name, summary, lines, files)
-    for dirpath, dirnames, filenames in os.walk(os.path.join(ROOT, "src")):
+    # The shared core is the AlphaCore submodule; this port's own code is src/.
+    walk = [
+        entry
+        for top in (os.path.join(ROOT, "AlphaCore", "src"), os.path.join(ROOT, "src"))
+        for entry in os.walk(top)
+    ]
+    for dirpath, dirnames, filenames in walk:
         dirnames.sort()
         rel = os.path.relpath(dirpath, ROOT)
         for fn in sorted(filenames):
@@ -106,7 +112,7 @@ def build_code_map():
             group = rel
             # Fold slot implementations up to their slot directory.
             for g in GROUPS:
-                if rel.startswith(g + "/") and g.startswith("src/impl"):
+                if rel.startswith(g + "/") and g.startswith("AlphaCore/src/impl"):
                     group = g
             modules.setdefault(group, []).append((files, summary, lines, rel))
 

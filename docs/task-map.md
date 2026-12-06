@@ -1,7 +1,8 @@
 # Task map
 
 Choose one row, search the listed files for the relevant symbol, then read a bounded range.
-Paths under `src/core/` below are shortened. Paired `.hpp`/`.cpp` modules share the named stem.
+Paths under `src/core/` below are shortened. `src/core/`, `src/impl/` and `tests/` are in the
+AlphaCore submodule, `AlphaCore/`. Paired `.hpp`/`.cpp` modules share the named stem.
 Test filters match `TEST(...)` case names: find them with `rg -n '^TEST' tests/<file>`.
 Do not run every filter in this table for a single change.
 

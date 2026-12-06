@@ -126,6 +126,7 @@ sudo pacman -S cmake sdl2 mesa
 
 ## Building
 
+The core is the `AlphaCore/` submodule: run `git submodule update --init` once after cloning.
 The 3DS build is **per game version** — see [build-versions.md](build-versions.md).
 
 ```sh

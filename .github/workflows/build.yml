@@ -66,6 +66,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The core and the tests are the AlphaCore submodule.
+          submodules: true
 
       # zlib is required outright (chunk files are gzip, Map Chunk payloads are
       # zlib). libvorbis is not: without it the host build sets MC_HAVE_VORBIS=0
@@ -140,6 +143,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The core and the tests are the AlphaCore submodule.
+          submodules: true
 
       # actions/checkout leaves the workspace owned by a different uid than the
       # container's root, which git refuses to operate on without this.

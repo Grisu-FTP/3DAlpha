@@ -56,7 +56,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Sources: core is version- and platform-independent; only the slot
 # implementations this version selected are compiled at all.
 # ---------------------------------------------------------------------------
-file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS "src/core/*.cpp")
+# AlphaCore is a submodule; a clone without --recursive has an empty folder.
+set(CORE_DIR "${CMAKE_SOURCE_DIR}/AlphaCore")
+if(NOT EXISTS "${CORE_DIR}/src/core")
+	message(FATAL_ERROR "AlphaCore/ is empty: run `git submodule update --init`.")
+endif()
+file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS "${CORE_DIR}/src/core/*.cpp")
 # src/platform/port: what core asks each port to name (the settings path, the
 # game tag, the About screen's notices). Compiled into the core library on every
 # build, the host's and the tests' included, because core is shared between the
@@ -65,7 +70,7 @@ file(GLOB_RECURSE PORT_SOURCES CONFIGURE_DEPENDS "src/platform/port/*.cpp")
 
 set(SLOT_SOURCES "")
 foreach(dir IN LISTS MCVER_SLOT_DIRS)
-	file(GLOB_RECURSE found CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/${dir}/*.cpp")
+	file(GLOB_RECURSE found CONFIGURE_DEPENDS "${CORE_DIR}/${dir}/*.cpp")
 	list(APPEND SLOT_SOURCES ${found})
 endforeach()
 
@@ -154,7 +159,7 @@ endif()
 # platform layer or a main().
 add_library(3dalpha_core STATIC ${CORE_SOURCES} ${PORT_SOURCES} ${SLOT_SOURCES})
 
-target_include_directories(3dalpha_core PUBLIC "${GEN_DIR}" "${CMAKE_SOURCE_DIR}/src")
+target_include_directories(3dalpha_core PUBLIC "${GEN_DIR}" "${CORE_DIR}/src" "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(3dalpha_core PUBLIC ZLIB::ZLIB)
 
 # MC_APP_VERSION is the client's own version, which `project()` above is the
@@ -234,10 +239,10 @@ target_link_options(3dalpha PRIVATE -Wl,--gc-sections)
 if(NOT NINTENDO_3DS)
 	enable_testing()
 
-	file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "tests/*.cpp")
+	file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "${CORE_DIR}/tests/*.cpp")
 	add_executable(3dalpha_tests ${TEST_SOURCES})
 	target_link_libraries(3dalpha_tests PRIVATE 3dalpha_core)
-	target_include_directories(3dalpha_tests PRIVATE "${CMAKE_SOURCE_DIR}/tests")
+	target_include_directories(3dalpha_tests PRIVATE "${CORE_DIR}/tests")
 
 	# Sanitizers are the point of the host target: a bounds bug in the NBT
 	# parser is a crash on hardware and a diagnosed line here.

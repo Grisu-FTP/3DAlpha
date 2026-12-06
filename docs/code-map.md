@@ -10,7 +10,7 @@ weight is, not what is important.
 
 **25 directories, 305 modules, 165,169 lines.**
 
-## `src/core/audio/`
+## `AlphaCore/src/core/audio/`
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -26,7 +26,7 @@ weight is, not what is important.
 | `sound_pool.{hpp,cpp}` | 217 | a1.1.2's SoundPool: the name a resource file collapses to, and the uniform draw the music ticker makes from it. |
 | `vorbis_stream.{hpp,cpp}` | 513 | Ogg Vorbis, decoded a packet at a time out of a file that is never fully read. a1.1.2's music is 44100 Hz stereo Vorbis, three to four minutes a track. |
 
-## `src/core/block/` -- Block table and registry
+## `AlphaCore/src/core/block/` -- Block table and registry
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -38,14 +38,14 @@ weight is, not what is important.
 | `side_rule.hpp` | 96 | **`Block`'s method -- shouldSideBeRendered**, the question the mesher asks before it emits a face, as one function over the block table. |
 | `world_texture.hpp` | 180 | **Face textures that are a question about the neighbours**, which is the one thing the generated `faces` row cannot carry: it is a table, and this is a branch on the cells around the block. |
 
-## `src/core/diag/` -- Diagnostics: section timers and self-checks
+## `AlphaCore/src/core/diag/` -- Diagnostics: section timers and self-checks
 
 | Module | Lines | What it is |
 |---|--:|---|
 | `section_timer.{hpp,cpp}` | 221 | Named sections of the frame, timed on demand. |
 | `self_check.{hpp,cpp}` | 112 | A launch-time proof that this CPU computes the same world the host does. |
 
-## `src/core/entity/` -- Entities
+## `AlphaCore/src/core/entity/` -- Entities
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -81,7 +81,7 @@ weight is, not what is important.
 | `water_entry.hpp` | 188 | **The splash an entity makes the moment it touches water** -- the water branch of `Entity`'s method (Entity.onEntityUpdate). |
 | `wire_settle.hpp` | 73 | **A body placed from a position that crossed the link, lifted back onto the floor it was resting on.** Entity positions cross in thirty-seconds of a block, floored -- a1.1.2's own `floor(posX * 32)`, which `toWirePosition` keeps. |
 
-## `src/core/gui/` -- GUI primitives shared by the menu and the HUD
+## `AlphaCore/src/core/gui/` -- GUI primitives shared by the menu and the HUD
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -99,7 +99,7 @@ weight is, not what is important.
 | `stick_pointer.{hpp,cpp}` | 151 | A thumbstick read as a pointer over a container window. |
 | `text.{hpp,cpp}` | 160 | **Text in a pack's font, drawn into a software surface**: the tooltips on the bottom screen under the menu's settings lists. |
 
-## `src/core/io/` -- Filesystem abstraction
+## `AlphaCore/src/core/io/` -- Filesystem abstraction
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -107,7 +107,7 @@ weight is, not what is important.
 | `posix_file_system.{hpp,cpp}` | 595 | FileSystem on POSIX file descriptors. |
 | `volume_info.{hpp,cpp}` | 89 | How big a cluster is on the card, and how much of the card is left. |
 
-## `src/core/item/` -- Item stacks
+## `AlphaCore/src/core/item/` -- Item stacks
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -123,7 +123,7 @@ weight is, not what is important.
 | `tool_rules.{hpp,cpp}` | 243 | **What a held item does to a block and to a body**, which is the whole of how a1.1.2 decides how long a break takes, whether it drops anything, how a tool wears, and what eating something is worth. |
 | `use.{hpp,cpp}` | 1565 | **What one right-click does**, in one place and on the host side of the split. |
 
-## `src/core/map/` -- The bottom-screen map
+## `AlphaCore/src/core/map/` -- The bottom-screen map
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -132,7 +132,7 @@ weight is, not what is important.
 | `map_sample.{hpp,cpp}` | 211 | One chunk, reduced to what a map draws: the block you would see looking straight down, how high it is, and how deep the water over it goes. |
 | `map_store.{hpp,cpp}` | 457 | The map's memory: every chunk that has been sampled, and the patch of pixels it was last drawn as. |
 
-## `src/core/mesh/` -- Section -> quads
+## `AlphaCore/src/core/mesh/` -- Section -> quads
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -147,7 +147,7 @@ weight is, not what is important.
 | `vertex.hpp` | 566 | The world vertex format, the face numbering, and the cube geometry every render type builds on. |
 | `visibility.{hpp,cpp}` | 190 | Per-section "can you see from face A through to face B" masks. |
 
-## `src/core/nbt/` -- NBT reader, writer and tag preservation
+## `AlphaCore/src/core/nbt/` -- NBT reader, writer and tag preservation
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -156,7 +156,7 @@ weight is, not what is important.
 | `tree.{hpp,cpp}` | 391 | Generic whole-tree operations, built on Reader and Writer. copyValue() is the mechanism behind "loading a world never destroys what the client does not understand": the chunk loader copies tags it has no model for straight from the source buffer into the save buffer. |
 | `writer.{hpp,cpp}` | 410 | NBT writer. |
 
-## `src/core/net/` -- Protocol 2 networking
+## `AlphaCore/src/core/net/` -- Protocol 2 networking
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -186,7 +186,7 @@ weight is, not what is important.
 | `world_server.{hpp,cpp}` | 3774 | The host's half of a playable session: the world it has open, described to the other consoles in protocol-2 packets. |
 | `world_share.{hpp,cpp}` | 1477 | A world shared through AlphaComputer: one console uploads it and gets a code, and any console that types the code downloads a copy. |
 
-## `src/core/preview/`
+## `AlphaCore/src/core/preview/`
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -195,7 +195,7 @@ weight is, not what is important.
 | `preview_window.{hpp,cpp}` | 89 | **Which rows of a menu list are worth having ready**, for the bottom-screen previews on the main menu's Skins, Texture Pack and World screens. |
 | `preview_worker.{hpp,cpp}` | 362 | **The one background thread behind the main menu's bottom-screen previews.** A skin is a PNG on the card, a pack's scene needs its terrain.png out of a zip, and a world's diorama is 576 chunk inflates over a batched handful of card reads. |
 
-## `src/core/render/` -- What is loaded, meshed and drawn around the camera
+## `AlphaCore/src/core/render/` -- What is loaded, meshed and drawn around the camera
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -235,7 +235,7 @@ weight is, not what is important.
 | `water_overlay.{hpp,cpp}` | 122 | **The water over the view while the head is under it** -- `ItemRenderer`'s method, the last of `ItemRenderer.renderOverlays` (`ItemRenderer`'s method), which runs it when `player.isInsideOfMaterial(Material.water)`. |
 | `world_streamer.{hpp,cpp}` | 5772 |  |
 
-## `src/core/settings/` -- INI settings, console-wide and per-world
+## `AlphaCore/src/core/settings/` -- INI settings, console-wide and per-world
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -246,7 +246,7 @@ weight is, not what is important.
 | `settings_file.{hpp,cpp}` | 564 | The port's settings file -- `kSettingsPath`, alpha/3ds.ini on a 3DS -- and the handful of choices that have to survive a power cycle. docs/assets.md has named this file since before anything wrote it. |
 | `world_settings.{hpp,cpp}` | 639 | `<world>/3dalpha.ini` -- the settings that belong to one world and that the Alpha level format has nowhere to put. |
 
-## `src/core/texture/` -- Texture packs, atlases, PNG and zip
+## `AlphaCore/src/core/texture/` -- Texture packs, atlases, PNG and zip
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -276,7 +276,7 @@ weight is, not what is important.
 | `zip_archive.{hpp,cpp}` | 392 | Reading a zip -- which is also what a Minecraft jar is. |
 | `zip_builder.{hpp,cpp}` | 200 | Writing a zip, for the jar importer's output. |
 
-## `src/core/tick/`
+## `AlphaCore/src/core/tick/`
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -292,7 +292,7 @@ weight is, not what is important.
 | `tick_timer.{hpp,cpp}` | 116 | The 20 Hz clock: how many whole world ticks a rendered frame owes, and how far between two of them the frame is being drawn. |
 | `tick_world.{hpp,cpp}` | 1667 | The world as a block tick sees it: read a block, write a block, wake the neighbours, come back later. |
 
-## `src/core/util/` -- Small shared utilities
+## `AlphaCore/src/core/util/` -- Small shared utilities
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -322,7 +322,7 @@ weight is, not what is important.
 | `types.hpp` | 27 | Fixed-width types for core code. |
 | `worker.{hpp,cpp}` | 122 | Who creates a background thread, and on which core. |
 
-## `src/core/world/` -- Chunks, sections, lighting, storage
+## `AlphaCore/src/core/world/` -- Chunks, sections, lighting, storage
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -346,7 +346,7 @@ weight is, not what is important.
 | `world_peek.{hpp,cpp}` | 471 | **Reading a world without opening it**: its level and its chunks, and never one byte written back. |
 | `world_transfer.{hpp,cpp}` | 400 | A world, flattened into files that can cross a link, and the staging directory the far end assembles one in. |
 
-## `src/core/world/format/` -- The Packed container format
+## `AlphaCore/src/core/world/format/` -- The Packed container format
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -355,14 +355,14 @@ weight is, not what is important.
 | `packed_storage.{hpp,cpp}` | 669 | The storage contract, served out of region containers instead of one file per chunk. |
 | `region_file.{hpp,cpp}` | 994 | One `r.<rx>.<rz>.3dr` container: 32 x 32 chunk payloads in one file, allocated in sectors, reached by seeking rather than by opening. |
 
-## `src/impl/items/b1_2/`
+## `AlphaCore/src/impl/items/b1_2/`
 
 | Module | Lines | What it is |
 |---|--:|---|
 | `layout.hpp` | 52 | What a slot number in `Player.Inventory` means. |
 | `slot.hpp` | 13 | Binds the `items` slot for versions whose inventory is 36 main slots plus four armour slots written at index + 100. |
 
-## `src/impl/storage/` -- Version slot: on-disk world format
+## `AlphaCore/src/impl/storage/` -- Version slot: on-disk world format
 
 | Module | Lines | What it is |
 |---|--:|---|
@@ -374,7 +374,7 @@ weight is, not what is important.
 | `alpha_chunkfiles/slot.hpp` | 21 | Binds the `storage` slot for versions that use the Alpha level format. |
 | `alpha_chunkfiles/storage.{hpp,cpp}` | 618 | The Alpha level format as a `storage` slot: one gzipped NBT file per chunk column, under a base36 directory tree, with level.dat and session.lock beside them. |
 
-## `src/impl/worldgen/` -- Version slot: world generation
+## `AlphaCore/src/impl/worldgen/` -- Version slot: world generation
 
 | Module | Lines | What it is |
 |---|--:|---|

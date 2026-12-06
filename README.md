@@ -48,6 +48,13 @@ downloaded, nothing is sent anywhere, and no extracted asset enters this reposit
 Everything else — blocks, items, recipes, physics, world generation — is part of the program and
 is simply there. See [docs/assets.md](docs/assets.md).
 
+## Building
+
+The core is the AlphaCore submodule at `AlphaCore/`
+([Grisu-FTP/AlphaCore](https://github.com/Grisu-FTP/AlphaCore)). Clone with `--recursive`, or run
+`git submodule update --init` in an existing clone.
+Toolchain and commands: [docs/toolchain-setup.md](docs/toolchain-setup.md).
+
 ## Acknowledgements
 
 - **RSDuck** — [craftus_reloaded](https://github.com/RSDuck/craftus_reloaded) (MIT), the reference

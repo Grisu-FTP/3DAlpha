@@ -88,7 +88,7 @@ def write_version_slots(out: Path, m: dict) -> list:
 
     for slot in SLOTS:
         impl = m["slots"][slot]
-        header = REPO / "src" / "impl" / slot / impl / "slot.hpp"
+        header = REPO / "AlphaCore" / "src" / "impl" / slot / impl / "slot.hpp"
         if header.is_file():
             lines.append(f'#include "impl/{slot}/{impl}/slot.hpp"\n')
         else:
@@ -100,6 +100,7 @@ def write_version_slots(out: Path, m: dict) -> list:
 
 
 def write_cmake(out: Path, m: dict) -> None:
+    # Relative to the AlphaCore submodule; CMakeLists.txt resolves them against CORE_DIR.
     slot_dirs = [f"src/impl/{slot}/{m['slots'][slot]}" for slot in SLOTS]
     pkg = m["packaging"]
 

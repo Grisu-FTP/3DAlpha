@@ -31,9 +31,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FIXTURE = ROOT / "tests" / "collision_box_vectors.hpp"
+FIXTURE = ROOT / "AlphaCore" / "tests" / "collision_box_vectors.hpp"
 OUT = ROOT / "data" / "a1.1.2" / "selection.json"
-PLACEMENT_FIXTURE = ROOT / "tests" / "placement_vectors.hpp"
+PLACEMENT_FIXTURE = ROOT / "AlphaCore" / "tests" / "placement_vectors.hpp"
 PLACEMENT_OUT = ROOT / "data" / "a1.1.2" / "placement.json"
 
 

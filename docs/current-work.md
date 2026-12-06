@@ -1,7 +1,17 @@
 # Current work
 
-Last verified: 2026-11-01. A compact handoff, not a substitute for inspecting the current diff.
+Last verified: 2026-12-06. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
+
+## The core is the AlphaCore submodule (2026-12-06)
+
+* `src/core`, `src/impl` and `tests/` moved to `Grisu-FTP/AlphaCore` (public), checked out at `AlphaCore/`,
+  in all three ports. AlphaCore starts with one import commit holding the tree the three ports shared
+  (3DAlpha a49a0f1, AlphaU e039848, AlphaSwitch 1ed7a15); the core's earlier history stays in the ports.
+* `CMakeLists.txt` reads the core from `CORE_DIR` and fails at configure time if `AlphaCore/` is empty.
+  `configure.py`'s slot dirs are relative to AlphaCore; `gen_index.py` and `gen_selection.py` read from
+  `AlphaCore/`. CI checks it out with `submodules: true`.
+* A core change: commit and push in `AlphaCore/`, then commit the moved pointer in each port.
 
 ## Performance mod ideas (2026-11-10)
 

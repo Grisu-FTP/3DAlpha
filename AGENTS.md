@@ -3,6 +3,12 @@
 Minecraft Java Alpha 1.1.2 for Nintendo 3DS; C++17, no exceptions/RTTI. Preserve
 format/protocol compatibility. Use the session's actual shell and permissions.
 
+**The core is the AlphaCore submodule at `AlphaCore/`** (`src/core`, `src/impl`, `tests/`; GitHub
+`Grisu-FTP/AlphaCore`), shared with AlphaU (`../AlphaU`) and AlphaSwitch (`../AlphaSwitch`). Its
+`README.md` is the contract with a port, its `AGENTS.md` the core's rules. A fresh clone needs
+`git submodule update --init`. In every doc, `src/core/...`, `src/impl/...` and `tests/...` are in
+`AlphaCore/`; `code-map.md` prints the full paths.
+
 ## Read narrowly
 
 - This is the shared agent entry point; `CLAUDE.md` points here. Do not read both again.
@@ -22,6 +28,10 @@ format/protocol compatibility. Use the session's actual shell and permissions.
   the working tree may contain substantial unfinished features.
 - Core cannot include 3DS headers or `_3DS` conditionals. Version differences use generated
   feature constants or manifest-selected slots, never version comparisons or preprocessor branches.
+  **A core change reaches all three ports**: commit and push it in `AlphaCore/` (its own
+  repository, its own commit), then commit the moved submodule pointer here; AlphaU and
+  AlphaSwitch take it by moving theirs. A value that differs per console is `extern` in core and
+  defined in `src/platform/port/`.
 - IDs and dimensions come from generated registries/config. Renderer uses render types;
   tick logic uses behaviours. Version data belongs in `data/`.
 - No allocations in frame hot paths; no filesystem/decompression on core 0; no main-thread
@@ -37,6 +47,7 @@ format/protocol compatibility. Use the session's actual shell and permissions.
 ## Efficient verification and handoff
 
 ```sh
+git submodule update --init                  # once per clone: fetches AlphaCore/
 cmake --build build-host -j 4
 ./build-host/3dalpha_tests <name-substring>  # test CASE names, not filenames
 ./build-host/3dalpha_tests                  # full suite when warranted

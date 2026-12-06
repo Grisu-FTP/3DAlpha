@@ -1,0 +1,3 @@
+[submodule "AlphaCore"]
+	path = AlphaCore
+	url = https://github.com/Grisu-FTP/AlphaCore.git

@@ -57,6 +57,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # implementations this version selected are compiled at all.
 # ---------------------------------------------------------------------------
 file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS "src/core/*.cpp")
+# src/platform/port: what core asks each port to name (the settings path, the
+# game tag, the About screen's notices). Compiled into the core library on every
+# build, the host's and the tests' included, because core is shared between the
+# ports and these are the words that differ.
+file(GLOB_RECURSE PORT_SOURCES CONFIGURE_DEPENDS "src/platform/port/*.cpp")
 
 set(SLOT_SOURCES "")
 foreach(dir IN LISTS MCVER_SLOT_DIRS)
@@ -147,7 +152,7 @@ endif()
 
 # Core is a library so the host test binary can link it without dragging in a
 # platform layer or a main().
-add_library(3dalpha_core STATIC ${CORE_SOURCES} ${SLOT_SOURCES})
+add_library(3dalpha_core STATIC ${CORE_SOURCES} ${PORT_SOURCES} ${SLOT_SOURCES})
 
 target_include_directories(3dalpha_core PUBLIC "${GEN_DIR}" "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(3dalpha_core PUBLIC ZLIB::ZLIB)
@@ -281,7 +286,10 @@ if(NINTENDO_3DS)
 	# so DVLE[0] is the vertex half and DVLE[1] the geometry half. The order is
 	# load-bearing -- buildQuadPipeline indexes them.
 	ctr_add_shader_library(quad_shader shaders/quad.v.pica shaders/quad.g.pica)
-	dkp_add_embedded_binary_library(shaders world_shader detail_shader outline_shader quad_shader)
+	ctr_add_shader_library(cloud_shader shaders/cloud.v.pica)
+	ctr_add_shader_library(snow_shader shaders/snow.v.pica)
+	dkp_add_embedded_binary_library(shaders world_shader detail_shader outline_shader quad_shader
+		cloud_shader snow_shader)
 	target_link_libraries(3dalpha PRIVATE shaders)
 
 	set_target_properties(3dalpha PROPERTIES

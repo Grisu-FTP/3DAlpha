@@ -4,8 +4,6 @@
 // `Entity`'s method (Entity.moveEntity), which every moving entity in a1.1.2 runs
 // and which this port had for the hiss alone.
 //
-// After the sweep and the footstep, the step-smoothing offset is multiplied by 0.4 and the wet test is taken once. If the box touches fire the entity takes 1 fire damage and, unless it is wet, its burn counter goes up, and a counter that reaches zero becomes 300. If it does not touch fire and the counter is at or below zero, the counter becomes minus the entity's fire resistance. A wet entity that is still burning plays the fizz sound at volume 0.7 and pitch 1.6 plus or minus 0.4 and is put out the same way.
-//
 // **This corrects a conclusion that was written down twice.** `core/entity/
 // item_entity.cpp` and `core/entity/mob.cpp` both said that nothing in a1.1.2
 // sets an entity's fire counter except the lava branch of `Entity`'s method, on the

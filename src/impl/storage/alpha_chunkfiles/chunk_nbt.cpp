@@ -69,6 +69,9 @@ struct Seen {
     bool data = false;
     bool blockLight = false;
     bool skyLight = false;
+    // Not required -- a missing list is an empty one, as the chunk loader reads it -- only
+    // remembered, so a second `Entities` tag is preserved rather than merged.
+    bool entities = false;
 
     bool complete() const
     {
@@ -273,6 +276,45 @@ bool decodeTileEntities(nbt::Reader& r, ChunkColumn* chunk)
     return r.ok();
 }
 
+// **`Entities`, one record per compound.** Each element's bytes are kept as
+// they are -- this slot does not know what an entity is; the streamer hands the
+// records to core/entity/chunk_entities when the column joins the world. A list
+// of anything but compounds is not something a1.1.2 writes (the chunk loader builds it out
+// of `Entity.addEntityID` compounds), so one is preserved whole rather than
+// half-read: `*claimed` is false and the caller captures the tag instead.
+bool decodeEntities(nbt::Reader& r, ChunkColumn* chunk, bool* claimed)
+{
+    nbt::Reader probe = r;
+    nbt::TagType elemType;
+    i32 count = 0;
+    if (!probe.enterList(&elemType, &count)) {
+        r.fail();
+        return false;
+    }
+    // An empty list is written as a list of TAG_End; see nbt::Writer::endList.
+    if (count != 0 && elemType != nbt::TagType::Compound) {
+        *claimed = false;
+        return true;
+    }
+    *claimed = true;
+    if (!r.enterList(&elemType, &count)) {
+        return false;
+    }
+    chunk->entities.clear();
+    chunk->entities.reserve(usize(count));
+    for (i32 i = 0; i < count; ++i) {
+        const usize start = r.offset();
+        if (!r.skipValue(nbt::TagType::Compound)) {
+            return false;
+        }
+        const ConstByteSpan payload = r.rangeSince(start);
+        world::ChunkEntityRecord record;
+        record.nbt.assign(payload.begin(), payload.end());
+        chunk->entities.push_back(std::move(record));
+    }
+    return r.ok();
+}
+
 void encodeTileEntity(nbt::Writer& w, const TileEntity& tile)
 {
     // a method of another original class first, then the subclass, which is the order the original
@@ -385,6 +427,11 @@ bool decodeLevel(nbt::Reader& r, ChunkColumn* chunk, u8* scratch)
         } else if (name == "TileEntities") {
             if (!nbt::expectType(r, type, nbt::TagType::List)) return false;
             if (!decodeTileEntities(r, chunk)) return false;
+        } else if (name == "Entities" && type == nbt::TagType::List && !seen.entities) {
+            bool claimed = false;
+            if (!decodeEntities(r, chunk, &claimed)) return false;
+            if (!claimed && !chunk->preserved.capture(r, name, type)) return false;
+            seen.entities = claimed;
         } else if (!chunk->preserved.capture(r, name, type)) {
             return false;
         }
@@ -478,6 +525,20 @@ bool encodeChunk(const ChunkColumn& chunk, std::vector<u8>* out)
     w.writeByteArray("BlockLight", blockLight);
     w.writeByteArray("SkyLight", skyLight);
     w.writeByteArray("HeightMap", ConstByteSpan(chunk.heightMap, kHeightMapBytes));
+    // **Always written, and before `TileEntities`**, which is what the chunk loader does:
+    // an empty chunk still gets an empty list. The one exception is a file
+    // whose `Entities` was not a list of compounds and so was preserved whole
+    // (see `decodeEntities`): with nothing of ours to put in its place it goes
+    // back as it came, and once there is, ours replaces it.
+    const bool foreignEntities = chunk.preserved.find("Entities") != nullptr;
+    const bool writeEntities = !foreignEntities || !chunk.entities.empty();
+    if (writeEntities) {
+        w.beginList("Entities", nbt::TagType::Compound);
+        for (const world::ChunkEntityRecord& record : chunk.entities) {
+            w.listRaw(ConstByteSpan(record.nbt.data(), record.nbt.size()));
+        }
+        w.endList();
+    }
     w.beginList("TileEntities", nbt::TagType::Compound);
     for (const TileEntity& tile : chunk.tileEntities) {
         w.beginListElementCompound();
@@ -485,7 +546,11 @@ bool encodeChunk(const ChunkColumn& chunk, std::vector<u8>* out)
         w.endCompound();
     }
     w.endList();
-    chunk.preserved.writeTo(w);
+    if (writeEntities && foreignEntities) {
+        chunk.preserved.writeTo(w, "Entities");
+    } else {
+        chunk.preserved.writeTo(w);
+    }
     w.endCompound();
     chunk.preservedRoot.writeTo(w);
     w.endRoot();

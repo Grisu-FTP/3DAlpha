@@ -8,10 +8,9 @@
 // `ArrowTargets::hurtPlayer`, and core/entity/player_vitals.hpp is what reads
 // it on the other side.
 //
-// `EntityPlayer`'s method asks exactly one question of its attacker --
-// the type test for the two hostile classes -- and scales the hit by difficulty
-// when the
-// answer is yes. `EntityLiving`'s method asks one more, whether there was an attacker at
+// `EntityPlayer.attackEntityFrom` asks exactly one question of its attacker --
+// `instanceof dq || instanceof kg` -- and scales the hit by difficulty when the
+// answer is yes. `EntityLiving.attackEntityFrom` asks one more, whether there was an attacker at
 // all, and that is what knocks the player back.
 
 #include "core/util/types.hpp"

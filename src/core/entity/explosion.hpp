@@ -94,8 +94,7 @@ public:
     }
 
     // Phase 1. Plays `random.explode` and records every cell the rays reach.
-    // **Consumes the world's own random generator**, one `nextFloat` per ray,
-    // which is what
+    // **Consumes `world.random()`**, one `nextFloat` per ray, which is what
     // makes two creepers in the same spot take different bites out of a wall.
     void cast(TickWorld& world);
 

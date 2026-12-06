@@ -187,11 +187,8 @@ bool tileEntityBearing(TickBehaviour behaviour);
 // once for every cell the entity's box overlaps, every tick it moves.
 //
 // The grouping is one row per class that overrides it, the rule TickBehaviour
-// already follows, and in a1.1.2 that is **two classes and three blocks**:
-//
-//     public void b(cn var1, int var2, int var3, int var4, kh var5) {
-//         var5.a((kh)null, 1);          // hy -- attackEntityFrom(null, 1)
-//     }
+// already follows, and in a1.1.2 that is **two classes and three blocks**. One deals one
+// point of damage to whatever stands in it (the cactus group).
 //
 // and `al`, both pressure plates, whose override arms the plate unless its
 // metadata already says armed.
@@ -378,8 +375,7 @@ struct BlockDef {
     // a higher value both keeps more speed and grants less control.
     float slipperiness;
 
-    // Whether a ray notices this block -- the block's can-collide check,
-    // which in
+    // Whether a ray notices this block -- `Block.canCollideCheck`, which in
     // a1.1.2 is just `isCollidable()`. False for water, lava and fire and true
     // for everything else, including blocks you cannot walk into: a torch has
     // no collision box and is still perfectly targetable, which is the whole
@@ -425,8 +421,7 @@ struct BlockDef {
     // full cubes that do not block light.
     bool fullCube;
 
-    // the block's opaque-cube table entry, which is **not** the same question
-    // as
+    // `Block.opaqueCubeLookup[id]`, which is **not** the same question as
     // `opaque` above even though it agrees with it for all but two blocks.
     //
     // The array is filled once in the Block constructor. `opaque` is what
@@ -468,12 +463,10 @@ struct BlockDef {
 
     // What the world tick does with this block, and how often.
     //
-    // `tickRandomly` is the block's tick-on-load flag, the gate the
-    // random-tick loop
+    // `tickRandomly` is `Block.tickOnLoad[id]`, the gate the random-tick loop
     // consults 80 times per chunk per tick before it dispatches anything, so
     // it is read far more than it is acted on -- hence a byte in the table
-    // rather than a call. `tickRate` is the block's tick-rate method, the
-    // delay a
+    // rather than a call. `tickRate` is `Block.tickRate()`, the delay a
     // scheduled update waits: 10 for almost everything, 5 for water, 30 for
     // lava, 3 for sand, 2 for a redstone torch.
     //

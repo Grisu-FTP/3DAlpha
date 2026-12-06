@@ -6,8 +6,7 @@
 using namespace mc;
 using mc::test::kOpaqueCube;
 
-// the original's per-id opaque-cube table as a loaded jar reports it, against
-// our own column.
+// `Block.opaqueCubeLookup` as a loaded jar reports it, against our own column.
 //
 // The two columns this pins apart are easy to conflate and the consequence is
 // invisible: `opaque` is what `isOpaqueCube()` answers at runtime and drives

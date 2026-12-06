@@ -25,9 +25,9 @@
 // about a quarter more tilt than the geometry has. It exaggerates on purpose.
 //
 // **A chest or furnace cart carries its block, and that is a second pass.**
-// `RenderMinecart`'s field draws it between the tilt and the cart's own model:
-//
-// Chest and furnace carts draw their cargo block after the cart: bind the terrain texture, scale by 0.75, move up 0.3125, turn 90 degrees about the vertical axis, and draw the chest or the unlit furnace the way it looks in the inventory.
+// `RenderMinecart` draws it between the tilt and the cart's own model, when the type is not 0:
+// bind terrain.png, scale by 0.75, lift 0.3125, turn 90 degrees, and draw the chest or
+// furnace block as an inventory item.
 //
 // It is a separate builder rather than six more boxes in the one above because
 // of that first line: the cart is drawn off the **entity** sheet and the block

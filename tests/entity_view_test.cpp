@@ -6,6 +6,7 @@
 #include "scene_world.hpp"
 
 #include "core/entity/mob.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/render/entity_view.hpp"
 #include "core/render/mob_mesh.hpp"
 #include "core/util/frustum.hpp"
@@ -56,9 +57,9 @@ struct Pen {
         drops.watch(scene.w());
     }
 
-    void add(double x, double z)
+    void add(double x, double z, MobType type = MobType::Zombie)
     {
-        CHECK(mobs.spawn(scene.w(), MobType::Zombie, x, kGround, z, 0.0f));
+        CHECK(mobs.spawn(scene.w(), type, x, kGround, z, 0.0f));
     }
 
     int build(const EntityView* view, std::vector<mesh::DetailVertex>* out)
@@ -121,10 +122,23 @@ TEST(a_crowd_behind_the_camera_does_not_use_up_the_budget)
     // More than the buffer holds -- the budget is in vertices, and a zombie
     // takes fewer than the worst model it is sized for -- and every one of them
     // nearer than the three ahead.
+    //
+    // So the crowd fills a half-disc of radius 20 behind the camera: the three
+    // ahead are 20.5 and more away, and a crowd laid out in a plain rectangle
+    // big enough for the grown budget puts its corners farther than that, which
+    // hands a slot to a mob ahead. Starting at z = -3.5 keeps every model
+    // clear of the near plane.
     const int crowd = render::kMobMaxVertices / oneMob + 4;
-    for (int i = 0; i < crowd; ++i) {
-        pen.add(-6.5 + double(i % 7) * 2.0, -8.5 - double(i / 7));
+    int placed = 0;
+    for (double z = -3.5; z > -20.0 && placed < crowd; z -= 1.0) {
+        for (double x = -19.5; x < 20.0 && placed < crowd; x += 2.0) {
+            if (std::hypot(x, z) < 20.0) {
+                pen.add(x, z);
+                ++placed;
+            }
+        }
     }
+    CHECK_EQ(placed, crowd);
 
     // Without a view the nearest fill the buffer and the three are lost.
     const int blind = pen.build(nullptr, &out);
@@ -138,4 +152,111 @@ TEST(a_crowd_behind_the_camera_does_not_use_up_the_budget)
     const Frustum frustum = lookingNorth(float(kGround) + 1.0f);
     const EntityView view(frustum, 0.0, kGround, 0.0);
     CHECK_EQ(pen.build(&view, &out), 3 * oneMob);
+}
+
+// **The slime's shell and the spider's eyes go on exactly the animals the
+// solid pass drew.** Each used to settle a nearest-first cutoff of its own,
+// against its one-box-a-mob buffer but charging every animal its whole model --
+// so with more than about ten mobs loaded, only the nearest dozen or so got
+// eyes or jelly, however much room the bodies had.
+TEST(every_spider_drawn_gets_its_eyes_and_every_slime_its_shell)
+{
+    Pen pen;
+    for (int i = 0; i < 20; ++i) {
+        pen.add(-9.5 + double(i), 3.5);
+    }
+    for (int i = 0; i < 10; ++i) {
+        pen.add(-9.5 + 2.0 * double(i), 8.5, MobType::Spider);
+    }
+    for (int i = 0; i < 6; ++i) {
+        pen.add(-9.5 + 3.0 * double(i), 12.5, MobType::Slime);
+    }
+
+    std::vector<mesh::DetailVertex> solid(usize(render::kMobMaxVertices));
+    std::vector<mesh::DetailVertex> eyes(usize(render::kMobEyeMaxVertices));
+    std::vector<mesh::DetailVertex> shells(usize(render::kMobShellMaxVertices));
+    render::DrawCutoff drawn;
+    const int bodies = render::buildMobs(pen.mobs, 0.0, kGround, 0.0, 0.0f, solid.data(),
+                                         render::kMobMaxVertices, nullptr, &drawn);
+    CHECK(bodies > 0);
+    CHECK_EQ(render::buildMobEyes(pen.mobs, 0.0, kGround, 0.0, 0.0f, eyes.data(),
+                                  render::kMobEyeMaxVertices, nullptr, &drawn),
+             10 * render::kBoxVertices);
+    CHECK_EQ(render::buildMobShells(pen.mobs, 0.0, kGround, 0.0, 0.0f, shells.data(),
+                                    render::kMobShellMaxVertices, nullptr, &drawn),
+             6 * render::kBoxVertices);
+}
+
+// ...and when the bodies are cut for room, so are the eyes: no head-shaped glow
+// floating where a spider was not drawn.
+TEST(a_spider_cut_for_room_has_no_eyes_either)
+{
+    Pen pen;
+    // Furthest first, so pool order would pick the wrong ones.
+    for (int i = 11; i >= 0; --i) {
+        pen.add(0.5, 2.5 + 2.0 * double(i), MobType::Spider);
+    }
+    const int each = render::kSpiderModelParts * render::kBoxVertices;
+    std::vector<mesh::DetailVertex> solid(usize(5 * each));
+    std::vector<mesh::DetailVertex> eyes(usize(render::kMobEyeMaxVertices));
+    render::DrawCutoff drawn;
+    const int bodies = render::buildMobs(pen.mobs, 0.0, kGround, 0.0, 0.0f, solid.data(),
+                                         5 * each, nullptr, &drawn);
+    CHECK_EQ(bodies, 5 * (render::kSpiderModelParts - 1) * render::kBoxVertices);
+    const int lit = render::buildMobEyes(pen.mobs, 0.0, kGround, 0.0, 0.0f, eyes.data(),
+                                         render::kMobEyeMaxVertices, nullptr, &drawn);
+    CHECK_EQ(lit, 5 * render::kBoxVertices);
+    // The five nearest are the ones at 2.5 .. 10.5; the sixth is at 12.5.
+    for (int v = 0; v < lit; ++v) {
+        CHECK(render::entityBlocks(eyes[usize(v)].z) < 11.5);
+    }
+}
+
+// **a1.1.2's draw distance, which is per entity** (`kh.a(D)`): the average
+// edge of the entity's box times 64, measured from the eye to where the entity
+// is this tick. A zombie goes at 64 blocks, a spider at 79, a chicken at 21 --
+// where every one of them used to go at the 31.25 blocks a 1/1024 short reached.
+TEST(each_mob_is_drawn_to_its_own_distance_and_no_further)
+{
+    SceneWorld scene{0, 0};
+    const Frustum frustum = lookingNorth(float(kGround) + 1.62f);
+    EntityView view(frustum, 0.0, kGround, 0.0);
+    view.setEye(0.0, 1.62, 0.0);
+
+    const auto drawnAt = [&](MobType type, double z, const EntityView* v) -> bool {
+        MobSystem mobs{99};
+        if (!mobs.spawn(scene.w(), type, 0.5, kGround, z, 0.0f)) {
+            return false;
+        }
+        std::vector<mesh::DetailVertex> out(usize(render::kMobVerticesEach));
+        return render::buildMobs(mobs, 0.0, kGround, 0.0, 0.0f, out.data(),
+                                 render::kMobVerticesEach, v)
+               > 0;
+    };
+
+    CHECK(drawnAt(MobType::Zombie, 50.0, &view));  // well past the old 31.25
+    CHECK(drawnAt(MobType::Zombie, 63.5, &view));
+    CHECK(!drawnAt(MobType::Zombie, 64.5, &view));
+    CHECK(drawnAt(MobType::Spider, 78.0, &view));  // (1.4 + 0.9 + 1.4) / 3 * 64 = 78.9
+    CHECK(!drawnAt(MobType::Spider, 80.0, &view));
+    CHECK(drawnAt(MobType::Chicken, 20.5, &view));  // 21.3
+    CHECK(!drawnAt(MobType::Chicken, 22.5, &view));
+
+    // A view with no eye applies no distance -- only the units' reach.
+    const EntityView noEye(frustum, 0.0, kGround, 0.0);
+    CHECK(drawnAt(MobType::Chicken, 100.0, &noEye));
+    CHECK(!drawnAt(MobType::Chicken, 170.0, &noEye));
+}
+
+TEST(the_draw_distance_is_the_jars_average_edge_times_sixty_four)
+{
+    CHECK(std::fabs(render::entityDrawRange(0.6, 1.8) - 64.0) < 1e-9);  // a zombie, a player
+    CHECK(std::fabs(render::entityDrawRange(0.25, 0.25) - 16.0) < 1e-9);  // a dropped item
+    CHECK(std::fabs(render::entityDrawRange(1.5, 0.6) - 76.8) < 1e-9);    // a boat
+    const Frustum frustum = lookingNorth(0.0f);
+    EntityView view(frustum, 0.0, 0.0, 0.0);
+    view.setEye(0.5, 0.0, 0.5);
+    // Measured from the eye, not the origin, and strictly inside.
+    CHECK(view.inRange(0.5, 0.0, 16.4, 16.0));
+    CHECK(!view.inRange(0.5, 0.0, 16.5, 16.0));
 }

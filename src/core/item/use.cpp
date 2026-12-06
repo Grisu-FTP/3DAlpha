@@ -7,6 +7,7 @@
 #include "core/audio/block_sound.hpp"
 #include "core/audio/sound_engine.hpp"
 #include "core/entity/arrow.hpp"
+#include "core/entity/snowball.hpp"
 #include "core/entity/boat.hpp"
 #include "core/entity/minecart.hpp"
 #include "core/entity/mob.hpp"
@@ -31,9 +32,8 @@ namespace {
 using block::BlockId;
 using block::TickBehaviour;
 
-// `World`'s method -- **World.canBlockBePlacedAt**, which is not the same method
-// as the block's own placement condition and is the one a placement actually
-// asks:
+// **`World.canBlockBePlacedAt`**, which is not the same method
+// as `Block.canPlaceBlockAt` and is the one a placement actually asks:
 //
 // The world's placement test runs three checks in order. If the block has a collision box and a blocking entity overlaps it, placement fails (the box check is skipped for blocks flagged to ignore it). If the target cell holds water, lava, fire or snow, placement succeeds whatever the block's own condition says. Otherwise it needs a real block id, an empty cell, and the block's own placement condition to agree.
 //
@@ -174,8 +174,7 @@ bool useSign(tick::TickWorld& world, const entity::RayHit& hit, float yawDegrees
     const int y = hit.placeY();
     const i32 z = hit.placeZ();
 
-    // The cell has to be free. the block's own placement condition is "air or
-    // something
+    // The cell has to be free. `Block.canPlaceBlockAt` is "air or something
     // that gets replaced", which is what `canBePlacedAt` already answers.
     BlockId placed = block::kAir;
     u8 metadata = 0;
@@ -210,11 +209,85 @@ bool useSign(tick::TickWorld& world, const entity::RayHit& hit, float yawDegrees
     return true;
 }
 
-// `ItemBlock`'s method -- ItemBlock.onItemUse, which every ordinary item
+// Whether the player's box overlaps a full cube at the cell -- the clearance
+// test for turning a single slab into a double one, where the cell is not air.
+bool cellBlockedByPlayer(i32 x, int y, i32 z, const AABB& playerBox)
+{
+    return AABB{0.0, 0.0, 0.0, 1.0, 1.0, 1.0}
+        .offset(double(x), double(y), double(z))
+        .intersects(playerBox);
+}
+
+// The Extra Setting `improvedSlabPlacement`, which replaces `ItemBlock`'s path for a
+// slab: the half comes from where the block was struck, and the opposite half
+// of a single slab fills in to a double slab in the same cell.
+//
+// Returns false when nothing was placed. A snow layer is left to the ordinary
+// path, which already puts the block into the snow's own cell.
+bool useSlabImproved(tick::TickWorld& world, BlockId placed, const entity::RayHit& hit,
+                     const AABB& playerBox, const Effects& effects)
+{
+    const BlockId slab = BlockId(mcver::Block::Slab);
+    const BlockId doubleSlab = BlockId(mcver::Block::DoubleSlab);
+    const int face = int(hit.face);
+
+    const auto merge = [&](i32 x, int y, i32 z) {
+        if (cellBlockedByPlayer(x, y, z, playerBox)) {
+            return false;
+        }
+        world.setBlockAndDataWithNotify(x, y, z, doubleSlab, 0);
+        playAt(effects, audio::placeCue(placed), x, y, z);
+        return true;
+    };
+    const auto isTop = [&](i32 x, int y, i32 z) {
+        return (world.dataAt(x, y, z) & block::kSlabTopBit) != 0;
+    };
+
+    // The top of a bottom slab, or the underside of a top one, completes it.
+    if (world.blockAt(hit.x, hit.y, hit.z) == slab) {
+        const bool top = isTop(hit.x, hit.y, hit.z);
+        if ((face == int(mesh::kFacePosY) && !top) || (face == int(mesh::kFaceNegY) && top)) {
+            return merge(hit.x, hit.y, hit.z);
+        }
+    }
+
+    const i32 x = hit.placeX();
+    const int y = hit.placeY();
+    const i32 z = hit.placeZ();
+
+    // The underside of something is the top half of the cell below it, the top
+    // of something the bottom half, and a side is whichever half was aimed at.
+    // `>` and not `>=`: a guest's click carries no height and arrives as
+    // exactly the middle, which has to read as the lower half.
+    const bool top = face == int(mesh::kFaceNegY)
+                         ? true
+                         : face == int(mesh::kFacePosY) ? false
+                                                        : hit.hitY - double(hit.y) > 0.5;
+
+    // Aimed past the edge of a single slab into the half it leaves empty.
+    if (world.blockAt(x, y, z) == slab && isTop(x, y, z) != top) {
+        return merge(x, y, z);
+    }
+
+    const u8 metadata = top ? block::kSlabTopBit : 0;
+    if (!canBePlacedAt(world, placed, metadata, x, y, z, playerBox)) {
+        return false;
+    }
+    world.setBlockAndDataWithNotify(x, y, z, placed, metadata);
+    playAt(effects, audio::placeCue(placed), x, y, z);
+    return true;
+}
+
+// `ItemBlock.onItemUse`, which every ordinary item
 // in the hand goes through.
 bool useBlock(tick::TickWorld& world, BlockId placed, const entity::RayHit& hit,
               const AABB& playerBox, const Effects& effects)
 {
+    if (placed == BlockId(mcver::Block::Slab) && world.improvedSlabPlacement()
+        && block::def(world.blockAt(hit.x, hit.y, hit.z)).tick != TickBehaviour::SnowLayer) {
+        return useSlabImproved(world, placed, hit, playerBox, effects);
+    }
+
     i32 x = hit.x;
     int y = hit.y;
     i32 z = hit.z;
@@ -283,8 +356,7 @@ bool useBlock(tick::TickWorld& world, BlockId placed, const entity::RayHit& hit,
 //     bit 2. It is what makes a pair of doors meet in the middle.
 //
 // There is no `checkIfAABBIsClear` here, which is not an omission: ItemDoor
-// asks the block's own placement condition directly and never the world's
-// placement test,
+// asks `Block.canPlaceBlockAt` directly and never the world's placement test,
 // so a1.1.2 lets you close a door on yourself.
 bool useDoor(tick::TickWorld& world, BlockId door, const entity::RayHit& hit,
              float yawDegrees, const Effects& effects)
@@ -363,8 +435,6 @@ BlockId farmlandBlock()
 // a method of another original class -- **ItemHoe.onItemUse**, the whole of what a hoe
 // is. There is no other method on the class.
 //
-// Using a hoe: the cell must be dirt, or grass with nothing solid above it. The tilled-field step sound plays at volume (v+1)/2 and pitch times 0.8, the cell becomes tilled field, and the hoe takes 1 damage. Only when the cell was grass, and a one-in-eight draw succeeds, does a seed item also appear, at a random point in the middle 70% of the cell horizontally and 1.2 up, with a pickup delay of 10 ticks.
-//
 // Five things in it are not what a reader would guess, and four of them are
 // visible in play:
 //
@@ -442,10 +512,9 @@ bool useHoe(tick::TickWorld& world, const entity::RayHit& hit, const Effects& ef
 
 // ------------------------------------------------------------------ the seeds
 
-// a method of another original class -- **ItemSeeds.onItemUse**, which is seven lines
-// and one of them is missing a test:
-//
-// Seeds are used only on the top face. If the clicked cell is tilled farmland, the crop block is placed in the cell above it with a neighbour notification, one item is consumed, and the click counts as used; otherwise it fails.
+// **`ItemSeeds.onItemUse`**, which is seven lines
+// and one of them is missing a test: planting writes the crop one cell above the
+// farmland, and decrements the stack, with no check of what is already there.
 //
 // **It writes the crop over whatever is above the farmland.** There is no
 // `isAirBlock`, no `canBlockBePlacedAt` and no `canPlaceBlockAt` anywhere in
@@ -478,10 +547,9 @@ bool useSeeds(tick::TickWorld& world, BlockId crop, const entity::RayHit& hit)
     return true;
 }
 
-// `ItemRecord`'s method -- **ItemRecord.onItemUse**, which is seven lines
-// and is the only way a disc gets into a jukebox:
-//
-// A disc is used on the clicked cell only if it is an empty jukebox (metadata zero). The jukebox's metadata becomes this disc's index relative to record 13 plus one, the disc's music starts, one item is consumed, and the click counts as used.
+// **`ItemRecord.onItemUse`**, which is seven lines
+// and is the only way a disc gets into a jukebox: an empty jukebox gets the record's id
+// as metadata and starts it playing, and the stack shrinks by one.
 //
 // **The struck cell, not the face's offset.** A disc is not placed past the
 // block it is clicked on; it goes *into* it, which is why this cannot be an
@@ -511,10 +579,9 @@ bool useRecord(tick::TickWorld& world, ItemId held, const char* track,
 // original the two are different objects for exactly that reason.
 JavaRandom itemRand{0};
 
-// `ItemFlintAndSteel`'s method -- **ItemFlintAndSteel.onItemUse**, and it is not
-// an `ItemBlock` at all. The whole method is:
-//
-// The clicked face is turned into an offset to the neighbouring cell. If that cell is empty, the ignite sound plays at its centre with a pitch of 0.8 to 1.2 and fire is placed with a neighbour notification. Either way the item takes 1 damage and the click counts as used.
+// **`ItemFlintAndSteel.onItemUse`**, and it is not
+// an `ItemBlock` at all. The whole method: find the target cell from the face, and if it
+// is air play the ignite sound and set fire there; the tool is damaged either way.
 //
 // Three ways it differs from the placement path it used to be routed through,
 // and all three are audible or visible:
@@ -818,10 +885,10 @@ ItemUse useItem(tick::TickWorld& world, ItemId held, double eyeX, double eyeY, d
     // `onItemRightClick` this build can perform.
     //
     // a method of another original class's three steps in its order: take an arrow, play `random.bow`,
-    // spawn one `EntityArrow`. **The first is not done here**: Survival takes the arrow
-    // before it calls this (`main.cpp`, beside the food), and Creative's hand
+    // spawn one `EntityArrow`. **The first is not done here** -- see
+    // core/entity/arrow.hpp: this build has no stack depletion anywhere, so
     // is a catalogue rather than a stock. The player gets it back by walking
-    // over it once it has stuck -- `ArrowSystem::collect`. The pitch is the
+    // rather than a catalogue. The pitch is the original's,
     // original's, `1 / (rand * 0.4 + 0.8)`.
     if (heldDef.spawns == SpawnsEntity::Arrow) {
         if (effects.entities.arrows == nullptr) {
@@ -838,6 +905,25 @@ ItemUse useItem(tick::TickWorld& world, ItemId held, double eyeX, double eyeY, d
             return ItemUse{false, held};
         }
         playBowShot(effects, eyeX, eyeY, eyeZ);
+        return ItemUse{true, held};
+    }
+
+    // **The snowball**: `ItemSnowball.onItemRightClick` -- `random.bow` at volume
+    // 0.5 and pitch `0.4 / (rand * 0.4 + 0.8)` from the thrower, then one
+    // `EntitySnowball`. The stack's own decrement is the caller's, on the same
+    // success path as the boat's. The jar asks nothing of the world first, so
+    // there is nothing here to refuse but a full pool.
+    if (heldDef.spawns == SpawnsEntity::Snowball) {
+        if (effects.entities.snowballs == nullptr) {
+            return ItemUse{false, held};
+        }
+        const double horizontal = std::sqrt(dirX * dirX + dirZ * dirZ);
+        const float yaw = float(std::atan2(-dirX, dirZ) * 180.0 / 3.1415927410125732);
+        const float pitch = float(-std::atan2(dirY, horizontal) * 180.0 / 3.1415927410125732);
+        if (!effects.entities.snowballs->throwFrom(world, eyeX, eyeY, eyeZ, yaw, pitch)) {
+            return ItemUse{false, held};
+        }
+        playSnowballSound(effects, eyeX, eyeY, eyeZ);
         return ItemUse{true, held};
     }
 
@@ -1135,6 +1221,16 @@ const char* limitMessage(LimitedEntity which)
 void playBowSound(const Effects& effects, double x, double y, double z)
 {
     playBowShot(effects, x, y, z);
+}
+
+void playSnowballSound(const Effects& effects, double x, double y, double z)
+{
+    if (effects.sound == nullptr) {
+        return;
+    }
+    static JavaRandom pitchRand(0x736e6f77LL);  // "snow"
+    const float pitch = 0.4f / (pitchRand.nextFloat() * 0.4f + 0.8f);
+    effects.sound->playSoundAt("random.bow", x, y, z, 0.5f, pitch);
 }
 
 }  // namespace mc::item

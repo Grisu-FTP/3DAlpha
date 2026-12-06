@@ -65,13 +65,7 @@ int fenceBoxes(int connections, AABB* out, int max)
 // The method resets the bounds to the whole cell (`Block`'s method, setBlockBounds-
 // ForItemRender), draws the top and the bottom there, and then draws each of
 // the four sides as a full-cell face under `Tessellator.addTranslation(±f)`
-// with `f = 0.0625F`:
-//
-//     float f = 0.0625F;
-//     renderBottomFace(block, 0, 0, 0, tile(0));   // no translation
-//     renderTopFace   (block, 0, 0, 0, tile(1));   // no translation
-//     addTranslation(0, 0,  f); renderEastFace (...); addTranslation(0, 0, -f);
-//     ...
+// with `f = 0.0625F`: bottom and top untranslated, each side translated by +-f and back.
 //
 // So a cactus item is a **full-size cube whose four sides are pushed in a
 // sixteenth**, exactly the shape `mesh::addCactus` draws in the world -- and

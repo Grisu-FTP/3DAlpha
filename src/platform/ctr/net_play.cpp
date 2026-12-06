@@ -138,9 +138,13 @@ void NetPlay::apply(const net::Packet& p, render::WorldStreamer& world,
             break;
         }
         // Another player, one of the host's arrows or one of its mobs -- see
-        // `RemoteEntities::hitFrom`.
+        // `RemoteEntities::hitFrom`. A shot (`kUseShot`) names the arrow or
+        // snowball that landed instead, and `shotFrom` finds who loosed it.
         net::IncomingHit hit;
-        if (entities_.hitFrom(i32(p.integer(0)), &hit)) {
+        const bool found = p.integer(2) == net::kUseShot
+                               ? entities_.shotFrom(i32(p.integer(0)), &hit)
+                               : entities_.hitFrom(i32(p.integer(0)), &hit);
+        if (found) {
             hit_ = hit;
         }
         break;

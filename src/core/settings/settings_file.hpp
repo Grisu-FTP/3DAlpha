@@ -1,7 +1,7 @@
 #pragma once
 
-// sdmc:/alpha/3ds.ini -- the handful of choices that have to survive a power
-// cycle.
+// The port's settings file -- `kSettingsPath`, alpha/3ds.ini on a 3DS -- and
+// the handful of choices that have to survive a power cycle.
 //
 // docs/assets.md has named this file since before anything wrote it. It is ours
 // rather than the original's: a1.1.2's own `options.txt` is a different file
@@ -23,7 +23,10 @@
 
 namespace mc::settings {
 
-inline constexpr char kSettingsPath[] = "sdmc:/alpha/3ds.ini";
+// **Where this port keeps the file.** Not core's to say: each port names its
+// own in src/platform/port/port.cpp -- "sdmc:/alpha/3ds.ini" on a 3DS,
+// "sdmc:/alpha/settings.ini" on a Switch.
+extern const char kSettingsPath[];
 
 struct GameSettings {
     // 0 means "not chosen yet"; the menu fills in the per-model default it has
@@ -57,8 +60,7 @@ struct GameSettings {
     int audio = -1;
 
     // 0..100, because that is what the original's own label prints --
-    // the label text: the option name followed by the percentage, or OFF at
-    // zero -- and because
+    // `"Music: " + (v > 0 ? (int)(v * 100) + "%" : "OFF")` -- and because
     // parseInt is the only parser this file has. The conversion to the float
     // the gain arithmetic wants happens once, at the seam.
     //
@@ -73,6 +75,87 @@ struct GameSettings {
     // becomes `kDefaultSensitivity`. See core/settings/sensitivity.hpp for the
     // curve and for why 100% is exactly unity.
     int lookSensitivity = -1;
+
+    // a1.1.2's "Invert mouse" (`invertYMouse`): pushing up looks down. Off is
+    // both the original's default and what a file without the key means, so a
+    // file written before the row existed reads exactly as it played.
+    bool invertLook = false;
+
+    // **Which stick walks and which one turns.** 3DAlpha's Controls row picks
+    // between its d-pad, circle pad and C-stick, which are that console's;
+    // on a pad with two sticks the same question has one bit in it. Off is the
+    // usual pairing: left walks, right looks.
+    bool swapSticks = false;
+
+    // **Whether the second screen is the main one.** A console with two
+    // displays has to answer this and a 3DS does not, so this is the one
+    // setting here that has no counterpart there; it is in the shared file
+    // rather than in the platform layer because everything else a player
+    // chose is, and a key nothing reads costs a line. Off is the arrangement
+    // the game is designed around: the big screen plays the game and the
+    // second one carries the map and the inventory.
+    bool swapScreens = false;
+
+    // **How much of a television's edges to keep clear, as a percentage of
+    // each edge.** a1.1.2 puts its hotbar at `height - 22`, flush with the
+    // bottom of the screen, which is right on a monitor and wrong on a set
+    // that overscans: the console hands the panel the whole picture and the
+    // panel throws a few percent of it away, taking the bottom row of the
+    // hotbar with it. Nothing on the console can ask a television how much it
+    // crops -- there is no such query in GX2 or AVM -- so this is the player
+    // telling the game what they can see.
+    //
+    // **Zero is the original's own layout** and the default, because a capture
+    // card, a monitor and an emulator all show the whole frame and a border
+    // none of them needs would be a deviation for its own sake. 0 to
+    // `kMaxTvBorder`; the in-game overlay and the menus move in by it and the
+    // world still fills the screen, because a few cropped blocks of terrain
+    // cost nothing. The GamePad never gets one: it is a panel wired to the
+    // console and it shows every pixel it is given.
+    //
+    // Like `swapScreens`, a key with no 3DS counterpart -- a 3DS has no
+    // television. It is here rather than in the platform layer because
+    // everything else the player chose is.
+    int tvBorder = 0;
+
+    // **The GUI scale as a percent of a1.1.2's own ScaledResolution** (100 = what the original
+    // would pick for the panel). `kMinGuiScale` to `kMaxGuiScale`; the platform layer turns it into
+    // a whole number of device pixels per GUI pixel so text and icons stay sharp. Key `gui_scale`.
+    int guiScale = 100;
+
+    // **How tall the world is drawn, in lines, with the console docked: 0 = native, 2160
+    // (4K and 1440, the Switch 2 only), 1080, 720, 480 or 240.** Native is whatever mode the console is set
+    // to output; a smaller number renders the world at that height and scales it up to the
+    // panel, with the GUI still drawn at the panel's real resolution. It never renders above
+    // the panel. The GamePad has no such row: it is a fixed 854 x 480 panel. Like `tvBorder`,
+    // a key with no 3DS counterpart.
+    int tvRenderHeight = 0;
+
+    // **The same, with the console in the hand: 0 = native (the screen's own height), 720, 480
+    // or 240.** Its own key, so docking does not move a setting that was chosen for the other
+    // screen.
+    int handheldRenderHeight = 0;
+
+    // **The frame rate cap with the console docked, 30 / 60 / 90 / 120; 0 = the default, 60.**
+    // Only the Switch 2 shows the row (it has a 120 Hz display mode); every other console
+    // keeps the value and ignores it. The dock pairs resolution with refresh rate and has no
+    // 4K at 120, so 90 and 120 only apply when 4K is not wanted. A key with no 3DS
+    // counterpart; a file from before the split holds one `fps_limit` that fills both.
+    int tvFpsLimit = 0;
+
+    // **The same, with the console in the hand** (1080p at up to 120 Hz).
+    int handheldFpsLimit = 0;
+
+    // **"Alpha 1.1.2" in the top left of the overlay**, as the real game draws
+    // it. Off by default; a key with no 3DS counterpart.
+    bool showVersion = false;
+
+    // Graphics screen toggles. All default on; a file without the keys keeps them on.
+    bool viewBobbing = true;
+    bool entityShadows = true;
+    bool clouds = true;
+    // `GuiIngame`'s vignette, which the jar draws only on fancy graphics.
+    bool vignette = true;
 
     // **Which stick walks and which one turns** -- see
     // core/settings/control_scheme.hpp for the three pairings and why there
@@ -125,6 +208,44 @@ struct GameSettings {
 // power-off can cost and how often a console with a card in it should be
 // writing to it; generated columns do not wait for it in any case.
 inline constexpr int kDefaultAutosaveSeconds = 45;
+
+// **The most of a television's edge a player can ask the game to keep clear.**
+// Eight percent is past the worst overscan anybody reports and still leaves a
+// 720p set 202 of a1.1.2's GUI rows to put a menu in; a border wider than the
+// scaled screen can spare would be a setting that breaks the screens it is
+// meant to rescue. See `GameSettings::tvBorder`.
+inline constexpr int kMaxTvBorder = 8;
+
+// **The GUI scale row's range and step**, in percent of the automatic scale. 50 halves it (more
+// room); 150 is half again as big; the menus scroll to fit.
+inline constexpr int kMinGuiScale = 50;
+inline constexpr int kMaxGuiScale = 150;
+inline constexpr int kGuiScaleStep = 25;
+
+// **The render heights the docked row offers**, after "native" (0). 2160 is the
+// Switch 2's 4K: the world is drawn at the panel's own size and the console is kept at
+// 4K, which holds the frame rate to 60. See `GameSettings::tvRenderHeight`.
+inline constexpr int kTvRenderHeights[] = {2160, 1440, 1080, 720, 480, 240};
+
+// Anything else a hand-edited file holds reads as native.
+inline constexpr bool isTvRenderHeight(int lines)
+{
+    return lines == 2160 || lines == 1440 || lines == 1080 || lines == 720 || lines == 480
+           || lines == 240;
+}
+
+// The handheld row: the screen is 1080p at most, so 1080 is native and 2160 means nothing.
+inline constexpr bool isHandheldRenderHeight(int lines)
+{
+    return lines == 720 || lines == 480 || lines == 240;
+}
+
+// **The frame rate caps the Switch 2's "FPS limit" rows offer.** Anything else
+// a hand-edited file holds reads as the default, 60.
+inline constexpr bool isFpsLimit(int fps)
+{
+    return fps == 30 || fps == 60 || fps == 90 || fps == 120;
+}
 
 // False when there is no file, which is the ordinary first-boot state; *out is
 // left at its defaults either way. A malformed line is skipped rather than

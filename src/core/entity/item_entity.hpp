@@ -171,7 +171,7 @@ struct ItemEntity {
     // the world. See core/net/entities.hpp.
     i32 entityId = 0;
 
-    // **Where the server last said this item was** -- `kh.bd/be/bf`, which
+    // **Where the server last said this item was** -- `Entity.serverPosX/Y/Z`, which
     // every entity carries in the jar. A relative move is added to this and not
     // to `x`, which has gone on falling and sliding here since. Meaningless
     // while `entityId` is zero.
@@ -379,6 +379,7 @@ public:
 
 private:
     friend struct PersistentEntities;
+    friend struct ChunkEntities;
     ItemEntity* allocate(bool mayEvict);
 
     // `spawn`, answering where the item went. `mayEvict` false is

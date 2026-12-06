@@ -2,6 +2,8 @@
 
 #include "core/io/volume_info.hpp"
 #include "core/settings/world_settings.hpp"
+#include "core/util/compress.hpp"
+#include "core/util/game_version.hpp"
 #include "core/util/crc32.hpp"
 #include "core/world/any_storage.hpp"
 #include "core/world/format/manifest.hpp"
@@ -35,6 +37,30 @@ bool isReservedName(std::string_view name)
     int consumed = 0;
     return std::sscanf(std::string(name).c_str(), "r.%d.%d.3dr%n", &rx, &rz, &consumed) == 2
            && name.size() == usize(consumed);
+}
+
+// Packing writes the version records a real world lacks (`???`, not ours). Any
+// failure leaves the bytes exactly as read: the stamp is a courtesy, and a
+// level.dat this build cannot decode is not one to rewrite.
+void recordUnknownVersions(std::vector<u8>* gzipped)
+{
+    std::vector<u8> plain;
+    if (!zip::decompress(ConstByteSpan(gzipped->data(), gzipped->size()), plain,
+                         mcver::LevelCodec::kWrapper, mcver::LevelCodec::kMaxDecodedBytes)) {
+        return;
+    }
+    LevelData level;
+    if (!mcver::LevelCodec::decode(plain, &level)) {
+        return;
+    }
+    stampConverted(&level);
+    plain.clear();
+    std::vector<u8> packed;
+    if (!mcver::LevelCodec::encode(level, &plain)
+        || !zip::compress(plain, packed, mcver::LevelCodec::kWrapper)) {
+        return;
+    }
+    *gzipped = std::move(packed);
 }
 
 std::string join(std::string_view dir, std::string_view name)
@@ -267,6 +293,9 @@ ConvertResult packWorld(io::FileSystem& fs, const std::string& world,
     Manifest manifest;
     manifest.summary.lastPlayed = level.lastPlayed;
     manifest.summary.randomSeed = level.randomSeed;
+    // The world list reads this instead of opening level.dat. A world with no
+    // record stays 0 (unknown), which is what `???` means.
+    manifest.summary.savedVersion = encodeGameVersion(parseGameVersion(level.savedIn));
 
     // What the source held, kept so verification can compare against the bytes
     // that were read rather than against the bytes that were written.
@@ -344,6 +373,9 @@ ConvertResult packWorld(io::FileSystem& fs, const std::string& world,
         bytes.clear();
         if (!fs.readFile(join(world, entry.relative).c_str(), &bytes, kMaxStashedFileBytes)) {
             return ConvertResult::SourceUnreadable;
+        }
+        if (entry.relative == "level.dat") {
+            recordUnknownVersions(&bytes);
         }
         if (!manifest.addFile(entry.relative, ConstByteSpan(bytes.data(), bytes.size()))) {
             removeTree(fs, staging);

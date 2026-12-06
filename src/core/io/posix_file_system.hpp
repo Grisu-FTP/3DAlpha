@@ -22,11 +22,12 @@ class PosixFileSystem : public FileSystem {
 public:
     bool readFile(const char* path, std::vector<u8>* out, usize maxSize) override;
     bool writeFileAtomic(const char* path, ConstByteSpan data) override;
+    int lastWriteError() const override;
 
     // **For tests only**: makes the random-access files on a host take the same
-    // seek-and-write road the consoles must, so the code that runs on hardware is
-    // the code the suite runs. `strict` also refuses a seek past the end of the
-    // file, as the Wii U does.
+    // seek-and-write road the consoles must, so the code that runs on hardware
+    // is the code the suite runs.
+    // `strict` also refuses a seek past the end of the file, as the Wii U does.
     static void forceSeekIoForTests(bool force, bool strict = false);
     bool exists(const char* path) override;
     bool isDirectory(const char* path) override;
@@ -37,6 +38,7 @@ public:
     bool listDirectory(const char* path, void* context, DirVisitor visit) override;
     std::unique_ptr<RandomAccessFile> openRandomAccess(const char* path, bool create) override;
     bool rename(const char* from, const char* to) override;
+
 };
 
 }  // namespace mc::io

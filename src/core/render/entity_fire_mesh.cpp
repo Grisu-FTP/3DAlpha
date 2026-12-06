@@ -3,7 +3,7 @@
 #include "core/render/entity_fire_mesh.hpp"
 
 #include "core/render/draw_budget.hpp"
-#include "core/render/entity_range.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/texture/texture_fx.hpp"
 #include "core/util/math_helper.hpp"
 
@@ -12,16 +12,11 @@ namespace {
 
 constexpr float kPi = 3.1415927f;
 
-// 1/256 of a block, which reaches 125 blocks either way of the origin -- see
-// the header. `kLimit` is what one sheet's corner may reach; how far an
-// entity's flames are drawn at all is its own range, in `buildPool`.
-constexpr double kUnits = double(kEntityUnitsPerBlock);
-constexpr double kLimit = 32000.0 / kUnits;
-
+// The entity encoding (entity_units.hpp): 1/1024 of a block near the origin and
+// coarser out to `kEntityReach`.
 i16 toUnits(double blocks)
 {
-    const double units = blocks * kUnits;
-    return i16(units >= 0.0 ? units + 0.5 : units - 0.5);
+    return entityUnits(blocks);
 }
 
 // the 1.4 constant -- a sheet is taller than the unit it is stepped by, which
@@ -130,8 +125,7 @@ int buildEntityFire(double relX, double relY, double relZ, float width, float he
             cx[c] = relX + double(lx * facing.cosYaw + lz * facing.sinYaw);
             cy[c] = relY + double(ly);
             cz[c] = relZ + double(lz * facing.cosYaw - lx * facing.sinYaw);
-            fits = fits && cx[c] >= -kLimit && cx[c] <= kLimit && cy[c] >= -kLimit
-                   && cy[c] <= kLimit && cz[c] >= -kLimit && cz[c] <= kLimit;
+            fits = fits && withinEntityReach(cx[c], cy[c], cz[c]);
         }
 
         // **A sheet the position cannot express is dropped, not clamped**, the
@@ -168,43 +162,15 @@ int buildEntityFire(double relX, double relY, double relZ, float width, float he
 
 namespace {
 
-// One burning entity, reduced to what a sheet stack needs: where it is
-// relative to the caller's origin, and how big its box is. `alight` is the
-// pool's own `fire > 0`.
+// One burning entity, reduced to what a sheet stack needs -- where it is drawn
+// and how big its box is -- and to what a1.1.2's draw distance asks: where it
+// is this tick and how far that kind of entity is drawn.
 struct Burning {
-    double x, y, z;
+    double x, y, z;           // interpolated, as the stack is drawn
+    double posX, posY, posZ;  // this tick's, as `kh.a(D)` measures
     float width, height;
+    double range;             // `kh.a(D)`'s distance; 0 draws it at any distance
 };
-
-// The loop every pool below runs. `at(i, &out)` answers whether entity `i` is
-// alight and fills in where it is; everything else -- the range check, the
-// cutoff and the sheets -- is the same for all six.
-template <class At>
-int buildPool(int count, At at, double originX, double originY, double originZ, int tile,
-              FireFacing facing, mesh::DetailVertex* out, int max, DrawCutoff* cutoff)
-{
-    int written = 0;
-    for (int i = 0; i < count && written + 4 <= max; ++i) {
-        Burning b{};
-        if (!at(i, &b)) {
-            continue;
-        }
-        const double px = b.x - originX;
-        const double py = b.y - originY;
-        const double pz = b.z - originZ;
-        // The same `Entity`'s method the entity's own pass admits it by.
-        if (!entityInDrawRange(px, py, pz, b.width, b.height)) {
-            continue;
-        }
-        const int cost = entityFireLayers(b.width, b.height) * 4;
-        if (!cutoff->admit(px, py, pz, cost)) {
-            continue;
-        }
-        written += buildEntityFire(px, py, pz, b.width, b.height, tile, facing,
-                                   out + written, max - written);
-    }
-    return written;
-}
 
 // `prev + (pos - prev) * partialTicks`, which every pool interpolates the same
 // way and which must agree with the pass that draws the entity itself.
@@ -213,11 +179,121 @@ double lerp(double prev, double now, float partial)
     return prev + (now - prev) * double(partial);
 }
 
+// **Every burning entity in the scene**, pool by pool. The tally and the build
+// both walk this, so they see the same entities at the same positions.
+template <class Visit>
+void forEachBurning(const FireScene& scene, float partial, Visit visit)
+{
+    if (scene.mobs != nullptr) {
+        const entity::MobSystem& pool = *scene.mobs;
+        for (int i = 0; i < pool.count(); ++i) {
+            const entity::Mob& m = pool[i];
+            if (!m.alive || m.fire <= 0) {
+                continue;
+            }
+            // A mob's `yOffset` is zero, so this is its feet -- the same origin
+            // `buildMobs` poses the model from.
+            visit(Burning{m.body.renderX(partial), m.body.renderEyeY(partial),
+                          m.body.renderZ(partial), m.body.x, m.body.posY, m.body.z,
+                          m.body.width, m.body.height,
+                          entityDrawRange(double(m.body.width), double(m.body.height))});
+        }
+    }
+    if (scene.items != nullptr) {
+        const entity::ItemEntitySystem& pool = *scene.items;
+        for (int i = 0; i < pool.count(); ++i) {
+            const entity::ItemEntity& e = pool[i];
+            if (!e.alive() || e.fire <= 0) {
+                continue;
+            }
+            visit(Burning{lerp(e.prevX, e.x, partial), lerp(e.prevY, e.y, partial),
+                          lerp(e.prevZ, e.z, partial), e.x, e.y, e.z, float(entity::kItemSize),
+                          float(entity::kItemSize),
+                          entityDrawRange(entity::kItemSize, entity::kItemSize)});
+        }
+    }
+    if (scene.boats != nullptr) {
+        const entity::BoatSystem& pool = *scene.boats;
+        for (int i = 0; i < pool.count(); ++i) {
+            const entity::Boat& e = pool[i];
+            if (!e.alive || e.fire <= 0) {
+                continue;
+            }
+            visit(Burning{lerp(e.prevX, e.x, partial), lerp(e.prevY, e.y, partial),
+                          lerp(e.prevZ, e.z, partial), e.x, e.y, e.z,
+                          float(entity::kBoatWidth), float(entity::kBoatYOffset * 2.0),
+                          entityDrawRange(entity::kBoatWidth, entity::kBoatHeight)});
+        }
+    }
+    if (scene.minecarts != nullptr) {
+        const entity::MinecartSystem& pool = *scene.minecarts;
+        for (int i = 0; i < pool.count(); ++i) {
+            const entity::Minecart& e = pool[i];
+            if (!e.alive || e.fire <= 0) {
+                continue;
+            }
+            visit(Burning{lerp(e.prevX, e.x, partial), lerp(e.prevY, e.y, partial),
+                          lerp(e.prevZ, e.z, partial), e.x, e.y, e.z,
+                          float(entity::kMinecartWidth), float(entity::kMinecartYOffset * 2.0),
+                          entityDrawRange(entity::kMinecartWidth, entity::kMinecartHeight)});
+        }
+    }
+    if (scene.fallingBlocks != nullptr) {
+        const entity::FallingBlockSystem& pool = *scene.fallingBlocks;
+        for (int i = 0; i < pool.count(); ++i) {
+            const entity::FallingBlock& e = pool[i];
+            if (!e.alive() || e.fire <= 0) {
+                continue;
+            }
+            visit(Burning{lerp(e.prevX, e.x, partial), lerp(e.prevY, e.y, partial),
+                          lerp(e.prevZ, e.z, partial), e.x, e.y, e.z,
+                          float(entity::kFallingBlockSize), float(entity::kFallingBlockSize),
+                          entityDrawRange(entity::kFallingBlockSize, entity::kFallingBlockSize)});
+        }
+    }
+    if (scene.primedTnt != nullptr) {
+        const entity::PrimedTntSystem& pool = *scene.primedTnt;
+        for (int i = 0; i < pool.count(); ++i) {
+            const entity::PrimedTnt& e = pool[i];
+            if (!e.alive() || e.fire <= 0) {
+                continue;
+            }
+            visit(Burning{lerp(e.prevX, e.x, partial), lerp(e.prevY, e.y, partial),
+                          lerp(e.prevZ, e.z, partial), e.x, e.y, e.z,
+                          float(entity::kPrimedTntSize), float(entity::kPrimedTntSize),
+                          entityDrawRange(entity::kPrimedTntSize, entity::kPrimedTntSize)});
+        }
+    }
+    // This console's own body, which is only here in the third-person views and
+    // is never out of its own range.
+    if (scene.self != nullptr && scene.self->burning) {
+        const net::RemotePlayer& p = *scene.self;
+        visit(Burning{p.renderX(partial), p.renderY(partial), p.renderZ(partial), p.x, p.y, p.z,
+                      entity::kPlayerWidth, entity::kPlayerHeight, 0.0});
+    }
+}
+
+// Whether a burning entity's flames are drawn at all, and where they stand
+// relative to the origin: within the entity units' reach, within a1.1.2's draw
+// distance for what is burning (the flames are drawn by the entity's own
+// `doRenderShadowAndFire`, so they go where it goes), and in the frustum.
+bool placeBurning(const Burning& b, double originX, double originY, double originZ,
+                  const EntityView* view, double* px, double* py, double* pz)
+{
+    *px = b.x - originX;
+    *py = b.y - originY;
+    *pz = b.z - originZ;
+    return withinEntityReach(*px, *py, *pz)
+           && (b.range <= 0.0
+               || inRange(view, b.posX - originX, b.posY - originY, b.posZ - originZ, b.range))
+           && canSee(view, *px, *py, *pz, double(b.width) + double(b.height) + 1.0);
+}
+
 }  // namespace
 
 int buildEntityFires(const FireScene& scene, float viewYawDegrees, double originX,
                      double originY, double originZ, float partial,
-                     mesh::DetailVertex* out, int max)
+                     mesh::DetailVertex* out, int max, const EntityView* view)
 {
     if (out == nullptr || max < 4) {
         return 0;
@@ -233,132 +309,43 @@ int buildEntityFires(const FireScene& scene, float viewYawDegrees, double origin
 
     const FireFacing facing = fireFacing(viewYawDegrees);
 
-    // **One cutoff across every pool**, settled lazily: nothing here knows how
-    // many entities are alight until it has looked, and the common case is
-    // none at all. `drawAll` is the honest answer for a buffer this size --
-    // 32 burning entities at once is a fire in a storeroom, and past that the
-    // pools are simply taken in order until the buffer is full.
+    // **Nearest first across every pool.** Nothing here knows how many
+    // entities are alight until it has looked, and the common case is none, so
+    // the first walk is a tally: a `fire > 0` test per entity, and a ring per
+    // one that burns. The cutoff is settled from that, so a horde catching the
+    // sunrise draws the flames of the nearest -- it used to take the pools in
+    // order until the buffer ran out, which lit whichever mobs sat early in the
+    // pool and none of the carts or the stacks after them.
+    DrawRingTally tally;
+    forEachBurning(scene, partial, [&](const Burning& b) {
+        double px = 0.0;
+        double py = 0.0;
+        double pz = 0.0;
+        if (placeBurning(b, originX, originY, originZ, view, &px, &py, &pz)) {
+            tally.add(px, py, pz, entityFireLayers(b.width, b.height) * 4);
+        }
+    });
+    if (tally.total() == 0) {
+        return 0;
+    }
     DrawCutoff cutoff;
-    cutoff.drawAll();
+    cutoff.settle(tally, max);
 
     int written = 0;
-
-    if (scene.mobs != nullptr) {
-        const entity::MobSystem& pool = *scene.mobs;
-        written += buildPool(
-            pool.count(),
-            [&](int i, Burning* b) {
-                const entity::Mob& m = pool[i];
-                if (!m.alive || m.fire <= 0) {
-                    return false;
-                }
-                // A mob's `yOffset` is zero, so this is its feet -- the same
-                // origin `buildMobs` poses the model from.
-                b->x = m.body.renderX(partial);
-                b->y = m.body.renderEyeY(partial);
-                b->z = m.body.renderZ(partial);
-                b->width = m.body.width;
-                b->height = m.body.height;
-                return true;
-            },
-            originX, originY, originZ, tile, facing, out + written, max - written, &cutoff);
-    }
-
-    if (scene.items != nullptr) {
-        const entity::ItemEntitySystem& pool = *scene.items;
-        written += buildPool(
-            pool.count(),
-            [&](int i, Burning* b) {
-                const entity::ItemEntity& e = pool[i];
-                if (!e.alive() || e.fire <= 0) {
-                    return false;
-                }
-                b->x = lerp(e.prevX, e.x, partial);
-                b->y = lerp(e.prevY, e.y, partial);
-                b->z = lerp(e.prevZ, e.z, partial);
-                b->width = float(entity::kItemSize);
-                b->height = float(entity::kItemSize);
-                return true;
-            },
-            originX, originY, originZ, tile, facing, out + written, max - written, &cutoff);
-    }
-
-    if (scene.boats != nullptr) {
-        const entity::BoatSystem& pool = *scene.boats;
-        written += buildPool(
-            pool.count(),
-            [&](int i, Burning* b) {
-                const entity::Boat& e = pool[i];
-                if (!e.alive || e.fire <= 0) {
-                    return false;
-                }
-                b->x = lerp(e.prevX, e.x, partial);
-                b->y = lerp(e.prevY, e.y, partial);
-                b->z = lerp(e.prevZ, e.z, partial);
-                b->width = float(entity::kBoatWidth);
-                b->height = float(entity::kBoatYOffset * 2.0);
-                return true;
-            },
-            originX, originY, originZ, tile, facing, out + written, max - written, &cutoff);
-    }
-
-    if (scene.minecarts != nullptr) {
-        const entity::MinecartSystem& pool = *scene.minecarts;
-        written += buildPool(
-            pool.count(),
-            [&](int i, Burning* b) {
-                const entity::Minecart& e = pool[i];
-                if (!e.alive || e.fire <= 0) {
-                    return false;
-                }
-                b->x = lerp(e.prevX, e.x, partial);
-                b->y = lerp(e.prevY, e.y, partial);
-                b->z = lerp(e.prevZ, e.z, partial);
-                b->width = float(entity::kMinecartWidth);
-                b->height = float(entity::kMinecartYOffset * 2.0);
-                return true;
-            },
-            originX, originY, originZ, tile, facing, out + written, max - written, &cutoff);
-    }
-
-    if (scene.fallingBlocks != nullptr) {
-        const entity::FallingBlockSystem& pool = *scene.fallingBlocks;
-        written += buildPool(
-            pool.count(),
-            [&](int i, Burning* b) {
-                const entity::FallingBlock& e = pool[i];
-                if (!e.alive() || e.fire <= 0) {
-                    return false;
-                }
-                b->x = lerp(e.prevX, e.x, partial);
-                b->y = lerp(e.prevY, e.y, partial);
-                b->z = lerp(e.prevZ, e.z, partial);
-                b->width = float(entity::kFallingBlockSize);
-                b->height = float(entity::kFallingBlockSize);
-                return true;
-            },
-            originX, originY, originZ, tile, facing, out + written, max - written, &cutoff);
-    }
-
-    if (scene.primedTnt != nullptr) {
-        const entity::PrimedTntSystem& pool = *scene.primedTnt;
-        written += buildPool(
-            pool.count(),
-            [&](int i, Burning* b) {
-                const entity::PrimedTnt& e = pool[i];
-                if (!e.alive() || e.fire <= 0) {
-                    return false;
-                }
-                b->x = lerp(e.prevX, e.x, partial);
-                b->y = lerp(e.prevY, e.y, partial);
-                b->z = lerp(e.prevZ, e.z, partial);
-                b->width = float(entity::kPrimedTntSize);
-                b->height = float(entity::kPrimedTntSize);
-                return true;
-            },
-            originX, originY, originZ, tile, facing, out + written, max - written, &cutoff);
-    }
-
+    forEachBurning(scene, partial, [&](const Burning& b) {
+        double px = 0.0;
+        double py = 0.0;
+        double pz = 0.0;
+        if (!placeBurning(b, originX, originY, originZ, view, &px, &py, &pz)) {
+            return;
+        }
+        const int cost = entityFireLayers(b.width, b.height) * 4;
+        if (!cutoff.admit(px, py, pz, cost) || written + cost > max) {
+            return;
+        }
+        written += buildEntityFire(px, py, pz, b.width, b.height, tile, facing, out + written,
+                                   max - written);
+    });
     return written;
 }
 

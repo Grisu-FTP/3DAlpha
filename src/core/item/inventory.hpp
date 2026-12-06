@@ -51,6 +51,9 @@ inline constexpr int kArmourBase = mcver::ItemLayout::kArmourBase;
 // Slots 9..35: what the Items page draws.
 inline constexpr int kBackpackSlots = kMainSlots - kHotbarSlots;
 
+// `ev.b = 5` in both of `eu`'s pickup paths.
+inline constexpr i8 kPickupAnimationTicks = 5;
+
 struct Inventory {
     ItemStack main[kMainSlots];
     ItemStack armour[kArmourSlots];
@@ -90,6 +93,10 @@ struct Inventory {
     // wears out yet, so every stack takes the merging path -- but the rule is
     // here rather than assumed away.
     int addStack(ItemId id, int count, i16 damage = 0);
+
+    // `InventoryPlayer.decrementAnimations` (`eu.b()`): one tick off every
+    // stack's pickup pop.
+    void tickAnimations();
 
     // `j()` -- getFirstEmptyStack, over the thirty-six. -1 for a full one.
     int firstEmptySlot() const;

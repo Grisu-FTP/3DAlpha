@@ -13,12 +13,16 @@
 // Options screen is where a player reads it. docs/licences.md records that
 // decision and the one it replaced.
 //
-// **Why it is in core rather than beside the menu that draws it.** The list is
-// a fact about the build and not about the 3DS: the host build links the same
-// zlib and the same Vorbis decoder, and `MC_HAVE_VORBIS` decides for both
-// whether the Xiph notice is owed at all. Core is also the only side a test can
-// reach -- `src/platform/ctr` does not build on the host, and a notice that
-// silently lost an entry is exactly the kind of thing no one would see.
+// **Why it is in src/platform/port rather than beside the menu that draws it,
+// or in core.** The list is a fact about the build: the host build links the
+// same zlib and the same Vorbis decoder, and `MC_HAVE_VORBIS` decides for both
+// whether the Xiph notice is owed at all. It is not a fact core can state,
+// because every port carries different libraries and goes by a different name,
+// and core is shared between the ports. `src/platform/port` is the part of a
+// port that is compiled into the core library on every build, the host's
+// included, so a test still reaches it -- the console's own platform folder
+// does not build on the host, and a notice that silently lost an entry is
+// exactly the kind of thing no one would see.
 //
 // **Keep this in step with docs/licences.md**; tests/about_test.cpp checks the
 // shape of the entries but cannot check that they are the right ones.

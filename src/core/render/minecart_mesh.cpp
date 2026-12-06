@@ -6,7 +6,7 @@
 #include "core/mesh/box.hpp"
 #include "core/render/box_model.hpp"
 #include "core/render/draw_budget.hpp"
-#include "core/render/entity_range.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/tick/tick_world.hpp"
 #include "core/util/math_helper.hpp"
 
@@ -15,10 +15,8 @@
 namespace mc::render {
 namespace {
 
-// Both passes write 1/256 of a block, so a cart reaches the 57 blocks
-// `Entity`'s method gives a 0.98 x 0.7 box -- see core/render/entity_range.hpp.
-constexpr double kUnits = double(kEntityUnitsPerBlock);
-constexpr double kLimit = kEntityPlacementLimit;
+// `kh.a(D)` for a cart's 0.98 x 0.7 box: 56.7 blocks.
+constexpr double kCartDrawRange = entityDrawRange(entity::kMinecartWidth, entity::kMinecartHeight);
 
 constexpr float kPi = 3.1415927f;
 constexpr float kDegrees = kPi / 180.0f;
@@ -48,10 +46,11 @@ u16 cartBlock(entity::MinecartType type)
     }
 }
 
+// The entity encoding (entity_units.hpp): 1/1024 of a block near the origin and
+// coarser out to `kEntityReach`.
 i16 toUnits(double blocks)
 {
-    const double units = blocks * kUnits;
-    return i16(units >= 0.0 ? units + 0.5 : units - 0.5);
+    return entityUnits(blocks);
 }
 
 const ModelPart& cartPart(int index)
@@ -156,8 +155,7 @@ bool cartFrame(const entity::Minecart& c, const tick::TickWorld& world, double o
     out->x = px - originX;
     out->y = py - originY;
     out->z = pz - originZ;
-    if (out->x < -kLimit || out->x > kLimit || out->y < -kLimit || out->y > kLimit
-        || out->z < -kLimit || out->z > kLimit) {
+    if (!withinEntityReach(out->x, out->y, out->z)) {
         return false;
     }
 
@@ -231,8 +229,8 @@ int buildMinecarts(const entity::MinecartSystem& system, const tick::TickWorld& 
         *rx = c.prevX + (c.x - c.prevX) * double(partial) - originX;
         *ry = c.prevY + (c.y - c.prevY) * double(partial) - originY;
         *rz = c.prevZ + (c.z - c.prevZ) * double(partial) - originZ;
-        return entityInDrawRange(*rx, *ry, *rz, entity::kMinecartWidth,
-                                 entity::kMinecartHeight)
+        return withinEntityReach(*rx, *ry, *rz)
+               && inRange(view, c.x - originX, c.y - originY, c.z - originZ, kCartDrawRange)
                && canSee(view, *rx, *ry, *rz, 3.0);
     };
     // Nearest first when the buffer cannot take them all; see draw_budget.hpp.
@@ -283,7 +281,7 @@ int buildMinecarts(const entity::MinecartSystem& system, const tick::TickWorld& 
 
         for (int part = 0; part < kMinecartParts; ++part) {
             written += buildBox(cartPart(part), place, texture::EntitySkin::Minecart,
-                                c.light, out + written, max - written, kEntityUnitsPerBlock);
+                                c.light, out + written, max - written);
         }
     }
     return written;
@@ -308,8 +306,8 @@ int buildMinecartBlocks(const entity::MinecartSystem& system, const tick::TickWo
         *rx = c.prevX + (c.x - c.prevX) * double(partial) - originX;
         *ry = c.prevY + (c.y - c.prevY) * double(partial) - originY;
         *rz = c.prevZ + (c.z - c.prevZ) * double(partial) - originZ;
-        return entityInDrawRange(*rx, *ry, *rz, entity::kMinecartWidth,
-                                 entity::kMinecartHeight)
+        return withinEntityReach(*rx, *ry, *rz)
+               && inRange(view, c.x - originX, c.y - originY, c.z - originZ, kCartDrawRange)
                && canSee(view, *rx, *ry, *rz, 3.0);
     };
     DrawCutoff cutoff;

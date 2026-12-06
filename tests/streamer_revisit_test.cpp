@@ -777,8 +777,8 @@ TEST(sign_text_and_a_spawners_mob_survive_a_close_and_reopen)
         CHECK_EQ(std::string(stores.spawners[cage].entityId), std::string("Pig"));
         stores.spawners.put(kCageX, kY, kCageZ, "Skeleton", 143);
 
-        // Out of range, which with autosave off is the only thing that writes.
-        settle(streamer, renderer, kChunkX + 12, kChunkZ + 12, budget, &counter, 900);
+        // Out of range (past the load radius and its retire slack), which with autosave off is the only thing that writes.
+        settle(streamer, renderer, kChunkX + 20, kChunkZ + 20, budget, &counter, 900);
         CHECK(!renderer.field().isLoaded(kChunkX, kChunkZ));
         // ...and the stores let go of it as it went. **These two and not the
         // counts**: the ground the walk generated on the way is real world,

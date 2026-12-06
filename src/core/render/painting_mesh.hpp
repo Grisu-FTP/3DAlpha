@@ -60,7 +60,9 @@ inline constexpr int kPaintingMaxVertices = entity::Painting::kMaxCells * 6 * 4;
 //
 // A painting further from the origin than a 16-bit detail position can express
 // is **skipped rather than clamped**, exactly as an item entity is: a clamped
-// one would be a picture stuck to the edge of the world.
+// one would be a picture stuck to the edge of the world. With a `view` that
+// carries the eye it is drawn to 64 times its box's average edge, as a1.1.2
+// draws every entity (entity_view.hpp).
 int buildPaintings(const entity::PaintingSystem& system, double originX, double originY,
                    double originZ, mesh::DetailVertex* out, int max,
                    const EntityView* view = nullptr);

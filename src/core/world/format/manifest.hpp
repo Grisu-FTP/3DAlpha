@@ -68,6 +68,11 @@ struct ManifestSummary {
     u32 chunkCount = 0;
     u32 regionCount = 0;
     u64 unpackedBytes = 0;
+    // The Minecraft version that last saved the world, as encodeGameVersion
+    // packs it, so the world list can compare it with the game without
+    // inflating level.dat. Lives in what was a reserved header word, so no
+    // format bump: older manifests hold 0, which reads as unknown.
+    u32 savedVersion = 0;
 };
 
 class Manifest {

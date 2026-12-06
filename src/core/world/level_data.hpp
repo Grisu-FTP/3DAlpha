@@ -10,7 +10,10 @@
 #include "core/nbt/preserved.hpp"
 #include "core/util/types.hpp"
 
+#include "version_config.hpp"
+
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace mc::entity { struct PersistentEntities; }
@@ -49,6 +52,10 @@ struct PlayerData {
     nbt::PreservedTags preserved;
 };
 
+// What a world records when the Minecraft version that wrote it is not known:
+// every real world from before 15w32a, which has no version tag at all.
+inline constexpr char kUnknownGameVersion[] = "???";
+
 struct LevelData {
     i64 lastPlayed = 0;
     // The original recomputes this on save and nothing reads it, so it is
@@ -71,6 +78,15 @@ struct LevelData {
     // created, with a one-in-four chance, and never changes it again.
     bool snowCovered = false;
 
+    // The Minecraft version (a1.1.2, a1.2.0 -- not this port's own release
+    // numbers) that created the world and the one that last saved it, written
+    // as the `3DAlphaCreatedIn` / `3DAlphaSavedIn` strings in Data. Empty means
+    // the tag was absent, which decoding keeps so that a real level.dat still
+    // round-trips byte for byte; the storages and the pack converter stamp them
+    // (kUnknownGameVersion for a world nobody can date) before writing.
+    std::string createdIn;
+    std::string savedIn;
+
     PlayerData player;
 
     // Null means this world has never had a port-owned entity snapshot.
@@ -79,5 +95,29 @@ struct LevelData {
     nbt::PreservedTags preserved;      // unmodelled tags inside Data
     nbt::PreservedTags preservedRoot;  // unmodelled siblings of Data
 };
+
+// A world this build makes: both versions are this build's own.
+inline void stampNewWorld(LevelData* level)
+{
+    level->createdIn = mcver::kId;
+    level->savedIn = mcver::kId;
+}
+
+// Before every write. A world with no creation record is one nobody can date
+// (anything older than 15w32a), so it is recorded as unknown rather than as
+// ours; the save itself is always ours.
+inline void stampSave(LevelData* level)
+{
+    if (level->createdIn.empty()) level->createdIn = kUnknownGameVersion;
+    level->savedIn = mcver::kId;
+}
+
+// Packing a real world: nothing but the format changes, so a missing record
+// stays unknown on both sides until the game itself next saves it.
+inline void stampConverted(LevelData* level)
+{
+    if (level->createdIn.empty()) level->createdIn = kUnknownGameVersion;
+    if (level->savedIn.empty()) level->savedIn = kUnknownGameVersion;
+}
 
 }  // namespace mc::world

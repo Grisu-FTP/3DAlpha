@@ -36,8 +36,7 @@ constexpr float kLavaRiseDecay = 0.06f;
 constexpr double kLavaSpawnChance = 0.005;
 constexpr float kLavaSpawnHeight = 1.5f;
 
-// a sine-based wobble scaled by 1.2 in the two lava class files -- how far
-// the
+// a sine-based wobble scaled by 1.2 in the two lava class files -- how far the
 // sample square is displaced, in whole cells, before the nine-cell blur reads
 // it. It is a sine of the *other* axis, so the displacement of a row and the
 // displacement of a column are out of phase and the field turns.
@@ -49,17 +48,6 @@ constexpr float kLavaSwirl = 1.2f;
 constexpr int wrap(int v) { return v & (kFluidEdge - 1); }
 
 constexpr int at(int x, int y) { return wrap(x) + wrap(y) * kFluidEdge; }
-
-// One 16 x 16 tile of RGBA into a decoded atlas, at `tile`.
-void blitTile(u8* atlasRgba, int tile, const u8* texels)
-{
-    const int tileX = (tile % kAtlasTilesPerEdge) * kAtlasTilePixels;
-    const int tileY = (tile / kAtlasTilesPerEdge) * kAtlasTilePixels;
-    for (int row = 0; row < kAtlasTilePixels; ++row) {
-        u8* out = atlasRgba + (usize(tileY + row) * kAtlasEdge + usize(tileX)) * 4;
-        std::memcpy(out, texels + usize(row) * kFluidEdge * 4, kFluidEdge * 4);
-    }
-}
 
 static_assert(kFluidEdge == kAtlasTilePixels,
               "a generated fluid is written straight into an atlas tile");

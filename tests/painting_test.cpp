@@ -14,6 +14,7 @@
 #include "core/entity/painting.hpp"
 #include "core/item/registry.hpp"
 #include "core/item/use.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/render/painting_mesh.hpp"
 #include "core/tick/tick_world.hpp"
 #include "core/entity/ray_trace.hpp"
@@ -321,10 +322,9 @@ TEST(a_painting_meshes_into_six_faces_per_block_cell)
     const Painting& p = wall.paintings[0];
 
     mesh::DetailVertex verts[render::kPaintingMaxVertices];
-    // Meshed against an origin near the painting, because a detail position is
-    // a signed short of 1/1024 blocks and reaches only about 31 blocks. A wall
-    // at y = 65 is already outside that from the world origin, which is exactly
-    // the case the next test pins.
+    // Meshed against an origin near the painting, because an entity position is
+    // a signed short and reaches only 164 blocks (core/render/entity_units.hpp),
+    // and is finest near its origin -- which the next test pins.
     const double ox = 0.0, oy = 64.0, oz = 0.0;
     const int written = render::buildPaintings(wall.paintings, ox, oy, oz, verts,
                                                render::kPaintingMaxVertices);
@@ -343,7 +343,7 @@ TEST(a_painting_meshes_into_six_faces_per_block_cell)
     // what a1.1.2 has.
     double lo = 1e30, hi = -1e30;
     for (int i = 0; i < written; ++i) {
-        const double z = double(verts[i].z) / double(mesh::kDetailUnitsPerBlock) + oz;
+        const double z = mc::render::entityBlocks(verts[i].z) + oz;
         lo = z < lo ? z : lo;
         hi = z > hi ? z : hi;
     }
@@ -393,9 +393,9 @@ TEST(the_picture_samples_its_own_rectangle_of_the_art_sheet)
 
 TEST(a_painting_too_far_from_the_origin_is_skipped_rather_than_clamped)
 {
-    // The detail position is a signed short of 1/1024 blocks. A picture past
-    // that range is dropped, exactly as a dropped item is: clamping it would
-    // stick a painting to the edge of the world.
+    // The entity position is a signed short that reaches 164 blocks. A picture
+    // past that range is dropped, exactly as a dropped item is: clamping it
+    // would stick a painting to the edge of the world.
     Wall wall(1, 1);
     CHECK(wall.hang(0, 64));
 

@@ -13,6 +13,10 @@
 #include "core/texture/entity_skins.hpp"
 #include "core/texture/font.hpp"
 #include "core/texture/particle_sheet.hpp"
+#include "core/texture/cloud_image.hpp"
+#include "core/texture/shadow_image.hpp"
+#include "core/texture/snow_image.hpp"
+#include "core/texture/vignette_image.hpp"
 #include "core/texture/water_overlay_image.hpp"
 #include "core/util/types.hpp"
 
@@ -126,6 +130,37 @@ public:
     void bindWaterOverlay(int unit) const
     {
         C3D_TexBind(unit, const_cast<C3D_Tex*>(&waterOverlay_));
+    }
+    // **`misc/vignette.png`** at 64 x 64, filtered linearly over the whole
+    // screen. An empty sheet clears it: a pack without one has no vignette.
+    bool initVignette(const std::vector<u8>& sheet);
+    // **`shadow.png`** at 64 x 64, clamped: the disc under every entity. The
+    // builder falls back to a stand-in, so false means no memory for 16 KB.
+    bool initShadow(const std::vector<u8>& sheet);
+    // **`clouds.png`** at 256 x 256 and **`snow.png`** at 64 x 256, both
+    // repeating: the cloud grid's UVs run on past the sheet as the layer
+    // scrolls, and the snow's scroll down theirs. False, and nothing bound,
+    // for a pack without one.
+    bool initClouds(const std::vector<u8>& sheet);
+    bool hasClouds() const { return cloudsReady_; }
+    void bindClouds(int unit) const { C3D_TexBind(unit, const_cast<C3D_Tex*>(&clouds_)); }
+    bool initSnow(const std::vector<u8>& sheet);
+    bool hasSnow() const { return snowReady_; }
+    void bindSnow(int unit) const { C3D_TexBind(unit, const_cast<C3D_Tex*>(&snow_)); }
+    // **The clouds' fog and fade, per pixel.** 8 x 8, filtered: red rises
+    // 0 to 1 across the columns and alpha 0 to 1 down the rows, so a texture
+    // coordinate that is a straight line in the depth comes back clamped to
+    // 0..1 in each -- see shaders/cloud.v.pica. Built here, not read.
+    bool initCloudRamp();
+    bool hasCloudRamp() const { return rampReady_; }
+    void bindCloudRamp(int unit) const { C3D_TexBind(unit, const_cast<C3D_Tex*>(&ramp_)); }
+    static constexpr int kCloudRampEdge = 8;
+    bool hasShadow() const { return shadowReady_; }
+    void bindShadow(int unit) const { C3D_TexBind(unit, const_cast<C3D_Tex*>(&shadow_)); }
+    bool hasVignette() const { return vignetteReady_; }
+    void bindVignette(int unit) const
+    {
+        C3D_TexBind(unit, const_cast<C3D_Tex*>(&vignette_));
     }
     void bindParticles(int unit) const
     {
@@ -274,6 +309,9 @@ private:
     // every other sheet here is. The three `init*` above would otherwise be
     // three copies of the same twenty lines.
     static bool uploadSheet(C3D_Tex* tex, const u8* pixels, int width, int height);
+    // One repeating sheet of a fixed size, replacing whatever was there.
+    static bool initRepeatingSheet(C3D_Tex* tex, bool* ready, const std::vector<u8>& sheet,
+                                   int width, int height);
 
     C3D_Tex tex_{};
     C3D_Tex items_{};
@@ -285,6 +323,11 @@ private:
     C3D_Tex font_{};
     C3D_Tex particles_{};
     C3D_Tex waterOverlay_{};
+    C3D_Tex vignette_{};
+    C3D_Tex shadow_{};
+    C3D_Tex clouds_{};
+    C3D_Tex snow_{};
+    C3D_Tex ramp_{};
     C3D_Tex wire_{};
     C3D_Tex cube_{};
     C3D_Tex cubeWire_{};
@@ -319,6 +362,11 @@ private:
     bool fontReady_ = false;
     bool particlesReady_ = false;
     bool waterOverlayReady_ = false;
+    bool vignetteReady_ = false;
+    bool shadowReady_ = false;
+    bool cloudsReady_ = false;
+    bool snowReady_ = false;
+    bool rampReady_ = false;
     bool wireReady_ = false;
     bool inVram_ = false;
     bool cubeReady_ = false;

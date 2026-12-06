@@ -55,7 +55,8 @@ inline constexpr int kArrowMaxVertices = kArrowDrawBudget * kArrowVerticesEach;
 // and both angles exactly as `doRender` uses it.
 //
 // An arrow further from the origin than a 16-bit detail position can express is
-// **skipped rather than clamped**, as every entity here is.
+// **skipped rather than clamped**, as every entity here is. With a `view` that
+// carries the eye it is drawn to a1.1.2's 32 blocks (entity_view.hpp).
 int buildArrows(const entity::ArrowSystem& system, double originX, double originY,
                 double originZ, float partial, mesh::DetailVertex* out, int max,
                 const EntityView* view = nullptr);

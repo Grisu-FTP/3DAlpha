@@ -670,8 +670,7 @@ TEST(a_left_click_with_no_pools_wired_hits_nothing)
 namespace {
 
 // The five hoes, found by the generated column rather than written down --
-// `ItemDef::tills` is an is-a-hoe type test, asked of the jar. See
-// item_def.hpp.
+// `ItemDef::tills` is `instanceof ItemHoe`, asked of the jar. See item_def.hpp.
 item::ItemId firstHoe()
 {
     for (item::ItemId id = 0; id < item::ItemId(mcver::kItemTableSize); ++id) {

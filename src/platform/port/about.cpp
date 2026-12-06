@@ -21,7 +21,7 @@
 // a paragraph, or a clause in a list -- and the wrapping is left to
 // `texture::wrapText`, which measures the font that is actually on screen.
 
-#include "core/util/about.hpp"
+#include "platform/port/about.hpp"
 
 namespace mc::about {
 

@@ -15,10 +15,12 @@
 #include "core/entity/minecart.hpp"
 #include "core/entity/painting.hpp"
 #include "core/entity/player_body.hpp"
+#include "core/entity/primed_tnt.hpp"
 #include "core/item/inventory.hpp"
 #include "core/item/registry.hpp"
 #include "core/item/use.hpp"
 #include "core/render/arrow_mesh.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/texture/entity_skins.hpp"
 #include "core/tick/tick_world.hpp"
 #include "drop_catcher.hpp"
@@ -199,7 +201,7 @@ TEST(an_arrow_comes_loose_when_the_block_it_stuck_in_is_mined)
     CHECK(range.arrows.count() == 0 || range.arrows[0].y < y);
 }
 
-TEST(a_released_arrow_keeps_its_current_heading_and_interpolates_from_the_previous_one)
+TEST(a_released_arrow_turns_a_fifth_of_the_way_from_its_previous_angle_to_its_heading)
 {
     Range range;
     CHECK(range.arrows.shoot(range.w(), 0.0, 70.0, 0.0, 0.0f, 0.0f));
@@ -219,8 +221,23 @@ TEST(a_released_arrow_keeps_its_current_heading_and_interpolates_from_the_previo
     const float horizontal = float(std::sqrt(mx * mx + mz * mz));
     const float heading = float(std::atan2(my, double(horizontal)) * 180.0
                                 / 3.1415927410125732);
-    CHECK(std::fabs(a.pitch - heading) < 1e-5f);
+    // `kg.e_`: prev was the old current, and current is a fifth of the way from
+    // it to the heading.
+    CHECK(std::fabs(a.pitch - (a.prevPitch + (heading - a.prevPitch) * 0.2f)) < 1e-4f);
     CHECK(std::fabs(a.prevPitch - a.pitch) > 1e-5f);
+}
+
+TEST(a_stuck_arrow_has_the_same_angle_this_tick_and_last)
+{
+    Range range;
+    CHECK(range.arrows.shoot(range.w(), 0.0, 70.0, 0.0, 0.0f, 0.0f));
+    range.run(200);
+    CHECK(range.arrows[0].inGround);
+    range.run(3);
+    const Arrow& a = range.arrows[0];
+    CHECK_EQ(a.prevPitch, a.pitch);
+    CHECK_EQ(a.prevYaw, a.yaw);
+    CHECK_EQ(a.prevX, a.x);
 }
 
 TEST(a_stuck_arrow_dies_after_a_minute)
@@ -491,9 +508,9 @@ TEST(the_arrow_meshes_into_six_quads)
     double lo[3] = {1e30, 1e30, 1e30};
     double hi[3] = {-1e30, -1e30, -1e30};
     for (int i = 0; i < written; ++i) {
-        const double p[3] = {double(verts[i].x) / double(mesh::kDetailUnitsPerBlock),
-                             double(verts[i].y) / double(mesh::kDetailUnitsPerBlock),
-                             double(verts[i].z) / double(mesh::kDetailUnitsPerBlock)};
+        const double p[3] = {mc::render::entityBlocks(verts[i].x),
+                             mc::render::entityBlocks(verts[i].y),
+                             mc::render::entityBlocks(verts[i].z)};
         for (int a = 0; a < 3; ++a) {
             lo[a] = p[a] < lo[a] ? p[a] : lo[a];
             hi[a] = p[a] > hi[a] ? p[a] : hi[a];
@@ -854,4 +871,107 @@ TEST(a_hosts_arrow_strikes_a_guest_and_spares_the_guest_who_fired_it)
     CHECK_EQ(int(hits.victims.size()), 1);
     CHECK_EQ(hits.victims[0], kVictim);
     CHECK_EQ(range.arrows.count(), 0);
+}
+
+namespace {
+// Records the source and the place the blow is measured from, which is what
+// the player's knockback and difficulty scaling are read off.
+struct Blow {
+    int calls = 0;
+    entity::DamageSource source = entity::DamageSource::World;
+    double fromX = 0.0, fromZ = 0.0;
+    static void sink(void* ctx, int, mc::entity::DamageSource source, double x, double z)
+    {
+        Blow& self = *static_cast<Blow*>(ctx);
+        ++self.calls;
+        self.source = source;
+        self.fromX = x;
+        self.fromZ = z;
+    }
+};
+}  // namespace
+
+TEST(a_skeletons_arrow_pushes_the_player_from_the_skeleton_not_from_the_arrow)
+{
+    // `attackEntityFrom(shootingEntity, 4)`: the attacker the player's knockback
+    // is measured from is the shooter, and a skeleton is an `EntityMob`, so the
+    // hit is scaled by difficulty.
+    Range range;
+    Blow blow;
+    entity::ArrowTargets hits;
+    hits.playerPresent = true;
+    hits.playerBox = standing(0.5, 0.5);
+    hits.hurtPlayer = &Blow::sink;
+    hits.hurtPlayerCtx = &blow;
+
+    CHECK(range.arrows.shootFrom(range.w(), 0.5, 64.0 + 1.0, -3.0, 0.0, 0.0, 1.0, 0.6f, 0.0f,
+                                 entity::ArrowShooter::Skeleton, 77));
+    for (int t = 0; t < 30 && range.arrows.count() > 0; ++t) {
+        range.arrows.tick(range.w(), hits);
+    }
+    CHECK_EQ(blow.calls, 1);
+    CHECK(blow.source == entity::DamageSource::Monster);
+    CHECK(std::fabs(blow.fromZ - -3.0) < 1e-9);
+    CHECK(std::fabs(blow.fromX - 0.5) < 1e-9);
+}
+
+TEST(an_arrow_with_no_shooter_is_neither_scaled_nor_a_push)
+{
+    // One reloaded off the card has no `shootingEntity`: a null attacker, so
+    // `EntityPlayer` does not scale it and `EntityLiving` does not push.
+    Range range;
+    Blow blow;
+    entity::ArrowTargets hits;
+    hits.playerPresent = true;
+    hits.playerBox = standing(0.5, 0.5);
+    hits.hurtPlayer = &Blow::sink;
+    hits.hurtPlayerCtx = &blow;
+
+    CHECK(range.arrows.shootFrom(range.w(), 0.5, 64.0 + 1.0, -3.0, 0.0, 0.0, 1.0, 0.6f, 0.0f,
+                                 entity::ArrowShooter::Skeleton, 0));
+    for (int t = 0; t < 30 && range.arrows.count() > 0; ++t) {
+        range.arrows.tick(range.w(), hits);
+    }
+    CHECK_EQ(blow.calls, 1);
+    CHECK(blow.source == entity::DamageSource::World);
+}
+
+TEST(a_players_arrow_that_lands_on_them_is_not_scaled)
+{
+    Range range;
+    Blow blow;
+    entity::ArrowTargets hits;
+    hits.playerPresent = true;
+    hits.playerBox = standing(0.5, 0.5);
+    hits.hurtPlayer = &Blow::sink;
+    hits.hurtPlayerCtx = &blow;
+
+    CHECK(range.arrows.shoot(range.w(), 0.5, 64.0 + 1.62, 0.5, 0.0f, -90.0f));
+    for (int t = 0; t < 400 && range.arrows.count() > 0; ++t) {
+        range.arrows.tick(range.w(), hits);
+    }
+    CHECK_EQ(blow.calls, 1);
+    // An `EntityLiving` that is not an `EntityMob`: pushed, but not scaled.
+    CHECK(blow.source == entity::DamageSource::Other);
+}
+
+TEST(an_arrow_bounces_off_primed_tnt)
+{
+    // Primed TNT answers `canBeCollidedWith` true and `attackEntityFrom` false,
+    // so the arrow is neither spent nor stuck: a tenth of its motion, turned about.
+    Range range;
+    entity::PrimedTntSystem tnt{1};
+    CHECK(tnt.spawn(range.w(), 0, 64, 1));
+    entity::ArrowTargets hits;
+    hits.tnt = &tnt;
+
+    CHECK(range.arrows.shootFrom(range.w(), 0.5, 65.0, -3.0, 0.0, 0.0, 1.0, 0.6f, 0.0f,
+                                 entity::ArrowShooter::Skeleton, 5));
+    for (int t = 0; t < 12; ++t) {
+        range.arrows.tick(range.w(), hits);
+    }
+    CHECK_EQ(range.arrows.count(), 1);
+    CHECK(!range.arrows[0].inGround);
+    CHECK(range.arrows[0].motionZ < 0.0);
+    CHECK(range.arrows[0].z < 0.5);
 }

@@ -1,9 +1,12 @@
 #pragma once
 
-// A snapshot of the session's persistent entity pools. The current
-// pools are world-wide, so their save is a namespaced level.dat extension,
-// independent of chunk eviction. Native chunk Entities stay preserved verbatim;
-// importing/exporting those entities remains a separate compatibility task.
+// A snapshot of the session's persistent entity pools, saved as the namespaced
+// level.dat extension `3DAlphaEntities`. **Most entities are not saved here any
+// more**: one standing in a resident column goes into that column's own
+// `Entities` list, the way a1.1.2 saves it (core/entity/chunk_entities.hpp).
+// This holds the rest -- an entity standing where no column is loaded when the
+// world is saved -- and every entity of a world written before that, which is
+// read back as it always was and moves into the chunks as they are saved.
 // Snapshots are immutable once queued: the I/O worker never reads live pools.
 //
 // The pools have no count limit, so neither does this: each list is a heap
@@ -12,6 +15,7 @@
 
 #include "core/entity/painting.hpp"
 #include "core/entity/arrow.hpp"
+#include "core/entity/snowball.hpp"
 #include "core/entity/boat.hpp"
 #include "core/entity/minecart.hpp"
 #include "core/entity/mob.hpp"
@@ -33,19 +37,17 @@ struct EntityPools {
     ItemEntitySystem* items = nullptr;
     FallingBlockSystem* fallingBlocks = nullptr;
 
-    // **What is counting down.** Held with the rest rather than in a chunk's
-    // `Entities` for the same reason they are -- see the note on `mobs` below.
-    // A world saved with TNT in the air reloads with the fuse where it was.
+    // **What is counting down.** A world saved with TNT in the air reloads
+    // with the fuse where it was.
     PrimedTntSystem* primedTnt = nullptr;
 
-    // **The animals**, which are the first entities here that a1.1.2 itself
-    // would have written into a chunk's `Entities` list rather than into
-    // level.dat. They go where the other six go for the same reason -- the
-    // `entitydata` slot is still `none` and native chunk entities stay
-    // preserved verbatim -- so a world carried back to the real client keeps
-    // its animals only as long as this port is the thing opening it. See
-    // docs/current-work.md, *Compatibility limit*.
+    // **The animals.** Saved in their chunk's `Entities` like everything else
+    // here (core/entity/chunk_entities.hpp), and in level.dat only when the
+    // column they stand in is not loaded.
     MobSystem* mobs = nullptr;
+
+    // Last, so the positional initialisers older callers use still line up.
+    SnowballSystem* snowballs = nullptr;
 };
 
 template <class T> class SavedPool {
@@ -89,6 +91,7 @@ struct SavedCartChest {
 struct PersistentEntities {
     SavedPool<Painting> paintings;
     SavedPool<Arrow> arrows;
+    SavedPool<Snowball> snowballs;
     SavedPool<Boat> boats;
     SavedPool<Minecart> minecarts;
     SavedPool<ItemEntity> items;
@@ -99,9 +102,15 @@ struct PersistentEntities {
     // One entry per chest cart that has anything in it. See `SavedCartChest`.
     SavedPool<SavedCartChest> minecartChests;
 
+    // Which entities a capture takes, by the chunk column each stands in.
+    using ColumnFilter = bool (*)(void* ctx, i32 chunkX, i32 chunkZ);
+
     // False when the heap could not hold the copy. The caller keeps the
-    // snapshot it had rather than writing a partial one.
-    bool capture(const EntityPools& pools);
+    // snapshot it had rather than writing a partial one. With a `filter`, only
+    // the entities standing in a column it accepts are taken -- the streamer's
+    // way of keeping the ones a resident column's `Entities` already holds out
+    // of level.dat (see core/entity/chunk_entities.hpp).
+    bool capture(const EntityPools& pools, ColumnFilter filter = nullptr, void* ctx = nullptr);
 
     // Anything a pool refuses -- because the heap would not let it grow --
     // is dropped and counted in that pool's `refused()`.

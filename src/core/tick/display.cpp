@@ -14,8 +14,7 @@ using entity::ParticleKind;
 
 int kindOf(ParticleKind kind) { return int(kind); }
 
-// `World`'s method -- the live is-opaque-cube method at runtime, which is
-// `BlockDef::opaque`
+// `World.isBlockOpaqueCube` -- `Block.isOpaqueCube()` at runtime, which is `BlockDef::opaque`
 // and deliberately not `opaqueCube`; see the note on that column.
 bool opaqueAt(const TickWorld& world, i32 x, int y, i32 z)
 {
@@ -164,8 +163,7 @@ void fireDisplay(const TickWorld& world, i32 x, int y, i32 z, JavaRandom& rand)
                           volume, pitch);
     }
 
-    // the fire block's own catch-fire table -- the fire's own encourage table,
-    // not the
+    // `Block.fire.canBlockCatchFire` -- the fire's own encourage table, not the
     // material's `canBurn`; see core/tick/fire.hpp on the three different
     // questions a1.1.2 asks about burning.
     const auto burnable = [&](i32 bx, int by, i32 bz) {

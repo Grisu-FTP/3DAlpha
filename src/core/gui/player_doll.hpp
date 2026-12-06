@@ -2,7 +2,7 @@
 
 // The player in the inventory, drawn on the CPU onto a software page.
 //
-// a1.1.2 draws the player in its inventory window (`lo`), turned toward the mouse and
+// a1.1.2 draws the player in its inventory window (`GuiInventory`), turned toward the mouse and
 // lit with `RenderHelper.enableStandardItemLighting`. The 3DS draws that page in
 // software into a surface it repaints only when something on it changes, so this
 // does the same with the player model core already builds: the same boxes, the same
@@ -24,6 +24,14 @@ struct DollPose {
     float bodyYaw = 0.0f;
     // The head tips against the body, in degrees: positive looks down.
     float headPitch = 0.0f;
+    // The head turns on top of the body, in degrees, the same way round as
+    // `bodyYaw`. a1.1.2's inventory sets `rotationYaw` to twice the body's
+    // `renderYawOffset`, so the head turns as far again as the body does.
+    float headYaw = 0.0f;
+    // The whole figure tips about the feet, in degrees: positive leans the top
+    // away from the viewer -- `glRotatef(-atan(dy / 40) * 20, 1, 0, 0)`, with
+    // the cursor above the eye.
+    float tilt = 0.0f;
     // `ItemArmor.renderIndex` per slot, helmet first, or -1 for nothing worn.
     int armour[4] = {-1, -1, -1, -1};
 };

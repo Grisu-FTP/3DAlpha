@@ -92,6 +92,12 @@ public:
     // switched off mid-write leaves either the old file or the new one.
     virtual bool writeFileAtomic(const char* path, ConstByteSpan data) = 0;
 
+    // **Why the last `writeFileAtomic` that failed did**, as `step * 1000 +
+    // errno` -- step 1 open, 2 write, 3 fsync, 4 close, 5 rename, 6 making the
+    // directory -- or 0 when there is nothing to say. For a message a person can act on: a card that is full,
+    // read-only or out of file handles all look like `false` otherwise.
+    virtual int lastWriteError() const { return 0; }
+
     virtual bool exists(const char* path) = 0;
     virtual bool isDirectory(const char* path) = 0;
 

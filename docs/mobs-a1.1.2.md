@@ -181,9 +181,37 @@ The rest is an ordinary A*: four neighbours, no diagonals, a step up of one **on
 above the node being left is clear**, a drop of at most four, and a `maxDistance` (10 for an
 animal) measured from the **target**, not from the mob.
 
-**One budget is ours** and it is named in `core/entity/path_finder.hpp`: 1,024 nodes per search.
-It stays because the jar's `IntHashMap` grows without bound and an unbounded arena means allocating
-inside the 20 Hz tick, which the platform forbids; `PathFinder::exhausted()` says when it binds.
+**One budget is the port's**: `PathFinder::setNodeLimit`. Core's search grows its arena as the
+jar's `IntHashMap` grows, and keeps what it grew; a port that sets a limit stops every search
+there instead, and `PathFinder::exhausted()` says when it binds. The 3DS sets 1,024 nodes per
+search (`PathFinder::kInitialNodes`, the arena it starts with, so it never allocates inside the
+20 Hz tick on a 21 MiB heap); AlphaSwitch sets none.
+
+**Measured 2026-12-05: it binds often and has never changed a path.** Every search was re-run
+with the same inputs by AlphaSwitch's uncapped copy of this code (identical apart from the
+ceiling), on copies of the real World1, host build, midnight, the player held still. These are
+not console timings.
+
+* **Wandering never reaches it**: 105,457 searches across 26 runs, the largest needing 653 nodes.
+  The 10-block range around the goal bounds the region.
+* **Chasing reaches it only when the player is out of reach.** Twelve zombies, skeletons and
+  spiders were placed 5 to 14 blocks out, at seven land spots, for 3,000 ticks each. The ceiling
+  bound in 13% of searches with the player in the open (mobs stuck in pits or on ledges), 64%
+  with the player shut in a stone cell after being seen, and 78% on a 3-block pillar. A capped
+  search would have needed 1,194 nodes on average, 1,621 at most.
+* **The answer was the same every time**: 0 of 163,975 capped searches ended on a different node
+  or returned different steps, and in none of them could the uncapped search reach the goal
+  either. An unreachable search only looks for the nearest place to stand, and A* finds that
+  first; the nodes past 1,024 are the far edge of the 16-block region. The ceiling would matter
+  only where the nearest standing place is behind a long detour, which no spot produced.
+* **A stuck mob searches every tick**, not one tick in twenty. A failed search leaves it with no
+  path, and an empty path asks again on the next tick.
+
+Removing the ceiling (as AlphaSwitch did on 2026-11-22) therefore costs about 17% more nodes on
+these searches and buys no visible behaviour, which is why it is a per-port setting rather than a
+difference between the two copies of core. Creepers were left out of the placed crowd: they
+blew craters under a player the harness does not let fall, which made every goal unreachable.
+Five of the twelve spots tried were open water, where no goal can be reached at all.
 
 There was a second -- one search per tick across every mob in the world -- and it was **removed on
 2026-09-17**. It never bound on fifteen animals (0.4 searches a tick between them) and bound hard

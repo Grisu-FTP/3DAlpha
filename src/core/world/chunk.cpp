@@ -20,6 +20,7 @@ ChunkColumn ChunkColumn::clone() const
     copy.preserved = preserved;
     copy.preservedRoot = preservedRoot;
     copy.tileEntities = tileEntities;
+    copy.entities = entities;
     copy.pendingAdds = pendingAdds;
     for (int sy = 0; sy < kSectionCount; ++sy) {
         copy.sections_[sy] = sections_[sy].clone();
@@ -32,6 +33,9 @@ usize ChunkColumn::memoryUsage() const
     usize bytes = sizeof(ChunkColumn);
     for (const Section& s : sections_) {
         bytes += s.memoryUsage();
+    }
+    for (const ChunkEntityRecord& record : entities) {
+        bytes += sizeof(record) + record.nbt.capacity();
     }
     return bytes + preserved.memoryUsage() + preservedRoot.memoryUsage() +
            tileEntityMemoryUsage(tileEntities);

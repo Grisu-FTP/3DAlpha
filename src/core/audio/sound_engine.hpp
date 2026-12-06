@@ -42,6 +42,7 @@
 #include "core/audio/sample.hpp"
 #include "core/io/file_system.hpp"
 #include "core/util/types.hpp"
+#include "core/util/worker.hpp"
 
 #include <memory>
 #include <string>
@@ -55,24 +56,14 @@ namespace mc::audio {
 // backend or a console, and it is the half of the interface path that is easy
 // to get wrong.
 //
-//     if (volume > 1.0F) volume = 1.0F;
-//     volume = volume * 0.25F;
-//     SoundSystem.setVolume(src, volume * options.soundVolume);
-//
 // The 0.25f is the interface factor. Music does not have it and neither do
 // positional sounds; see the volume table in docs/audio-a1.1.2.md.
 float interfaceGain(float volume, float soundVolume);
 
 // `SoundManager`'s method's volume arithmetic -- the
 // *positional* path, which is a different sum from the interface one and not
-// only by a factor:
-//
-//     float range = 16.0F;
-//     if (volume > 1.0F) range = 16.0F * volume;
-//     sndSystem.newSource(..., x, y, z, ATTENUATION_LINEAR, range);
-//     sndSystem.setPitch(src, pitch);
-//     if (volume > 1.0F) volume = 1.0F;
-//     sndSystem.setVolume(src, volume * options.soundVolume);
+// only by a factor. The volume is clamped to 1, scaled by the sound volume option and
+// used as the source's gain; the range is 16 blocks, or 16 x volume when volume exceeds 1.
 //
 // **There is no 0.25f here**, which is why a footstep at `volume * 0.15` is
 // still audible; and a volume above 1 does not get louder, it gets *further* --
@@ -80,10 +71,24 @@ float interfaceGain(float volume, float soundVolume);
 //
 // **The falloff itself is the library's, not the jar's.** `ATTENUATION_LINEAR`
 // is paulscode's, and paulscode fades a source linearly to nothing across the
-// distance it is given. That rule is transcribed here; what cannot be is the
-// stereo panning around it, which needs a listener orientation the seam does
-// not carry. So a sound in this port is attenuated by distance and centred.
+// distance it is given. That rule is transcribed here. The stereo placement
+// around it is `positionalPan` / `panGains` below, carried to the backend by
+// `playSamplePanned`.
 float positionalGain(float volume, float distance, float soundVolume);
+
+// **The stereo half of paulscode's 3D source**: where a sound at `(dx, dy, dz)`
+// from the listener sits between the ears, -1 (left) .. 1 (right). The jar
+// orients the listener from the view entity's yaw alone (`SoundManager`'s
+// method: look = (-sin yaw, 0, cos yaw), up = +y), so the right-hand axis is
+// (-cos yaw, 0, -sin yaw) and the pan is the sine of the azimuth: that axis
+// dotted with the unit direction to the source. A source on top of the
+// listener is centred.
+float positionalPan(double dx, double dy, double dz, float listenerYawDegrees);
+
+// Left and right gain for a pan, unity at the centre (a centred sound plays
+// exactly as before) and constant-power across: at hard right the left side is
+// silent and the right is full.
+void panGains(float pan, float* left, float* right);
 
 class SoundEngine {
 public:
@@ -137,7 +142,12 @@ public:
     //
     // An effect played before its turn is silence, as it would be with no
     // file for it. See core/audio/sample_stage.hpp.
-    bool startPreload(usize (*list)(SoundEngine&));
+    //
+    // `role` is the worker's, for the port's scheduler: the audio role by
+    // default, which on the 3DS is the one with a stack Tremor fits in. A port
+    // whose mixer runs at that role's priority on a shared core passes one
+    // under it, so a second of decoding cannot starve the music.
+    bool startPreload(usize (*list)(SoundEngine&), WorkerRole role = WorkerRole::Audio);
 
     // Main thread, once a frame -- `update` does it in game; the menu calls it
     // itself. Commits what is waiting and joins the worker once it is done.
@@ -155,13 +165,10 @@ public:
     SoundEngine(const SoundEngine&) = delete;
     SoundEngine& operator=(const SoundEngine&) = delete;
 
-    // `SoundManager`'s method -- playSoundFX, the interface path. The
+    // `SoundManager.playSoundFX(String, float, float)`, the interface path. The
     // entry is drawn uniformly among the ones sharing `key`, from the sound
-    // pool's own Random, and the gain is the original's arithmetic exactly:
-    //
-    //     if (volume > 1) volume = 1;
-    //     volume *= 0.25F;
-    //     setVolume(src, volume * options.soundVolume);
+    // pool's own Random, and the gain is the original's arithmetic exactly: volume clamped
+    // to 1, times 0.25, times the sound volume option.
     //
     // That 0.25f is the interface factor and it is audible; music has no such
     // thing, and positional sounds do not apply it either. See the volume table
@@ -183,6 +190,10 @@ public:
     // listener is at the origin -- which is a real position, so a game that
     // forgets to call it is quiet rather than silent.
     void setListener(double x, double y, double z);
+    // The listener's facing, a1.1.2 yaw degrees (see `positionalPan`); sounds
+    // placed with `playSoundAt` are panned against it.
+    // Call before `setListener` each frame: that is what forwards both to the backend.
+    void setListenerYaw(float yawDegrees) { listenerYaw_ = yawDegrees; }
 
     // How many decoded effects the backend is holding -- the options screen's
     // way of saying whether a click will actually make a noise.
@@ -202,10 +213,9 @@ public:
 
     void stopMusic();
 
-    // `SoundManager`'s method -- **playStreaming**, which is what a jukebox does
-    // and the one sound in a1.1.2 that keeps going after the call:
-    //
-    // Streaming playback: nothing happens if the sound system is not loaded or the sound volume is zero. Any current streaming source is stopped first. With no name, it ends there. Otherwise an entry is picked from the streaming pool by name, and if there is one and the volume is above zero, any background music is stopped, a source with linear attenuation and a range of 64 is created, its volume is set to half the sound option, and it plays.
+    // **`SoundManager.playStreaming`**, which is what a jukebox does
+    // and the one sound in a1.1.2 that keeps going after the call: it stops any music,
+    // starts a streaming source with a 64-block range and plays it at half the sound volume.
     //
     // **Three things about it are not the music path.** It is gated on
     // `soundVolume`, not `musicVolume`; its gain is a flat half of that rather
@@ -301,6 +311,7 @@ private:
     double listenerX_ = 0.0;
     double listenerY_ = 0.0;
     double listenerZ_ = 0.0;
+    float listenerYaw_ = 0.0f;
 };
 
 }  // namespace mc::audio

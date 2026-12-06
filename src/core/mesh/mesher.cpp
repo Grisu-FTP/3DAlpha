@@ -500,7 +500,17 @@ void addBoundedCube(const MeshScratch& scratch, int x, int y, int z, const u16 t
         // block carries.
         if (touchesEdge
             && !block::sideVisible(self, selfDef, scratch.block(nx, ny, nz), face)) {
-            continue;
+            // **Except a slab beside the other half's slab**: the rule hides a
+            // side against any neighbour of the same id, which is right for two
+            // slabs level with each other and leaves a half-height hole when
+            // one is a top slab and the other a bottom one.
+            const bool otherHalf =
+                self == BlockId(mcver::Block::Slab) && face >= kFaceNegZ
+                && scratch.block(nx, ny, nz) == self
+                && ((scratch.metadata(nx, ny, nz) ^ scratch.metadata(x, y, z)) & block::kSlabTopBit);
+            if (!otherHalf) {
+                continue;
+            }
         }
         mask |= 1 << face;
         // Light comes from the cell the face looks into for a face on the

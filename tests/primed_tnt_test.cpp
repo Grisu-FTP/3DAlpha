@@ -16,7 +16,7 @@
 #include "core/entity/particle.hpp"
 #include "core/entity/primed_tnt.hpp"
 #include "core/item/use.hpp"
-#include "core/render/entity_range.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/render/primed_tnt_mesh.hpp"
 #include "core/tick/behaviour.hpp"
 #include "core/tick/drop.hpp"
@@ -383,39 +383,45 @@ TEST(the_flash_cube_is_the_same_cube_the_textured_pass_draws)
     e.fuse = 3;
 
     OutlineVertex flash[kPrimedTntFlashVerticesEach];
-    // The origin is near it, or the flash is out of range and draws nothing.
-    const int written = buildPrimedTntFlash(e, 0.0, 64.0, 0.0, 0.5f, flash,
+    const int written = buildPrimedTntFlash(e, 0.0, 0.0, 0.0, 0.5f, flash,
                                             kPrimedTntFlashVerticesEach);
     CHECK_EQ(written, kPrimedTntFlashVerticesEach);
 
     const float half = 0.5f * primedTntScale(e.fuse, 0.5f);
     float maxX = flash[0].x;
     float minX = flash[0].x;
+    float maxY = flash[0].y;
     for (int i = 1; i < written; ++i) {
         maxX = flash[i].x > maxX ? flash[i].x : maxX;
         minX = flash[i].x < minX ? flash[i].x : minX;
+        maxY = flash[i].y > maxY ? flash[i].y : maxY;
     }
-    // The textured cube is written in 1/256 of a block and the flash is
-    // snapped to the same grid, so the two land at the same depth and the
-    // overlay's `GEQUAL` passes -- every corner on the grid, and each extent
-    // where the textured pass rounds it.
-    const auto grid = [](double blocks) {
-        const double units = blocks * double(kEntityUnitsPerBlock);
-        return std::round(units) / double(kEntityUnitsPerBlock);
-    };
-    for (int i = 0; i < written; ++i) {
-        const float at[3] = {flash[i].x, flash[i].y, flash[i].z};
-        for (float v : at) {
-            CHECK(std::abs(double(v) - grid(double(v))) < 1e-6);
-        }
+    // Within the rounding of the entity units...
+    CHECK(std::abs((maxX - minX) - half * 2.0f) < 2.0f / 1024.0f);
+    CHECK(std::abs(maxX - (4.0f + half)) < 1.0f / 1024.0f);
+
+    // ...and **exactly** where the textured cube's corners decode to, even
+    // 65 blocks up, where a unit is a 64th of a block and a float placing the
+    // flash on its own would leave a rind.
+    SceneWorld scene{0, 0};
+    entity::PrimedTntSystem pool{1};
+    CHECK(pool.spawnRemote(scene.w(), 1, 4.0, 65.0, -2.0, 3));
+    pool.at(0) = e;  // the very entity the flash was built from
+    std::vector<mesh::DetailVertex> cube(kPrimedTntVerticesEach);
+    CHECK_EQ(buildPrimedTnt(pool, 0.0, 0.0, 0.0, 0.5f, cube.data(), int(cube.size())),
+             kPrimedTntVerticesEach);
+    double cubeMaxX = -1e9;
+    double cubeMaxY = -1e9;
+    for (const mesh::DetailVertex& v : cube) {
+        cubeMaxX = std::max(cubeMaxX, entityBlocks(v.x));
+        cubeMaxY = std::max(cubeMaxY, entityBlocks(v.y));
     }
-    CHECK(std::abs(double(maxX) - grid(4.0 + double(half))) < 1e-6);
-    CHECK(std::abs(double(minX) - grid(4.0 - double(half))) < 1e-6);
-    CHECK(std::abs((maxX - minX) - half * 2.0f) < 1.0f / float(kEntityUnitsPerBlock));
+    CHECK_EQ(maxX, float(cubeMaxX));
+    CHECK_EQ(maxY, float(cubeMaxY));
 
     // And nothing at all on a tick it is not flashing.
     e.fuse = 7;
-    CHECK_EQ(buildPrimedTntFlash(e, 0.0, 64.0, 0.0, 0.5f, flash,
+    CHECK_EQ(buildPrimedTntFlash(e, 0.0, 0.0, 0.0, 0.5f, flash,
                                  kPrimedTntFlashVerticesEach),
              0);
 }

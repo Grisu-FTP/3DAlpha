@@ -18,7 +18,7 @@
 // pack's default rather than the skin this console's owner chose for
 // themselves, which is theirs.
 //
-// **Until their own skin arrives.** A peer running this code sends the skin it is
+// **Until their own skin arrives.** A 3DAlpha/AlphaU peer sends the skin it is
 // wearing (`packet::PlayerSkin`, core/net/player_skin.hpp) and a body whose skin
 // is in `RemoteEntities::skins()` is drawn from that page of the sheet instead;
 // the pack's character stays the fallback for a player who sent none, which a
@@ -30,6 +30,7 @@
 #include "core/texture/font.hpp"
 #include "core/net/entities.hpp"
 #include "core/render/box_model.hpp"
+#include "core/render/entity_view.hpp"
 #include "core/render/held_item.hpp"
 #include "core/render/player_model.hpp"
 #include "core/util/types.hpp"
@@ -62,11 +63,16 @@ Placement placeRemotePlayer(const net::RemotePlayer& player, double originX, dou
 
 // Appends every tracked player, nearest first, stopping when `max` is reached
 // rather than overrunning it. Returns the vertices written.
+//
+// With a `view` that carries the eye, a visitor is drawn to a1.1.2's 64 blocks
+// (`kh.a(D)` on a 0.6 x 1.8 box) and not past it; see entity_view.hpp.
 int buildRemotePlayers(const net::RemoteEntities& entities, double originX, double originY,
-                       double originZ, float partial, mesh::DetailVertex* out, int max);
+                       double originZ, float partial, mesh::DetailVertex* out, int max,
+                       const EntityView* view = nullptr);
 // The same, into all three passes. Returns the body vertices written.
 int buildRemotePlayers(const net::RemoteEntities& entities, double originX, double originY,
-                       double originZ, float partial, PlayerPasses* passes);
+                       double originZ, float partial, PlayerPasses* passes,
+                       const EntityView* view = nullptr);
 
 // **This console's own player**, drawn in the third-person views with the skin
 // they chose (`EntitySkin::Player`) rather than the visitors' character.
@@ -83,8 +89,8 @@ int buildSelfPlayer(const net::RemotePlayer& player, double originX, double orig
 // behind it -- that wants a pass with no texture, and this one is drawn with
 // the font.
 //
-// **In the sign pass's units and on the sign pass's buffer**: text in the world
-// is already drawn there with the font bound, at `kSignUnitsPerBlock`, so a
+// **On the sign pass's buffer**: text in the world is already drawn there with
+// the font bound, in the entity encoding every entity pass writes, so a
 // nametag costs no bind and no draw call of its own. Nothing is drawn past
 // `kNameTagDistanceSq`, because a name at that range is a pixel of noise.
 inline constexpr double kNameTagDistanceSq = 1024.0;

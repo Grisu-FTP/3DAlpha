@@ -96,7 +96,10 @@ So there is a fourth thing to recognise, and it is a **dump that is not about th
 
 `current-build.elf` is a copy of the ELF matching the `.3dsx` currently in `build/`. If the next
 run crashes, that is the one to resolve against -- **move it into the new dump's directory before
-rebuilding**, which is also what commits it: it is in `.gitignore` and the archived pairs are not.
-Untracked is the point. A file that is replaced on every build is a new 27 MB blob in the history
-every time, and it is worth nothing to anyone who clones -- their `build/` holds something else.
-The pair inside a dump directory is the artifact; this is the spare you have not needed yet.
+rebuilding**.
+
+**ELFs are not tracked by git** (`.gitignore` covers `crashlogs/*.elf` and `crashlogs/*/*.elf`).
+Each is 6-59 MB, a new blob in the history every time, and worth nothing to anyone who clones --
+their `build/` holds something else. Keep the pair on your own disk next to the `.dmp`; what is
+committed is `analysis.txt`, the resolved result. If you need a crash's ELF and do not have it,
+it is in git history up to the commit that untracked it.

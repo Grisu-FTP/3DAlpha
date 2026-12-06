@@ -5,22 +5,16 @@
 #include "core/block/collision.hpp"
 #include "core/block/model.hpp"
 #include "core/block/registry.hpp"
+#include "core/entity/particle.hpp"
 #include "core/item/registry.hpp"
 #include "core/mesh/box.hpp"
 #include "core/render/draw_budget.hpp"
-#include "core/render/entity_range.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/util/java_random.hpp"
 #include "core/util/math_helper.hpp"
 
 namespace mc::render {
 namespace {
-
-// The detail position is a signed short of 1/1024 blocks, so a little under 32
-// blocks either way of the origin -- and a stack is never drawn that far:
-// `Entity`'s method of its quarter-block box is 16 blocks. See
-// core/render/entity_range.hpp.
-constexpr double kUnits = double(mesh::kDetailUnitsPerBlock);
-constexpr double kLimit = kDetailPlacementLimit;
 
 constexpr float kPi = 3.1415927f;
 // `57.295776F` -- the class file's own literal for radians to degrees, and it
@@ -33,10 +27,11 @@ constexpr float kRadiansToDegrees = 57.295776f;
 // darkened. The light byte still does its work.
 constexpr u8 kItemShade = 255;
 
+// The entity encoding (entity_units.hpp): 1/1024 of a block near the origin and
+// coarser out to `kEntityReach`.
 i16 toUnits(double blocks)
 {
-    const double units = blocks * kUnits;
-    return i16(units >= 0.0 ? units + 0.5 : units - 0.5);
+    return entityUnits(blocks);
 }
 
 // One tile of whichever 16x16 sheet, with the same eighth-of-a-texel inset the
@@ -224,7 +219,12 @@ int buildItemEntities(const entity::ItemEntitySystem& system, float viewYawDegre
             *pz = e.prevZ + (e.z - e.prevZ) * double(partial) - originZ;
             *py = e.prevY + (e.y - e.prevY) * double(partial) - originY;
         }
-        return entityInDrawRange(*px, *py, *pz, entity::kItemSize, entity::kItemSize, kLimit)
+        // `kh.a(D)` for the 0.25 box is 16 blocks. A stack being collected is
+        // `EntityPickupFX` -- a particle, which nothing range-checks.
+        return withinEntityReach(*px, *py, *pz)
+               && (e.collecting()
+                   || inRange(view, e.x - originX, e.y - originY, e.z - originZ,
+                              entityDrawRange(entity::kItemSize, entity::kItemSize)))
                && canSee(view, *px, *py, *pz, 1.5);
     };
     // At most what the build below writes for it: every copy, and every box of
@@ -385,6 +385,72 @@ int buildItemEntities(const entity::ItemEntitySystem& system, float viewYawDegre
                             cornerV[c], e.light);
                 ++written;
             }
+        }
+    }
+    return written;
+}
+
+int buildSnowballs(const entity::SnowballSystem& system, float viewYawDegrees,
+                   float viewPitchDegrees, double originX, double originY, double originZ,
+                   float partial, mesh::DetailVertex* out, int max, const EntityView* view)
+{
+    if (out == nullptr || max < 4) {
+        return 0;
+    }
+    const item::ItemDef& def = item::def(entity::kSnowballItem);
+    if (!def.known) {
+        return 0;
+    }
+    const TileUv uv = tileUv(int(def.icon));
+    const float faceYaw = (180.0f - viewYawDegrees) / 180.0f * kPi;
+    // The quad's own X axis after the yaw turn, and its Y axis tipped by `-playerViewX` about X
+    // *before* that turn: a local (x, y) lands at
+    // `x * (cosYaw, 0, -sinYaw) + y * (cosPitch * up + sinPitch * (sinYaw, 0, cosYaw))`.
+    const float tip = -viewPitchDegrees / 180.0f * kPi;
+    const double cosTip = double(MathHelper::cos(tip));
+    const double sinTip = double(MathHelper::sin(tip));
+    const double cosYaw = double(MathHelper::cos(faceYaw));
+    const double sinYaw = double(MathHelper::sin(faceYaw));
+    const double rx = cosYaw * 0.5 * double(kItemSpriteScale);
+    const double rz = -sinYaw * 0.5 * double(kItemSpriteScale);
+    const double half = 0.5 * double(kItemSpriteScale);
+
+    int written = 0;
+    for (int i = 0; i < system.count(); ++i) {
+        if (written + 4 > max) {
+            break;
+        }
+        const entity::Snowball& s = system[i];
+        const double px = s.prevX + (s.x - s.prevX) * double(partial) - originX;
+        const double py = s.prevY + (s.y - s.prevY) * double(partial) - originY;
+        const double pz = s.prevZ + (s.z - s.prevZ) * double(partial) - originZ;
+        // `ao.a(D)`, the one override of the draw distance: four times a
+        // 0.25 box's, so 64 blocks.
+        if (!withinEntityReach(px, py, pz)
+            || !inRange(view, s.x - originX, s.y - originY, s.z - originZ,
+                        4.0 * entityDrawRange(entity::kSnowballSize, entity::kSnowballSize))
+            || !canSee(view, px, py, pz, 1.5)) {
+            continue;
+        }
+        // The entity's origin is the bottom of its 0.25 box, and the sprite is
+        // centred on the middle of it.
+        // The quad turns about the entity's position (`glTranslatef(x, y, z)` is the pivot),
+        // so the half-box offset is a local y and tips with the rest.
+        const double lowY = entity::kSnowballSize * 0.5 - half;
+        const double highY = entity::kSnowballSize * 0.5 + half;
+        const double lowUp = lowY * cosTip, highUp = highY * cosTip;
+        const double lowOut = lowY * sinTip, highOut = highY * sinTip;
+        const double cornerX[4] = {px - rx + lowOut * sinYaw, px + rx + lowOut * sinYaw,
+                                   px + rx + highOut * sinYaw, px - rx + highOut * sinYaw};
+        const double cornerY[4] = {py + lowUp, py + lowUp, py + highUp, py + highUp};
+        const double cornerZ[4] = {pz - rz + lowOut * cosYaw, pz + rz + lowOut * cosYaw,
+                                   pz + rz + highOut * cosYaw, pz - rz + highOut * cosYaw};
+        const i16 cornerU[4] = {uv.u0, uv.u1, uv.u1, uv.u0};
+        const i16 cornerV[4] = {uv.v1, uv.v1, uv.v0, uv.v0};
+        for (int c = 0; c < 4; ++c) {
+            writeVertex(out[written], cornerX[c], cornerY[c], cornerZ[c], cornerU[c], cornerV[c],
+                        s.light);
+            ++written;
         }
     }
     return written;

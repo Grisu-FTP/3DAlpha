@@ -59,8 +59,7 @@ class TickWorld;
 
 namespace mc::entity {
 
-// `setSize(1.5F, 0.6F)`, and the model offset set to half the height -- so a
-// boat's position
+// `setSize(1.5F, 0.6F)`, and `yOffset = height / 2.0F` -- so a boat's position
 // is half a boat above its own floor.
 //
 // **The halving is in float**, for the reason core/entity/minecart.hpp gives at
@@ -305,6 +304,7 @@ public:
 
 private:
     friend struct PersistentEntities;
+    friend struct ChunkEntities;
     void removeAt(int index);
 
     // The three planks and two sticks, spawned through the world's drop sink

@@ -1,0 +1,110 @@
+; The cloud layer: core/render/cloud_mesh's square grid of 8 x 8 texel slabs,
+; placed every frame by uniforms as RenderGlobal.renderClouds places them. The
+; Switch port's cloud.vert, on the PICA. Positions are whole cloud units (x, z
+; in texels of 12 blocks, y in blocks) about the eye, so this takes the world's
+; matrix translated to the eye. See Renderer::drawClouds.
+;
+;   v0  s16 x, y, z, nudge   nudge bit 0/1/2 = the jar's 1/1024 inset on x/y/z
+;   v1  s16 u, v             HALF texels; the walls sample texel centres
+;   v2  u8  shade code, face kind (0 bottom, 1 top, 2 wall), 0, 0
+;
+; **The fog and the fade go out as a texture coordinate**, not a colour. A slab
+; is 96 blocks across, and a fog clamped at its corners and interpolated across
+; it is wrong in the middle. Both are straight lines in the depth, which a
+; texture coordinate carries exactly, so texcoord1 is (fog, fade) unclamped and
+; the ramp texture on unit 1 clamps them per pixel. `ramp` maps 0..1 onto the
+; first and last texel centres.
+
+.constf consts(0.0, 1.0, 0.5, 0.25)
+.alias zeros   consts.xxxx
+.alias ones    consts.yyyy
+.alias half    consts.zzzz
+.alias quarter consts.wwww
+.constf consts2(2.0, 12.0, 0.0009765625, 1.5)
+.alias twos    consts2.xxxx
+.alias twelve  consts2.yyyy
+.alias inset   consts2.zzzz   ; the jar's 1/1024
+.alias onehalf consts2.wwww
+.constf consts3(0.00390625, 0.1, 0.8, 0.0)
+.alias div256  consts3.xxxx
+.alias tenth   consts3.yyyy
+.alias alpha08 consts3.zzzz   ; the jar's constant cloud alpha
+
+.fvec mvp[4]
+.fvec fogparam   ; detail.v.pica's: x, y the linear fog's slope and intercept in the depth
+.fvec origin     ; x, z: minus the scroll's fraction, cloud units; y: layer height from the eye
+.fvec clouduv    ; x, y: the texel the grid starts on; z, w: 1 to skip bottoms / tops
+.fvec colour     ; the world's cloud colour
+.fvec fade       ; x, y: the fade's slope and intercept in the depth, 1 near and 0 far
+.fvec ramp       ; x: scale, y: offset, onto the ramp texture's texel centres
+
+.out out_pos position
+.out out_uv  texcoord0
+.out out_ramp texcoord1
+.out out_col color
+
+.alias in_pos v0
+.alias in_uv  v1
+.alias in_col v2
+
+.entry vmain
+.proc vmain
+	; The inset bits of the nudge: nz = floor(n / 4), t = floor(n / 2),
+	; ny = t - 2 nz, nx = n - 2 t.
+	mov r0, in_pos
+	mul r1.x, quarter, r0.w
+	flr r1.z, r1.x
+	mul r1.x, half, r0.w
+	flr r1.y, r1.x
+	mul r1.w, twos, r1.z
+	add r2.y, r1.y, -r1.w
+	mul r1.w, twos, r1.y
+	add r2.x, r0.w, -r1.w
+	mov r2.z, r1.z
+
+	; glScalef(12, 1, 12), applied to the inset with the rest.
+	add r3.xyz, origin.xyz, r0.xyz
+	mul r4.xyz, inset, r2.xyz
+	add r3.xyz, r3.xyz, -r4.xyz
+	mul r3.xz, twelve, r3.xz
+	mov r3.w, ones
+	dp4 r5.x, mvp[0], r3
+	dp4 r5.y, mvp[1], r3
+	dp4 r5.z, mvp[2], r3
+	dp4 r5.w, mvp[3], r3
+
+	; A face the jar leaves out this frame collapses onto one point, which
+	; draws nothing: bottoms when the eye is above the layer, tops far below.
+	sge r6.x, half, in_col.y        ; a bottom
+	sge r6.y, onehalf, in_col.y     ; a bottom or a top
+	add r6.y, r6.y, -r6.x           ; a top
+	mul r6.x, clouduv.z, r6.x
+	mul r6.y, clouduv.w, r6.y
+	add r6.z, r6.x, r6.y            ; skipped
+	add r6.w, ones, -r6.z           ; kept
+	mul out_pos.xyz, r6.wwww, r5.xyz
+	mul r7.x, r6.w, r5.w
+	add out_pos.w, r7.x, r6.z
+
+	; Half texels from the grid's first texel, over the 256-texel sheet.
+	mul r7.xy, half, in_uv.xy
+	add r7.xy, clouduv.xy, r7.xy
+	mul out_uv, div256, r7.xyyy
+
+	; (fog, fade), each a line in the depth, onto the ramp's texel centres.
+	mul r8.x, fogparam.x, r5.w
+	add r8.x, fogparam.y, r8.x
+	mul r8.y, fade.x, r5.w
+	add r8.y, fade.y, r8.y
+	mul r8.xy, ramp.xx, r8.xy
+	add r8.xy, ramp.yy, r8.xy
+	mov r8.zw, zeros
+	mov out_ramp, r8
+
+	; The cloud colour times the face's shade, 1 - 0.1 per step, at 0.8.
+	mul r9.x, tenth, in_col.x
+	add r9.x, ones, -r9.x
+	mul out_col.xyz, colour.xyz, r9.xxxx
+	mov out_col.w, alpha08
+	end
+.end

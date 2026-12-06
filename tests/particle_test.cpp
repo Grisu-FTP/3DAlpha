@@ -340,8 +340,7 @@ TEST(largesmoke_is_smoke_two_and_a_half_times_over)
         smallLife += a.maxAge;
         largeLife += b.maxAge;
     }
-    // `particleScale *= scale` and the lifetime as the base lifetime times
-    // the scale, truncated to an integer:
+    // `particleScale *= scale` and `particleMaxAge = (int)(maxAge * scale)`:
     // both are scaled, which is why a chimney's puff lingers as well as looms.
     CHECK(largeScale > smallScale * 2.4 && largeScale < smallScale * 2.6);
     CHECK(largeLife > smallLife * 2);

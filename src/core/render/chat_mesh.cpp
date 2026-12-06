@@ -103,4 +103,26 @@ int buildChatText(const gui::ChatLog& log, const texture::FontImage& font, int s
     return count;
 }
 
+int buildCentredText(const texture::FontImage& font, std::string_view text, int centreX, int y,
+                     u32 rgb, mesh::DetailVertex* out, int maxVertices)
+{
+    if (out == nullptr || font.empty()) {
+        return 0;
+    }
+    const int left = centreX - texture::textWidth(font.widths, text) / 2;
+    return buildString(font, text, left, y, rgb, false, out, maxVertices);
+}
+
+int buildShadowedText(const texture::FontImage& font, std::string_view text, int x, int y,
+                      u32 rgb, mesh::DetailVertex* out, int maxVertices)
+{
+    if (out == nullptr || font.empty()) {
+        return 0;
+    }
+    int written = buildString(font, text, x + 1, y + 1, texture::shadowColour(rgb), true, out,
+                              maxVertices);
+    written += buildString(font, text, x, y, rgb, false, out + written, maxVertices - written);
+    return written;
+}
+
 }  // namespace mc::render

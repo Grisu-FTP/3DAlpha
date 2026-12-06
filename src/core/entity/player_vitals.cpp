@@ -103,9 +103,8 @@ void dropInventory(PlayerContext& ctx, JavaRandom& rand)
 
 bool wearStack(item::ItemStack& stack, int amount)
 {
-    // `ItemStack`'s method: the durability update: add the amount to the damage, and when it
-    // exceeds the maximum durability, reduce the count by one (never below zero) and
-    // reset the damage to zero
+    // `ItemStack.damageItem`: `itemDamage += n; if (itemDamage > getMaxDamage()) {
+    // stackSize--; if (stackSize < 0) stackSize = 0; itemDamage = 0; }`
     const int maxDamage = item::def(stack.id).durability;
     int damage = int(stack.damage) + amount;
     if (damage > maxDamage) {
@@ -316,8 +315,7 @@ void PlayerVitals::heal(int amount)
 
 Harm PlayerVitals::fall(PlayerContext& ctx, float distance)
 {
-    // `EntityLiving`'s method: the ceiling of the distance minus 3, computed in float -- the
-    // subtraction in float.
+    // `EntityLiving.fall`: `(int) Math.ceil(distance - 3.0F)` -- the subtraction in float.
     Harm out;
     const int damage = int(std::ceil(double(distance - kPlayerSafeFall)));
     if (damage <= 0) {

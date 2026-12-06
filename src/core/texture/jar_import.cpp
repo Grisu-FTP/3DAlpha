@@ -1,6 +1,8 @@
 #include "core/texture/jar_import.hpp"
 
+#include "core/texture/jar_version.hpp"
 #include "core/texture/pack_list.hpp"
+#include "core/texture/splash_text.hpp"
 #include "core/texture/zip_archive.hpp"
 #include "core/texture/zip_builder.hpp"
 #include "core/util/fat_name.hpp"
@@ -115,7 +117,10 @@ ImportResult importJar(io::FileSystem& fs, std::string_view jarPath, std::string
 
     ZipBuilder builder;
     for (const ZipEntry& entry : archive.entries()) {
-        if (!endsWithNoCase(entry.name, ".png") || startsWithNoCase(entry.name, "meta-inf/")) {
+        // The splash list rides along at its real path, title/splashes.txt.
+        const bool splash = entry.name == kSplashFile;
+        if (!splash && (!endsWithNoCase(entry.name, ".png")
+                        || startsWithNoCase(entry.name, "meta-inf/"))) {
             ++result.skipped;
             continue;
         }
@@ -131,6 +136,9 @@ ImportResult importJar(io::FileSystem& fs, std::string_view jarPath, std::string
             ++result.skipped;
             continue;
         }
+        if (splash) {
+            continue;  // not a texture: kept out of the png counts
+        }
         ++result.copied;
         if (isKnownName(entry.name)) {
             ++result.known;
@@ -140,6 +148,16 @@ ImportResult importJar(io::FileSystem& fs, std::string_view jarPath, std::string
     if (result.copied == 0) {
         result.error = PackError::NoTerrain;
         return result;
+    }
+
+    // Records which game this pack came from, so the game can tell a newer or
+    // older pack from one that fits. Nothing is written when the jar does not
+    // say: an unknown pack has no record rather than a false one.
+    result.version = detectJarVersion(archive);
+    if (!result.version.empty()) {
+        const std::string record = result.version + "\n";
+        builder.addStored(kPackVersionFile,
+                          ConstByteSpan(reinterpret_cast<const u8*>(record.data()), record.size()));
     }
 
     builder.finish();

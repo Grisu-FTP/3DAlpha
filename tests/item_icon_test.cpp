@@ -575,6 +575,8 @@ TEST(a_button_icon_is_a_button_and_not_the_stone_block_it_is_made_of)
 // multiply 16 up to.
 TEST(a_block_icon_is_as_wide_as_the_originals_at_the_sizes_consoles_draw)
 {
+    // The 3DS's width; see `gui::setIconCubeHalfWidth`.
+    gui::setIconCubeHalfWidth(gui::kIconCubeEvenColumns);
     std::vector<u8> terrain;
     fillSheet(&terrain, 200, 100);
     IconSheets sheets;
@@ -603,13 +605,240 @@ TEST(a_block_icon_is_as_wide_as_the_originals_at_the_sizes_consoles_draw)
         }
         CHECK_EQ(last - first + 1, c.columns);
     }
+    gui::setIconCubeHalfWidth(gui::kIconCubeIsometric);
+}
+
+TEST(a_block_icon_is_drawn_isometric_unless_the_port_says_otherwise)
+{
+    CHECK(gui::iconCubeHalfWidth() == gui::kIconCubeIsometric);
+}
+
+// ---- the wear bar ----------------------------------------------------------
+//
+// `renderItemOverlayIntoGUI`'s own integer arithmetic, pinned at a 16-pixel
+// icon where the scaling is the identity and every number below is the jar's.
+// A tool that has been used was indistinguishable from a new one until it broke
+// in the player's hand, which is what "durability doesnt get shown" was.
+
+namespace {
+
+// The bar's three colours at `damage` out of `maxDamage`, worked out the way
+// the header says the jar works them out -- so a test says what it expects
+// rather than restating the implementation's expression.
+gui::Pixel wearBarColour(int damage, int maxDamage)
+{
+    const int k = 255 - damage * 255 / maxDamage;
+    return gui::rgb565(255 - k, k, 0);
+}
+
+gui::Pixel wearEmptyColour(int damage, int maxDamage)
+{
+    const int k = 255 - damage * 255 / maxDamage;
+    return gui::rgb565((255 - k) / 4, 63, 0);
+}
+
+// A canvas painted a colour nothing in the bar uses, so "the black row landed
+// here" can be told from "nothing was drawn here" -- black being zero, which is
+// also what an untouched pixel is.
+constexpr gui::Pixel kUnpainted = gui::rgb565(0x112233);
+
+Canvas paintedCanvas()
+{
+    Canvas canvas;
+    for (gui::Pixel& p : canvas.pixels) {
+        p = kUnpainted;
+    }
+    return canvas;
+}
+
+}  // namespace
+
+TEST(an_unused_tool_draws_no_wear_bar)
+{
+    Canvas canvas = paintedCanvas();
+    gui::drawWearBar(canvas.surface(), 0, 0, Canvas::kSize, 0, 131);
+    for (gui::Pixel p : canvas.pixels) {
+        CHECK_EQ(p, kUnpainted);
+    }
+}
+
+TEST(an_item_that_does_not_wear_draws_no_wear_bar)
+{
+    // Durability 0 is every block and every ingredient in the game, and the
+    // bar is drawn for every slot -- so this is the branch that stops a stack
+    // of dirt with a stray damage value from growing one.
+    Canvas canvas = paintedCanvas();
+    gui::drawWearBar(canvas.surface(), 0, 0, Canvas::kSize, 7, 0);
+    for (gui::Pixel p : canvas.pixels) {
+        CHECK_EQ(p, kUnpainted);
+    }
+}
+
+TEST(a_half_worn_tool_draws_the_jars_three_rows)
+{
+    Canvas canvas = paintedCanvas();
+    gui::drawWearBar(canvas.surface(), 0, 0, Canvas::kSize, 50, 100);
+
+    // j = 13 - 50 * 13 / 100 = 7, so seven pixels of colour from x = 2.
+    const gui::Pixel bar = wearBarColour(50, 100);
+    const gui::Pixel empty = wearEmptyColour(50, 100);
+    for (int x = 2; x < 9; ++x) {
+        CHECK_EQ(canvas.at(x, 13), bar);
+    }
+    // ...and the rest of the twelve-wide row is the quarter-bright dark green.
+    for (int x = 9; x < 14; ++x) {
+        CHECK_EQ(canvas.at(x, 13), empty);
+    }
+    // The black quad is thirteen wide and two tall, so its last column and its
+    // second row are black where nothing else reaches.
+    CHECK_EQ(canvas.at(14, 13), gui::rgb565(0x000000));
+    for (int x = 2; x < 15; ++x) {
+        CHECK_EQ(canvas.at(x, 14), gui::rgb565(0x000000));
+    }
+    // And it is confined to those two rows and those thirteen columns.
+    CHECK_EQ(canvas.at(1, 13), kUnpainted);
+    CHECK_EQ(canvas.at(15, 13), kUnpainted);
+    CHECK_EQ(canvas.at(2, 12), kUnpainted);
+    CHECK_EQ(canvas.at(2, 15), kUnpainted);
+}
+
+TEST(the_wear_bar_runs_green_to_red_as_the_tool_wears)
+{
+    // `k` is how green it still is and `255 - k` how red: a fresh-ish tool is
+    // mostly green, a nearly-broken one mostly red. Red up, green down, and
+    // the bar shortens -- all three, because any one of them alone would pass
+    // with the colour expression inverted.
+    int previousRed = -1;
+    int previousGreen = 256;
+    int previousLength = 14;
+    for (int damage = 1; damage < 100; damage += 7) {
+        Canvas canvas = paintedCanvas();
+        gui::drawWearBar(canvas.surface(), 0, 0, Canvas::kSize, damage, 100);
+        const gui::Pixel bar = canvas.at(2, 13);
+        const int red = (bar >> 11) & 0x1F;
+        const int green = (bar >> 5) & 0x3F;
+        CHECK(red >= previousRed);
+        CHECK(green <= previousGreen);
+        previousRed = red;
+        previousGreen = green;
+
+        int length = 0;
+        while (length < 13 && canvas.at(2 + length, 13) == bar) {
+            ++length;
+        }
+        CHECK(length <= previousLength);
+        previousLength = length;
+    }
+}
+
+TEST(a_tool_about_to_break_keeps_the_dark_row_and_loses_the_bar)
+{
+    // j = 0, so there is no coloured bar left at all -- and the row underneath
+    // it stays, which is what makes an empty bar read as empty rather than as
+    // no bar.
+    Canvas canvas = paintedCanvas();
+    gui::drawWearBar(canvas.surface(), 0, 0, Canvas::kSize, 100, 100);
+    const gui::Pixel empty = wearEmptyColour(100, 100);
+    for (int x = 2; x < 14; ++x) {
+        CHECK_EQ(canvas.at(x, 13), empty);
+    }
+    CHECK_EQ(canvas.at(14, 13), gui::rgb565(0x000000));
+}
+
+TEST(damage_past_the_items_durability_is_clamped_not_wrapped)
+{
+    // A hand-edited save, or an item whose table changed under an old world: a
+    // damage larger than the durability must read as worn out rather than
+    // running the arithmetic negative and drawing a bar off the left edge.
+    Canvas over = paintedCanvas();
+    Canvas exact = paintedCanvas();
+    gui::drawWearBar(over.surface(), 0, 0, Canvas::kSize, 4000, 100);
+    gui::drawWearBar(exact.surface(), 0, 0, Canvas::kSize, 100, 100);
+    for (int i = 0; i < Canvas::kSize * Canvas::kSize; ++i) {
+        CHECK_EQ(over.pixels[i], exact.pixels[i]);
+    }
+}
+
+TEST(the_wear_bar_scales_with_a_larger_icon)
+{
+    // The hotbar rasterises its icons at the television's own scale, so the
+    // bar's rows are texel *edges* scaled up rather than single pixels: at
+    // 32 pixels across, every number doubles.
+    constexpr int kSize = 32;
+    std::vector<gui::Pixel> pixels(usize(kSize) * kSize, kUnpainted);
+    Surface surface;
+    surface.pixels = pixels.data();
+    surface.strideX = 1;
+    surface.strideY = kSize;
+    surface.width = kSize;
+    surface.height = kSize;
+    gui::drawWearBar(surface, 0, 0, kSize, 50, 100);
+
+    const auto at = [&](int x, int y) { return pixels[usize(y) * kSize + usize(x)]; };
+    // top = 13 * 32 / 16 = 26, and the black quad is (15 - 13) * 2 = 4 rows.
+    CHECK_EQ(at(4, 25), kUnpainted);
+    CHECK_EQ(at(4, 26), wearBarColour(50, 100));
+    CHECK_EQ(at(4, 29), gui::rgb565(0x000000));
+    CHECK_EQ(at(4, 30), kUnpainted);
+    // left = 2 * 2 = 4, and the black quad is (15 - 2) * 2 = 26 wide.
+    CHECK_EQ(at(3, 26), kUnpainted);
+    CHECK_EQ(at(29, 27), gui::rgb565(0x000000));
+    CHECK_EQ(at(30, 27), kUnpainted);
+}
+
+TEST(a_worn_pickaxe_from_the_item_table_grows_a_bar)
+{
+    // The call the hotbar and the inventory actually make, with the table's own
+    // `durability` behind it.
+    const ItemId pickaxe = itemNamed("iron_pickaxe", item::IconSheet::Items);
+    CHECK(pickaxe != 0);
+    const int durability = int(item::def(pickaxe).durability);
+    CHECK_EQ(durability, 128);
+
+    Canvas fresh = paintedCanvas();
+    gui::drawWearBar(fresh.surface(), 0, 0, Canvas::kSize, 0, durability);
+    CHECK_EQ(fresh.at(2, 13), kUnpainted);
+
+    Canvas tool = paintedCanvas();
+    gui::drawWearBar(tool.surface(), 0, 0, Canvas::kSize, durability / 2, durability);
+    CHECK_EQ(tool.at(2, 13), wearBarColour(durability / 2, durability));
+}
+
+TEST(the_bar_is_gated_on_damage_alone_as_the_jar_gates_it)
+{
+    // **Read off the jar rather than assumed.** `RenderItem`'s method's guard is
+    // the check that the item has damage -- `getfield ev.d:I; ifle` -- with
+    // no test
+    // that the item is damageable at all, and `Item.maxDamage` is 32 for
+    // *everything* in a1.1.2 because nothing in the table overrides the base
+    // class's default. So a block really does carry a durability here, and the
+    // only thing standing between a stack of stone and a wear bar is its
+    // damage being zero -- which it always is, since nothing in this build
+    // writes a block's metadata into `ItemStack::damage`.
+    //
+    // The `maxDamage <= 0` early return is therefore a divide-by-zero guard and
+    // not a rule: only the unknown row reaches it.
+    CHECK(int(item::def(ItemId(1)).durability) > 0);
+    CHECK_EQ(int(item::def(ItemId(0)).durability), 0);
+
+    Canvas block = paintedCanvas();
+    gui::drawWearBar(block.surface(), 0, 0, Canvas::kSize, 0,
+                     int(item::def(ItemId(1)).durability));
+    CHECK_EQ(block.at(2, 13), kUnpainted);
+
+    Canvas stranger = paintedCanvas();
+    gui::drawWearBar(stranger.surface(), 0, 0, Canvas::kSize, 3,
+                     int(item::def(ItemId(0)).durability));
+    CHECK_EQ(stranger.at(2, 13), kUnpainted);
 }
 
 // A golden hash over every item at five sizes, drawn from noisy sheets. The face
 // loop visits only the parallelogram's bounding box; this pins that narrowing
 // (and any later one) to the pixels the full-icon scan produced. The value was
 // taken from that scan, and retaken the same way when the cube's width changed.
-TEST(every_icon_at_every_size_is_pixel_stable)
+namespace {
+
+unsigned long long iconHash()
 {
     std::vector<u8> terrain(texture::kAtlasBytes), items(texture::kAtlasBytes);
     unsigned lcg = 12345;
@@ -642,5 +871,16 @@ TEST(every_icon_at_every_size_is_pixel_stable)
             }
         }
     }
-    CHECK(hash == 0xcba331e4132d3f71ull);
+    return hash;
+}
+
+}  // namespace
+
+TEST(every_icon_at_every_size_is_pixel_stable)
+{
+    // At each of the two widths a port may pick (see `gui::setIconCubeHalfWidth`).
+    CHECK(iconHash() == 0x4c72fb73a68a3084ull);
+    gui::setIconCubeHalfWidth(gui::kIconCubeEvenColumns);
+    CHECK(iconHash() == 0xcba331e4132d3f71ull);
+    gui::setIconCubeHalfWidth(gui::kIconCubeIsometric);
 }

@@ -6,11 +6,6 @@ namespace mc::world {
 
 // iq.a()V
 //
-//   n = o;
-//   float f = world.getLightBrightness(floor(posX), floor(posY), floor(posZ));
-//   float f1 = (3 - mc.gameSettings.renderDistance) / 3.0F;
-//   float f2 = f * (1.0F - f1) + f1;
-//   o += (f2 - o) * 0.1F;
 void FogBrightness::tick(float lightBrightness, int renderDistanceChunks)
 {
     previous = current;
@@ -19,12 +14,9 @@ void FogBrightness::tick(float lightBrightness, int renderDistanceChunks)
     current += (target - current) * 0.1f;
 }
 
-// iq.i(F)V, from the point the sky lerp is done:
+// iq.i(F)V, from the point the sky lerp is done: water and lava each set a fixed colour,
+// and all three channels are then scaled by the interpolated brightness.
 //
-//   if (player.isInsideOfMaterial(Material.water)) { e = 0.02F; f = 0.02F; g = 0.2F; }
-//   else if (player.isInsideOfMaterial(Material.lava)) { e = 0.6F; f = 0.1F; g = 0.0F; }
-//   float f5 = n + (o - n) * partialTicks;
-//   e *= f5; f *= f5; g *= f5;
 ViewFog viewFog(i64 timeTicks, float partialTicks, int renderDistanceChunks, FogMedium medium,
                 float brightness)
 {

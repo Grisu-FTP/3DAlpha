@@ -125,6 +125,7 @@ void listWorlds(io::FileSystem& fs, std::string_view savesDir, std::vector<World
         }
         entry.lastPlayed = level.lastPlayed;
         entry.seed = level.randomSeed;
+        entry.savedIn = level.savedIn;
         out->push_back(std::move(entry));
     }
 

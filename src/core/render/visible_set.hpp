@@ -15,7 +15,9 @@
 // distance, and both output lists keep their capacity between frames.
 
 #include "core/mesh/visibility.hpp"
+#include "core/render/horizon.hpp"
 #include "core/util/frustum.hpp"
+#include "core/util/math.hpp"
 #include "core/util/types.hpp"
 #include "core/world/chunk.hpp"
 
@@ -247,6 +249,7 @@ struct VisibleSet {
 
     int sectionsVisited = 0;
     int rejectedByFrustum = 0;
+    int rejectedByHorizon = 0;
 
     // **The walk's scratch, owned by the set it fills** rather than kept in
     // function statics: every caller already owns its VisibleSet, so this is one
@@ -257,12 +260,17 @@ struct VisibleSet {
     std::vector<VisibleWalkStep> queue;
     u16 visitStamp = 0;
 
+    // Scratch of the same kind: the occluders for this frame's eye. Idle when
+    // buildVisibleSet is not handed an eye.
+    HorizonCuller horizon;
+
     void clear()
     {
         draw.clear();
         toMesh.clear();
         sectionsVisited = 0;
         rejectedByFrustum = 0;
+        rejectedByHorizon = 0;
     }
 };
 
@@ -275,8 +283,12 @@ struct VisibleSet {
 //
 // Steps never move back toward the camera along an axis -- a line of sight
 // cannot -- which is what keeps a connected lattice from being walked in full.
+//
+// **`eye` turns on the horizon test** (see horizon.hpp): the eye's position in
+// blocks from the camera chunk's corner on x and z, absolute on y. Without it
+// the walk culls by the frustum and the masks alone, as it always did.
 void buildVisibleSet(const SectionField& field, const Frustum& frustum,
                      i32 cameraChunkX, int cameraSectionY, i32 cameraChunkZ,
-                     VisibleSet* out);
+                     VisibleSet* out, const Vec3* eye = nullptr);
 
 }  // namespace mc::render

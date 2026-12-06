@@ -38,8 +38,7 @@ int buildFireOverlay(mesh::DetailVertex* out, int max)
 
     int written = 0;
     for (int sheet = 0; sheet < 2; ++sheet) {
-        // the fire block's base texture index plus 16 per frame is exactly
-        // `flameTile(i)`.
+        // `Block.fire.blockIndexInTexture + i * 16` is exactly `flameTile(i)`.
         const int tile = texture::flameTile(sheet);
         if (tile < 0) {
             continue;

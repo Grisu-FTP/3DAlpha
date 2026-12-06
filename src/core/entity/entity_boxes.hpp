@@ -5,12 +5,8 @@
 //
 // After it has gathered the blocks in the swept volume it asks every entity
 // within a quarter of a block two questions, and **every `moveEntity` in the
-// game clips against the answers**:
-//
-//     AABB b = e.getBoundingBox();          // kh.f_()  -- the neighbour's
-//     if (b != null && b.intersectsWith(box)) list.add(b);
-//     AABB c = entity.getCollisionBox(e);   // kh.b_(kh) -- the MOVER's
-//     if (c != null && c.intersectsWith(box)) list.add(c);
+// game clips against the answers**: the neighbour's own box when non-null, and the
+// mover's answer for that neighbour when non-null; each is added if it overlaps.
 //
 // **`f_()` is answered by exactly two classes**, and all 402 in this jar were
 // disassembled to be sure of it: `EntityBoat` (EntityBoat) and `EntityMinecart` (EntityMinecart)

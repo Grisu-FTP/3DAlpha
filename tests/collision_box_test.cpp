@@ -40,6 +40,9 @@ TEST(every_block_and_metadata_collides_exactly_as_the_jar_does)
 {
     for (int i = 0; i < test::kCollisionCaseCount; ++i) {
         const test::CollisionCase& c = test::kCollisionCases[i];
+        // Bit 8 on a slab is the Extra Setting's top slab, which the jar has
+        // no row for; tests/placement_test.cpp covers it.
+        if (c.id == int(mcver::Block::Slab) && (c.metadata & block::kSlabTopBit)) continue;
 
         AABB boxes[kMaxCollisionBoxes];
         const int count = collisionBoxes(BlockId(c.id), c.metadata, boxes, kMaxCollisionBoxes);
@@ -156,6 +159,7 @@ TEST(the_selection_shape_matches_the_jar_for_every_block_and_metadata)
     for (int i = 0; i < test::kCollisionCaseCount; ++i) {
         const test::CollisionCase& c = test::kCollisionCases[i];
         const test::CollisionBox& want = test::kSelectionBoxes[i];
+        if (c.id == int(mcver::Block::Slab) && (c.metadata & block::kSlabTopBit)) continue;
         const AABB got = block::selectionBox(BlockId(c.id), c.metadata);
         if (!same(got, want)) {
             CHECK(same(got, want));

@@ -314,8 +314,7 @@ TEST(a_chest_placed_into_water_makes_a_triple_chest)
 {
     // **The bug, and it is the game's.** `World.canBlockBePlacedAt` answers
     // true for a cell holding water, lava, fire or a snow layer without ever
-    // asking the block's own placement condition, so the chest's own rule is
-    // skipped and
+    // asking `Block.canPlaceBlockAt`, so the chest's own rule is skipped and
     // the cluster the screen can already model becomes buildable.
     Floor f;
     const BlockId chest = bid(mcver::Block::Chest);

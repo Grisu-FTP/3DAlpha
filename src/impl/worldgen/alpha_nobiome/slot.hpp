@@ -9,6 +9,7 @@
 
 #include "impl/worldgen/alpha_nobiome/chunk_generator.hpp"
 #include "impl/worldgen/alpha_nobiome/chunk_provider.hpp"
+#include "impl/worldgen/alpha_nobiome/sapling_tree.hpp"
 
 namespace mcver {
 
@@ -24,5 +25,8 @@ inline constexpr int kWorldGenChunkBlocks = mc::worldgen::kChunkBlocks;
 // save, what is generated, and when a chunk is populated. This is what the
 // streamer holds; `WorldGen` is one stage inside it.
 using ChunkGenerator = mc::worldgen::ChunkGenerator;
+
+// What a grown sapling runs: this version's tree generators against the live world.
+using mc::worldgen::growTreeInWorld;
 
 }  // namespace mcver

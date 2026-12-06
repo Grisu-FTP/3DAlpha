@@ -14,6 +14,7 @@
 // malformed input is a refusal rather than a read past the end.
 
 #include "ac_wire_vectors.hpp"
+#include "core/net/ac_identity.hpp"
 #include "core/net/ac_wire.hpp"
 #include "framework.hpp"
 
@@ -25,6 +26,10 @@ using namespace mc;
 using namespace mc::net::ac;
 
 namespace {
+
+// The bytes behind the vectors' `u-3f9a...` identities.
+const u8 kOtherBytes[kOtherDeviceIdBytes] = {0x3f, 0x9a, 0x1c, 0x0e, 0x8b, 0x7d, 0x4a, 0x2f,
+                                             0x6c, 0x5e, 0x0d, 0x1b, 0x7a, 0x8f, 0x2e, 0x40};
 
 ClientMsg withToken(ClientKind kind)
 {
@@ -77,7 +82,21 @@ TEST(every_client_message_encodes_to_the_servers_own_bytes)
     hello.kind = ClientKind::Hello;
     hello.identity = "3ds:000123456789";
     std::memset(hello.publicKey, 0x2a, kPublicKeySize);
+    hello.port = kPort3DAlpha;
     CHECK_ENCODES(hello, test::kAcHello);
+
+    // Protocol 6. Both Switch builds send `switch:` identities; the port is the
+    // whole of how the server tells them apart.
+    hello.identity = "switch:u-3f9a1c0e8b7d4a2f6c5e0d1b7a8f2e40";
+    hello.port = kPortAlphaSwitch;
+    CHECK_ENCODES(hello, test::kAcHelloSwitch);
+    hello.port = kPortAlphaSwitch2;
+    CHECK_ENCODES(hello, test::kAcHelloSwitch2);
+
+    // And the catch-all: a console with no namespace, on a port nobody added.
+    hello.identity = otherDeviceIdentity(kOtherBytes);
+    hello.port = kPortOther;
+    CHECK_ENCODES(hello, test::kAcHelloOther);
 
     ClientMsg auth;
     auth.kind = ClientKind::Auth;

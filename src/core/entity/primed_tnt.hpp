@@ -79,8 +79,7 @@ struct MobSurroundings;
 inline constexpr double kPrimedTntSize = 0.98000001907348633;   // (double)0.98f
 inline constexpr double kPrimedTntHalf = kPrimedTntSize / 2.0;
 
-// the per-tick drop in vertical speed of 0.04 and `*= 0.98`, both the class
-// file's own widened literals.
+// `motionY -= 0.04` and `*= 0.98`, both the class file's own widened literals.
 inline constexpr double kPrimedTntPull = 0.03999999910593033;
 inline constexpr double kPrimedTntDrag = 0.9800000190734863;
 
@@ -225,6 +224,7 @@ public:
 
 private:
     friend struct PersistentEntities;
+    friend struct ChunkEntities;
     PrimedTnt* allocate();
     void removeAt(int index);
 

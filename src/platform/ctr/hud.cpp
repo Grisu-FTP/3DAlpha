@@ -523,69 +523,72 @@ void drawCount(const gui::Surface& surface, int x, int y, int w, int h, int coun
     }
 }
 
-// **The wear bar under a damaged item**, which is `RenderItem`'s method --
-// RenderItem.renderItemOverlayIntoGUI -- and it is the one part of that method
-// this screen had never drawn. A tool that has been used is otherwise
-// indistinguishable from a new one until it breaks in your hand.
+// **The wear bar under a damaged item** is core's `gui::drawWearBar`: the
+// jar's own integer arithmetic, scaled by the icon's size.
+
+// **The pickup pop**, `GuiIngame.renderInventorySlot`'s: with `f = 1 + (animationsToGo -
+// partial) / 5` the icon is scaled by `(1 / f, (f + 1) / 2)` about the point 8 texels
+// across and 12 down -- narrower and taller, standing on its own lower quarter -- and the
+// count and wear bar after it are not scaled at all.
 //
-// The jar's arithmetic exactly, and it is integer arithmetic rather than the
-// `Math.round` of later versions:
-//
-//     int j = 13 - damage * 13 / maxDamage;     // how much bar is left
-//     int k = 255 - damage * 255 / maxDamage;   // how green it still is
-//
-// then three quads over a 16-texel icon, all at (x + 2, y + 13): a black one 13
-// wide and 2 tall, a dark one 12 wide and 1 tall in `(255 - k) / 4 << 16 |
-// 16128`, and the bar itself `j` wide and 1 tall in `(255 - k) << 16 | k << 8`.
-// So the empty part is a quarter-bright dark green and the full part runs green
-// to red as the tool wears -- and the black quad's second row is what gives the
-// whole thing an edge underneath.
-//
-// The icon is drawn larger than 16 pixels here, so every number above is scaled
-// by the icon's own size. A bar row can round to nothing on a small cell, which
-// is why the heights floor at one.
-void drawWearBar(const gui::Surface& surface, int iconX, int iconY, int iconSize, int damage,
-                 int maxDamage)
+// The icon painters here only draw squares, so the icon is painted twice into a scratch
+// square, once over black and once over white: a pixel the icon covers comes out the
+// same both times and one it leaves alone does not. That is the mask, exact for pixel
+// art, and the scaled copy then writes only those pixels. The scratch is static: this
+// runs on the one thread that draws the bottom screen, for a quarter of a second after a
+// pickup.
+void drawPoppedIcon(const gui::Surface& surface, int iconX, int iconY, int fit,
+                    const gui::IconSheets& sheets, item::ItemId id, float pop)
 {
-    if (damage <= 0 || maxDamage <= 0) {
+    constexpr int kMaxFit = 48;
+    if (fit <= 0 || fit > kMaxFit) {
+        gui::drawItemIcon(surface, iconX, iconY, fit, sheets, id);
         return;
     }
-    if (damage > maxDamage) {
-        damage = maxDamage;
+    static gui::Pixel onBlack[kMaxFit * kMaxFit];
+    static gui::Pixel onWhite[kMaxFit * kMaxFit];
+    for (int i = 0; i < fit * fit; ++i) {
+        onBlack[i] = 0x0000;
+        onWhite[i] = 0xFFFF;
     }
-    constexpr int kIconTexels = 16;
-    // **Texel *edges* rather than texel counts**, which is what keeps the three
-    // quads in proportion at a size that is not a whole multiple of 16: the
-    // black quad is two texel rows tall and the coloured one is the first of
-    // them, so scaling each edge and subtracting gives 3 and 2 at a 24-pixel
-    // icon rather than 3 and 1. A row still floors at one pixel, because an
-    // icon small enough to round the bar away should show a thin bar and not
-    // none.
-    const auto edge = [&](int texel) { return texel * iconSize / kIconTexels; };
-    const auto span = [&](int from, int to) {
-        const int pixels = edge(to) - edge(from);
-        return pixels > 0 ? pixels : 1;
-    };
-    const int j = 13 - damage * 13 / maxDamage;
-    const int k = 255 - damage * 255 / maxDamage;
+    const gui::Surface black{onBlack, 1, fit, fit, fit};
+    const gui::Surface white{onWhite, 1, fit, fit, fit};
+    gui::drawItemIcon(black, 0, 0, fit, sheets, id);
+    gui::drawItemIcon(white, 0, 0, fit, sheets, id);
 
-    const int left = iconX + edge(2);
-    const int top = iconY + edge(13);
-    gui::fillRect(surface, left, top, span(2, 15), span(13, 15), px(0x000000));
-    gui::fillRect(surface, left, top, span(2, 14), span(13, 14),
-                  px(u32(((255 - k) / 4) << 16) | 0x3F00u));
-    if (j > 0) {
-        gui::fillRect(surface, left, top, span(2, 2 + j), span(13, 14),
-                      px(u32((255 - k) << 16) | u32(k << 8)));
+    const float f = 1.0f + pop / 5.0f;
+    const float sx = 1.0f / f;
+    const float sy = (f + 1.0f) * 0.5f;
+    const float anchorX = float(iconX) + float(fit) * 0.5f;
+    const float anchorY = float(iconY) + float(fit) * 0.75f;
+    const int w = int(std::lround(float(fit) * sx));
+    const int h = int(std::lround(float(fit) * sy));
+    const int x0 = int(std::lround(anchorX - float(fit) * 0.5f * sx));
+    const int y0 = int(std::lround(anchorY - float(fit) * 0.75f * sy));
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    for (int dy = 0; dy < h; ++dy) {
+        const int sy0 = dy * fit / h;
+        for (int dx = 0; dx < w; ++dx) {
+            const int i = sy0 * fit + dx * fit / w;
+            if (onBlack[i] != onWhite[i]) {
+                continue;
+            }
+            if (gui::Pixel* out = surface.at(x0 + dx, y0 + dy)) {
+                *out = onBlack[i];
+            }
+        }
     }
 }
 
 // One cell of a grid: the slot, the item's icon in the middle of it, its count
 // if it has more than one, the wear bar if it has been used, and whichever of
-// the two edges apply.
+// the two edges apply -- and the pickup pop, `pop` ticks of it left, which
+// only the hotbar passes.
 void drawCell(const gui::Surface& surface, int x, int y, int w, int h,
               const gui::IconSheets& sheets, item::ItemId id, int count, int damage,
-              bool selected, bool cursor)
+              bool selected, bool cursor, float pop = 0.0f)
 {
     slot(surface, x, y, w, h);
     if (id != 0) {
@@ -595,7 +598,11 @@ void drawCell(const gui::Surface& surface, int x, int y, int w, int h,
         const int fit = size < h - 2 ? size : h - 2;
         const int iconX = x + (w - fit) / 2;
         const int iconY = y + (h - fit) / 2;
-        gui::drawItemIcon(surface, iconX, iconY, fit, sheets, id);
+        if (pop > 0.0f) {
+            drawPoppedIcon(surface, iconX, iconY, fit, sheets, id, pop);
+        } else {
+            gui::drawItemIcon(surface, iconX, iconY, fit, sheets, id);
+        }
         drawWearBar(surface, iconX, iconY, fit, damage, int(item::def(id).durability));
         drawCount(surface, x, y, w, h, count);
     }
@@ -794,7 +801,9 @@ void drawItemsPage(const gui::Surface& surface, const item::Inventory& inventory
             const float dx = float(cellX + kItemsSlotPixels / 2 - kDollFootX);
             const float dy = float(cellY + kItemsSlotPixels / 2 - (dollFootY - 42));
             pose.bodyYaw = std::atan(dx / 40.0f) * kToDegrees;
+            pose.headYaw = pose.bodyYaw;
             pose.headPitch = std::atan(dy / 40.0f) * kToDegrees;
+            pose.tilt = std::atan(-dy / 40.0f) * kToDegrees;
         }
         for (int slot = 0; slot < 4; ++slot) {
             const item::ItemStack& piece = inventory.armour[3 - slot];
@@ -882,8 +891,18 @@ int itemsCellAt(int touchX, int touchY)
     return -1;
 }
 
+bool hotbarPopping(const item::Inventory& inventory)
+{
+    for (int i = 0; i < kHotbarColumns; ++i) {
+        if (!inventory.main[i].empty() && inventory.main[i].animationsToGo > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void drawHotbar(const gui::Surface& surface, const item::Inventory& inventory,
-                const gui::IconSheets& sheets, int cursor, int held, int carried)
+                const gui::IconSheets& sheets, int cursor, int held, int carried, float partial)
 {
     // **The band is repainted flat rather than re-tiled with the pack's dirt.**
     // It is the one part of the screen that redraws without a page change --
@@ -895,10 +914,11 @@ void drawHotbar(const gui::Surface& surface, const item::Inventory& inventory,
     for (int i = 0; i < kHotbarColumns; ++i) {
         const item::ItemStack& stack = inventory.main[i];
         const bool lifted = i == held;
+        const float pop = float(stack.animationsToGo) - partial;
         drawCell(surface, hotbarSlotX(i), kHotbarSlotY, hotbarSlotWidth(i), kHotbarSlotHeight,
                  sheets, lifted || stack.empty() ? item::ItemId(0) : item::ItemId(stack.id),
                  lifted || i == carried ? 0 : int(stack.count), int(stack.damage),
-                 i == inventory.selected, i == cursor);
+                 i == inventory.selected, i == cursor, pop);
     }
 
     // The stack in hand, hovering over the band rather than over the grid --

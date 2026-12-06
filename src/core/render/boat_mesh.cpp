@@ -4,7 +4,7 @@
 
 #include "core/render/box_model.hpp"
 #include "core/render/draw_budget.hpp"
-#include "core/render/entity_range.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/util/math_helper.hpp"
 
 namespace mc::render {
@@ -60,8 +60,7 @@ int buildBoats(const entity::BoatSystem& system, double originX, double originY,
     }
 
     // Where a boat is drawn relative to the origin, and whether it is drawn at
-    // all -- `Entity`'s method of a 1.5 x 0.6 box, 77 blocks; see entity_range.hpp.
-    // Shared by the nearest-first count and the build, which must agree.
+    // all. Shared by the nearest-first count and the build, which must agree.
     const auto place = [&](int index, double* rx, double* ry, double* rz) {
         const entity::Boat& b = system[index];
         if (!b.alive) {
@@ -70,7 +69,9 @@ int buildBoats(const entity::BoatSystem& system, double originX, double originY,
         *rx = b.prevX + (b.x - b.prevX) * double(partial) - originX;
         *ry = b.prevY + (b.y - b.prevY) * double(partial) - originY;
         *rz = b.prevZ + (b.z - b.prevZ) * double(partial) - originZ;
-        return entityInDrawRange(*rx, *ry, *rz, entity::kBoatWidth, entity::kBoatHeight)
+        return withinEntityReach(*rx, *ry, *rz)
+               && inRange(view, b.x - originX, b.y - originY, b.z - originZ,
+                          entityDrawRange(entity::kBoatWidth, entity::kBoatHeight))
                && canSee(view, *rx, *ry, *rz, 3.0);
     };
     // Nearest first when the buffer cannot take them all; see draw_budget.hpp.
@@ -151,7 +152,7 @@ int buildBoats(const entity::BoatSystem& system, double originX, double originY,
 
         for (int part = 0; part < kBoatParts; ++part) {
             written += buildBox(boatPart(part), place, texture::EntitySkin::Boat, b.light,
-                                out + written, max - written, kEntityUnitsPerBlock);
+                                out + written, max - written);
         }
     }
     return written;

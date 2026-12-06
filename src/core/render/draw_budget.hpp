@@ -19,20 +19,21 @@
 // distance looks like. A pile of drops all in one ring still draws as much of
 // itself as fits rather than vanishing.
 //
-// **No allocation and no sort**: 128 counters on the stack and two passes, and
+// **No allocation and no sort**: 336 counters on the stack and two passes, and
 // a pass that already fits skips the first one entirely.
+//
+// **A pass that walks several pools** -- the flames, the shadows -- cannot
+// hand `compute` one index for everything, so it fills a `DrawRingTally` an
+// entity at a time and settles the cutoff from that. Same rings, same answer.
 
 #include <cmath>
 
 namespace mc::render {
 
-// Half a block each, out to 64 blocks. The detail passes stop at 31.25 blocks
-// and the signs at 64, so for them the last ring is never crowded. The passes
-// in core/render/entity_range.hpp reach further (a spider to 79 blocks, a boat
-// to 77), and everything past 63.5 shares the last ring -- which only means
-// that of two far-off spiders over budget, the one kept is not always the
-// nearer.
-inline constexpr int kDrawRings = 128;
+// Half a block each, out to 168 blocks: past the 164 an entity's units can
+// reach (entity_units.hpp) and the 154 a1.1.2 draws its furthest entity at, so
+// the last ring only ever collects a cube's corners.
+inline constexpr int kDrawRings = 336;
 inline constexpr double kDrawRingsPerBlock = 2.0;
 
 inline int drawRing(double dx, double dy, double dz)
@@ -40,6 +41,22 @@ inline int drawRing(double dx, double dy, double dz)
     const double ring = std::sqrt(dx * dx + dy * dy + dz * dz) * kDrawRingsPerBlock;
     return ring >= double(kDrawRings - 1) ? kDrawRings - 1 : int(ring);
 }
+
+// What each ring costs, added up an entity at a time. See `DrawCutoff::settle`.
+class DrawRingTally {
+public:
+    void add(double dx, double dy, double dz, int cost)
+    {
+        ringCost_[drawRing(dx, dy, dz)] += cost;
+        total_ += cost;
+    }
+    int total() const { return total_; }
+    int ring(int index) const { return ringCost_[index]; }
+
+private:
+    int ringCost_[kDrawRings] = {};
+    int total_ = 0;
+};
 
 class DrawCutoff {
 public:
@@ -63,10 +80,7 @@ public:
     template <class Place, class Cost>
     void compute(int count, int budget, Place place, Cost cost)
     {
-        computed_ = true;
-        edgeRing_ = kDrawRings;
-        int ringCost[kDrawRings] = {};
-        int total = 0;
+        DrawRingTally tally;
         for (int i = 0; i < count; ++i) {
             double dx = 0.0;
             double dy = 0.0;
@@ -74,22 +88,30 @@ public:
             if (!place(i, &dx, &dy, &dz)) {
                 continue;
             }
-            const int c = cost(i);
-            ringCost[drawRing(dx, dy, dz)] += c;
-            total += c;
+            tally.add(dx, dy, dz, cost(i));
         }
-        if (total <= budget) {
+        settle(tally, budget);
+    }
+
+    // Narrowed to what `budget` holds, nearest ring first, from a tally the
+    // caller filled itself. The builder must then `admit` exactly the entities
+    // it tallied, at the same positions and the same costs.
+    void settle(const DrawRingTally& tally, int budget)
+    {
+        computed_ = true;
+        edgeRing_ = kDrawRings;
+        if (tally.total() <= budget) {
             return;
         }
         int nearer = 0;
         for (int ring = 0; ring < kDrawRings; ++ring) {
-            if (nearer + ringCost[ring] > budget) {
+            if (nearer + tally.ring(ring) > budget) {
                 edgeRing_ = ring;
                 edgeStart_ = budget - nearer;
                 edgeLeft_ = edgeStart_;
                 return;
             }
-            nearer += ringCost[ring];
+            nearer += tally.ring(ring);
         }
     }
 
@@ -114,7 +136,8 @@ public:
 
     // Back to the edge's full allowance, so a second pass over the *same*
     // entities, charging the same costs, admits exactly the same ones. The sign
-    // text uses it to draw the signs whose boards were drawn.
+    // text uses it to draw the signs whose boards were drawn, and the slime's
+    // shell and the spider's eyes the mobs whose bodies were.
     void rewind() { edgeLeft_ = edgeStart_; }
 
 private:

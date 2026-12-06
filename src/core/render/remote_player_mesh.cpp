@@ -2,7 +2,7 @@
 
 #include "core/render/remote_player_mesh.hpp"
 
-#include "core/render/mob_mesh.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/util/math_helper.hpp"
 
 #include <cmath>
@@ -114,7 +114,7 @@ bool appendPlayerBody(const net::RemotePlayer& player, const net::PlayerSkins* s
         const int first = written;
         written += buildBox(parts[part], place,
                             own ? texture::EntitySkin::Player : texture::EntitySkin::OtherPlayer,
-                            player.light, out + written, max - written, kEntityUnitsPerBlock);
+                            player.light, out + written, max - written);
         for (int v = first; v < written; ++v) {
             out[v].u = i16(out[v].u + shiftU);
             out[v].v = i16(out[v].v + shiftV);
@@ -131,14 +131,14 @@ bool appendPlayerBody(const net::RemotePlayer& player, const net::PlayerSkins* s
     }
     passes->bodyCount += written;
 
-    // **Worn armour**, `RenderPlayer`'s method: the same posed biped, grown, off the
-    // armour sheet. It is hurt-tinted with the body, and in the body's units:
-    // `buildBox` refuses detail units past 31 blocks, and people can be 127 away.
+    // **Worn armour**, `RenderPlayer.setArmorModel`: the same posed biped, grown, off the
+    // armour sheet. It is hurt-tinted with the body, and in the body's entity
+    // encoding, so it reaches as far as the body does.
     if (passes->armour != nullptr) {
         const int count = buildPlayerArmour(parts, player.armour, place,
                                             passes->armour + passes->armourCount,
                                             passes->armourMax - passes->armourCount,
-                                            player.light, kEntityUnitsPerBlock);
+                                            player.light);
         if (hurt) {
             for (int v = 0; v < count; ++v) {
                 passes->armour[passes->armourCount + v].g = kHurtChannel;
@@ -148,12 +148,8 @@ bool appendPlayerBody(const net::RemotePlayer& player, const net::PlayerSkins* s
         passes->armourCount += count;
     }
 
-    // **What is in the right hand**, `RenderPlayer`'s method. In detail-vertex units, which
-    // run out 31 blocks from the origin where the body's reach 127: past that a
-    // held item is a pixel or two, and leaving it off beats wrapping it.
-    constexpr double kHeldReach = 30.0;
-    if (holding && place.x > -kHeldReach && place.x < kHeldReach && place.y > -kHeldReach
-        && place.y < kHeldReach && place.z > -kHeldReach && place.z < kHeldReach) {
+    // **What is in the right hand**, `RenderPlayer`'s method.
+    if (holding) {
         const item::ItemId item = item::ItemId(player.heldItem);
         const int sheet = heldSheetOf(item) == HeldSheet::Items ? 1 : 0;
         if (passes->held[sheet] != nullptr
@@ -171,18 +167,17 @@ bool appendPlayerBody(const net::RemotePlayer& player, const net::PlayerSkins* s
 }  // namespace
 
 int buildRemotePlayers(const net::RemoteEntities& entities, double originX, double originY,
-                       double originZ, float partial, PlayerPasses* passes)
+                       double originZ, float partial, PlayerPasses* passes,
+                       const EntityView* view)
 {
     if (passes == nullptr || passes->body == nullptr) {
         return 0;
     }
 
-    // A body far enough away to overflow the short is drawn nowhere rather
-    // than somewhere wrong. The same units and the same bound the mob pass
-    // keeps, since this rides its buffer; `nt` sets `ac` to 10, so a1.1.2's
-    // own range for another player (640 blocks) is never the nearer limit.
-    constexpr double kLimit = kEntityPlacementLimit;
-
+    // A body further than the entity units reach is drawn nowhere rather than
+    // somewhere wrong -- the same bound the mob pass keeps -- and one past
+    // a1.1.2's 64 blocks is not drawn at all. A visitor's `posY` is its feet.
+    constexpr double kRange = entityDrawRange(entity::kPlayerWidth, entity::kPlayerHeight);
     const int before = passes->bodyCount;
     for (int index = 0; index < entities.playerCount(); ++index) {
         const net::RemotePlayer& player = entities.player(index);
@@ -192,8 +187,9 @@ int buildRemotePlayers(const net::RemoteEntities& entities, double originX, doub
         const double rx = player.renderX(partial) - originX;
         const double ry = player.renderY(partial) - originY;
         const double rz = player.renderZ(partial) - originZ;
-        if (rx < -kLimit || rx > kLimit || ry < -kLimit || ry > kLimit || rz < -kLimit
-            || rz > kLimit) {
+        if (!withinEntityReach(rx, ry, rz)
+            || !inRange(view, player.x - originX, player.y - originY, player.z - originZ, kRange)
+            || !canSee(view, rx, ry, rz, double(entity::kPlayerHeight) + 1.0)) {
             continue;
         }
         if (!appendPlayerBody(player, &entities.skins(), false, originX, originY, originZ,
@@ -205,12 +201,13 @@ int buildRemotePlayers(const net::RemoteEntities& entities, double originX, doub
 }
 
 int buildRemotePlayers(const net::RemoteEntities& entities, double originX, double originY,
-                       double originZ, float partial, mesh::DetailVertex* out, int max)
+                       double originZ, float partial, mesh::DetailVertex* out, int max,
+                       const EntityView* view)
 {
     PlayerPasses passes;
     passes.body = out;
     passes.bodyMax = max;
-    return buildRemotePlayers(entities, originX, originY, originZ, partial, &passes);
+    return buildRemotePlayers(entities, originX, originY, originZ, partial, &passes, view);
 }
 
 int buildSelfPlayer(const net::RemotePlayer& player, double originX, double originY,
@@ -234,9 +231,8 @@ int buildNameTags(const net::RemoteEntities& entities, const texture::FontImage&
 
     constexpr int kFontCell = texture::kFontCellPixels;
     constexpr int kFontCells = texture::kFontGlyphsPerEdge;
-    // one sixtieth times 1.6 in `renderLivingLabel`, and then into the sign
-    // pass's units rather than blocks.
-    constexpr float kGlyph = 0.016666668f * 1.6f * float(kSignUnitsPerBlock);
+    // one sixtieth times 1.6 in `renderLivingLabel`: one font pixel, in blocks.
+    constexpr float kGlyph = 0.016666668f * 1.6f;
     // **The player's own colour**, which is `playerColour` and therefore the
     // same colour their arrow is on everybody's map -- so a name and a marker
     // can be matched up without reading either. a1.1.2 has one colour for
@@ -247,10 +243,6 @@ int buildNameTags(const net::RemoteEntities& entities, const texture::FontImage&
     // lighting off, so a name in a cave is as readable as one in the open.
     constexpr u8 kFullLight = 0xF0;
 
-    const auto toUnits = [](double blocks) {
-        const double units = blocks * double(kSignUnitsPerBlock);
-        return i16(units < -32000.0 ? -32000.0 : (units > 32000.0 ? 32000.0 : units));
-    };
 
     int written = 0;
     for (int index = 0; index < entities.playerCount(); ++index) {
@@ -316,12 +308,9 @@ int buildNameTags(const net::RemoteEntities& entities, const texture::FontImage&
                 const float mx = -corner[c][0];
                 const float my = corner[c][1];
                 mesh::DetailVertex& v = out[written];
-                v.x = toUnits(bx + double(mx * camera.rightX + my * camera.upX)
-                                       / double(kSignUnitsPerBlock));
-                v.y = toUnits(by + double(mx * camera.rightY + my * camera.upY)
-                                       / double(kSignUnitsPerBlock));
-                v.z = toUnits(bz + double(mx * camera.rightZ + my * camera.upZ)
-                                       / double(kSignUnitsPerBlock));
+                v.x = entityUnits(bx + double(mx * camera.rightX + my * camera.upX));
+                v.y = entityUnits(by + double(mx * camera.rightY + my * camera.upY));
+                v.z = entityUnits(bz + double(mx * camera.rightZ + my * camera.upZ));
                 v.face = 0;
                 v.u = i16(uv[c][0] * float(mesh::kUvUnitsPerAtlas) / float(texture::kFontEdge));
                 v.v = i16(uv[c][1] * float(mesh::kUvUnitsPerAtlas) / float(texture::kFontEdge));

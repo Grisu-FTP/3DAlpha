@@ -148,7 +148,7 @@ grep -n 'geometry shader' docs/*.md   # find which section first
 
 ## `docs/current-work.md`
 
-3,656 lines, ~66,527 tokens.
+3,794 lines, ~68,558 tokens.
 
 - **6-26** Performance mod ideas (2026-11-10)
 - **27-39** Armour on other players, and block icons at the jar's width (2026-11-09)
@@ -156,126 +156,128 @@ grep -n 'geometry shader' docs/*.md   # find which section first
 - **49-79** 47 features taken back from AlphaU and AlphaSwitch (2026-11-01)
 - **80-95** Skins and paintings across the link, taken back from AlphaU (2026-10-25)
 - **96-109** Region writes past the end of the file, taken back from AlphaU (2026-10-25)
-- **110-130** Stone stairs (and wooden stairs) broke in one hit (2026-09-26)
-- **131-165** Under water looks like under water (2026-09-23)
-- **166-191** The first menu no longer waits for every sound effect (2026-09-23)
-- **192-218** Profiled speed-ups that change nothing observable (2026-09-23)
-- **219-249** Multiplayer predicts between packets and takes wrong guesses back (2026-09-23)
-- **250-282** The SMDH claimed to be invisible (2026-09-20)
-- **283-312** The banner's title shipped as a dash, and the grid icon as a red 3DS (2026-09-20)
-- **313-355** The banner drew as coloured bars, and the grid icon as a smear (2026-09-20)
-- **356-408** ACMP protocol 4: playtime (2026-09-20)
-- **409-458** A drawn icon, and the CIA's top screen is no longer blank (2026-09-20)
-- **459-484** The per-world file is `alpha.ini`, with a read-only fallback (2026-09-20)
-- **485-505** The SD folder is `alpha/`, not `3dalpha/` (2026-09-20)
-- **506-520** A guest's drop came straight back; arrows could not be picked up (2026-09-19)
-- **521-539** Arrows travel between consoles (2026-09-19)
-- **540-562** Entities drawn to a1.1.2's range; mobs no longer stretch at the edge (2026-09-19)
-- **563-574** Internet sessions played under the friend-list name (2026-09-19)
-- **575-585** Import and Export over the internet; ACMP protocol 3 (2026-09-19)
-- **586-600** Internet stayed off after any local wireless use (2026-09-19)
-- **601-609** CIA: Import World crashed opening its keyboard (2026-09-19)
-- **610-617** No "+ Import World" when picking a world to host (2026-09-19)
-- **618-630** The CIA build could not create any folder (2026-09-19)
-- **631-656** Other players never crouched or died on anyone else's screen (2026-09-19)
-- **657-676** A guest's world fell further and further behind while poses stayed live (2026-09-19)
-- **677-702** A guest's animals were mute, stiff and never hurt; other players never swung (2026-09-19)
-- **703-748** Internet joins: the relay was never registered, and a login raced itself (2026-09-18)
-- **749-758** The bottom screen is drawn off-screen and copied whole (2026-09-18)
-- **759-766** The flames over a burning player's view (2026-09-18)
-- **767-794** A lobby to host an internet session from, and how far a world reaches (2026-09-18)
-- **795-849** Sessions over the internet, and a Profile screen to be somebody on (2026-09-18)
-- **850-882** A Controls row: the port had one scheme, and it needed a C-stick (2026-09-18)
-- **883-906** The CIA crashed on launch: no DSP memory mapping in the exheader (2026-09-18)
-- **907-922** The host build did not link without a decoder (2026-09-18)
-- **923-941** CI runs the host suite, and the binaries wait on it (2026-09-18)
-- **942-992** The diorama stood next to the world, and four things on the bottom screen (2026-09-18)
-- **993-1012** The bottom screen takes the stick, and the press that closes it (2026-09-17)
-- **1013-1033** A Sensitivity row, on a1.1.2's own curve (2026-09-17)
-- **1034-1065** Import and Export: a world crosses the room (2026-09-17)
-- **1066-1067** The spider's eyes, and a sweep for documentation that had stopped being true (2026-09-17)
-  - **1068-1095** The eyes are a blended pass now, and the alpha comes out of the lightmap (2026-09-17)
-  - **1096-1114** Four documented facts that had stopped being true (2026-09-17)
-- **1115-1116** The frame that did not add up, and two mob rules put back (2026-09-17)
-  - **1117-1139** `CPU busy` was answering a question nobody asked (2026-09-17)
-  - **1140-1152** An arrow now misses its own archer by identity, not by address (2026-09-17)
-  - **1153-1170** The one-path-search-a-tick budget is gone (2026-09-17)
-- **1171-1172** Two from play: pausing froze a session, and the map stopped at the render distance (2026-09-16)
-  - **1173-1192** START no longer stops a world somebody else is in (2026-09-16)
-  - **1193-1214** The map fills in the band no column will ever arrive for (2026-09-16)
-- **1215-1216** Three from play: the music skipped, a guest's mining dropped nothing, and a ring of the world was served by nobody (2026-09-16)
-  - **1217-1242** The scheduler, not the decoder (2026-09-16)
-  - **1243-1265** A guest mining dropped nothing, anywhere (2026-09-16)
-  - **1266-1290** A three-chunk ring at the end of the host's render distance where nothing generated (2026-09-16)
-- **1291-1392** Six from a session: dark mobs, a stepping herd, the slime's face, redstone, the wall a guest walked into, and a banner that moved screens (2026-09-15)
-- **1393-1456** Seven things the first two-console session found (2026-09-15)
-- **1457-1506** A guest plays the host's game: rules, where they land, and what is alive (2026-09-15)
-- **1507-1576** The world crosses the link: two consoles in one world (2026-09-15)
-- **1577-1615** Terrain crosses the link: the expensive half of a chunk, made on somebody else's console (2026-09-14)
-- **1616-1653** Two consoles in one room: the link, the session, and the menu that opens one (2026-09-14)
-- **1654-1674** Three from the jukebox: the disc was free, breaking it voided it, and the record outlived the world (2026-09-14)
-- **1675-1715** Four more from play: DNS, a splash that repeated, a hollow door, and glass that was a stack of boxes (2026-09-14)
-- **1716-1763** Six reports from play: a port row, the fence and furnace icons, the jukebox, the special carts (2026-09-14)
-- **1764-1788** Checkout context
-- **1789-1909** Multiplayer is joinable (2026-09-13)
-- **1910-1926** Fences need ground again, and sign boards stopped sliding (2026-09-13)
-- **1927-1969** Six reports from play: an invisible join, far signs, stacked torches, buckets, X (2026-09-13)
-- **1970-2009** The chest connects, a third one goes in through water, and a seed breaks bedrock (2026-09-13)
-- **2010-2041** The near plane, the spawn lift's order, and a death screen that outlived its world (2026-09-13)
-- **2042-2080** The two screens: a square hotbar slot, Spectator's forty pixels, and a wear bar (2026-09-13)
-- **2081-2120** Survival is on (M3 step 4)
-- **2121-2157** Five things the first Survival playthrough found (2026-09-13)
-- **2158-2185** Create World is a screen now, not two keyboards
-- **2186-2251** Extra Settings: a per-world screen that is deliberately not a1.1.2
-- **2252-2272** World Settings measures a world on a thread, so a big world no longer freezes the menu
-- **2273-2387** Main-menu bottom-screen previews: a row of skins, a pack scene, a world diorama
-- **2388-2416** Options and World Settings: grouped scrolling lists, tooltips on a dirt bottom screen
-- **2417-2426** Explosions destroy dropped items
-- **2427-2445** Water and lava are generated textures now; fire's standing still is not yet explained
-- **2446-2470** The open inventory keeps up, the carried stack is visible, and X throws it
-- **2471-2507** The sky: colours from the clock, two flat planes, the sun, the moon and 780 stars
-- **2508-2541** Walking on a block: farmland is trampled, and redstone ore lights up
-- **2542-2619** You can stand on a minecart, and a minecart stops at what is standing on it
-- **2620-2671** The bottom map follows the world, and the game never waits for it
-- **2672-2705** `TileEntities` is modelled, so signs, spawners and dungeon loot all persist
-- **2706-2737** The mob spawner works, and the mob was in the world file all along
-- **2738-2764** A sword hits for what it is worth, and the hoe works
-- **2765-2793** Arrows are not eaten by the archer any more, and a flying player can shoot a painting down
-- **2794-2824** The stone button is a button in the hand and in the slot, not a stone block
-- **2825-2847** An arrow no longer shoots the player who fired it
-- **2848-2865** Dropped items do not stack on their own any more, and Beta 1.8 was the wrong date
-- **2866-2900** A cactus hurts what touches it, and an item cactus is the cell and not the inset box
-- **2901-2923** Fire burns entities now: `Entity`'s method's tail, and a finding that was wrong
-- **2924-2953** A burning mob now shows it: a method of another original class
-- **2954-3004** TNT is complete: `EntityTNTPrimed`, and all four ways a1.1.2 lights it
-- **3005-3040** Sneaking is a toggle, it lowers the camera, and it slows you down
-- **3041-3070** All twelve particles
-- **3071-3089** A Creative player is not something a monster hunts
-- **3090-3113** Where the monsters actually go, and the chunk order that decided it
-- **3114-3140** Three fixes on top of the hostile mobs
-- **3141-3186** The hostile mobs are in: zombie, skeleton, creeper, spider, slime
-- **3187-3220** The entity sounds, and the boot list that was swallowing half of them
-- **3221-3257** The peaceful animals are in: pig, sheep, cow, chicken
-- **3258-3273** A door's texture now shows which side its hinge is on
-- **3274-3288** Item-sheet sprites were never uploaded at launch
-- **3289-3305** Teleport has no height range; cacti have spikes
-- **3306-3326** Greedy meshing is in, through a cube atlas and a seam
-- **3327-3340** The crosshair's entity pick is `getMouseOver`'s now
-- **3341-3353** Furnaces and stairs face their neighbours, and a furnace draws its mouth where it faces
-- **3354-3362** A sign whose support is broken now goes
-- **3363-3372** A minecart stack no longer overflows to NaN; a NaN entity no longer bricks a save
-- **3373-3411** Entity pools have no cap
-- **3412-3424** Breaking entities, and the crop's seeds
-- **3425-3440** Entity persistence
-- **3441-3467** The held item
-- **3468-3491** Skins
-- **3492-3523** Hardware save crash — cause found, previous verdict corrected
-- **3524-3544** Dungeons after the null-side-effects tweak
-- **3545-3565** Minecart placement and the crosshair, checked rather than assumed
-- **3566-3594** The crosshair was being back-face culled
-- **3595-3621** The compass no longer repaints a screen that has not changed
-- **3622-3642** Arrow and minecart follow-up
-- **3643-3656** Verification evidence
+- **110-139** Stone stairs (and wooden stairs) broke in one hit (2026-09-26)
+- **140-174** Under water looks like under water (2026-09-23)
+- **175-200** The first menu no longer waits for every sound effect (2026-09-23)
+- **201-227** Profiled speed-ups that change nothing observable (2026-09-23)
+- **228-258** Multiplayer predicts between packets and takes wrong guesses back (2026-09-23)
+- **259-291** The SMDH claimed to be invisible (2026-09-20)
+- **292-321** The banner's title shipped as a dash, and the grid icon as a red 3DS (2026-09-20)
+- **322-364** The banner drew as coloured bars, and the grid icon as a smear (2026-09-20)
+- **365-417** ACMP protocol 4: playtime (2026-09-20)
+- **418-467** A drawn icon, and the CIA's top screen is no longer blank (2026-09-20)
+- **468-493** The per-world file is `alpha.ini`, with a read-only fallback (2026-09-20)
+- **494-514** The SD folder is `alpha/`, not `3dalpha/` (2026-09-20)
+- **515-529** A guest's drop came straight back; arrows could not be picked up (2026-09-19)
+- **530-548** Arrows travel between consoles (2026-09-19)
+- **549-571** Entities drawn to a1.1.2's range; mobs no longer stretch at the edge (2026-09-19)
+- **572-583** Internet sessions played under the friend-list name (2026-09-19)
+- **584-594** Import and Export over the internet; ACMP protocol 3 (2026-09-19)
+- **595-609** Internet stayed off after any local wireless use (2026-09-19)
+- **610-618** CIA: Import World crashed opening its keyboard (2026-09-19)
+- **619-626** No "+ Import World" when picking a world to host (2026-09-19)
+- **627-639** The CIA build could not create any folder (2026-09-19)
+- **640-665** Other players never crouched or died on anyone else's screen (2026-09-19)
+- **666-685** A guest's world fell further and further behind while poses stayed live (2026-09-19)
+- **686-711** A guest's animals were mute, stiff and never hurt; other players never swung (2026-09-19)
+- **712-757** Internet joins: the relay was never registered, and a login raced itself (2026-09-18)
+- **758-767** The bottom screen is drawn off-screen and copied whole (2026-09-18)
+- **768-775** The flames over a burning player's view (2026-09-18)
+- **776-803** A lobby to host an internet session from, and how far a world reaches (2026-09-18)
+- **804-858** Sessions over the internet, and a Profile screen to be somebody on (2026-09-18)
+- **859-891** A Controls row: the port had one scheme, and it needed a C-stick (2026-09-18)
+- **892-915** The CIA crashed on launch: no DSP memory mapping in the exheader (2026-09-18)
+- **916-931** The host build did not link without a decoder (2026-09-18)
+- **932-950** CI runs the host suite, and the binaries wait on it (2026-09-18)
+- **951-1001** The diorama stood next to the world, and four things on the bottom screen (2026-09-18)
+- **1002-1021** The bottom screen takes the stick, and the press that closes it (2026-09-17)
+- **1022-1042** A Sensitivity row, on a1.1.2's own curve (2026-09-17)
+- **1043-1074** Import and Export: a world crosses the room (2026-09-17)
+- **1075-1076** The spider's eyes, and a sweep for documentation that had stopped being true (2026-09-17)
+  - **1077-1104** The eyes are a blended pass now, and the alpha comes out of the lightmap (2026-09-17)
+  - **1105-1123** Four documented facts that had stopped being true (2026-09-17)
+- **1124-1125** The frame that did not add up, and two mob rules put back (2026-09-17)
+  - **1126-1148** `CPU busy` was answering a question nobody asked (2026-09-17)
+  - **1149-1161** An arrow now misses its own archer by identity, not by address (2026-09-17)
+  - **1162-1179** The one-path-search-a-tick budget is gone (2026-09-17)
+- **1180-1181** Two from play: pausing froze a session, and the map stopped at the render distance (2026-09-16)
+  - **1182-1201** START no longer stops a world somebody else is in (2026-09-16)
+  - **1202-1223** The map fills in the band no column will ever arrive for (2026-09-16)
+- **1224-1225** Three from play: the music skipped, a guest's mining dropped nothing, and a ring of the world was served by nobody (2026-09-16)
+  - **1226-1251** The scheduler, not the decoder (2026-09-16)
+  - **1252-1274** A guest mining dropped nothing, anywhere (2026-09-16)
+  - **1275-1299** A three-chunk ring at the end of the host's render distance where nothing generated (2026-09-16)
+- **1300-1401** Six from a session: dark mobs, a stepping herd, the slime's face, redstone, the wall a guest walked into, and a banner that moved screens (2026-09-15)
+- **1402-1465** Seven things the first two-console session found (2026-09-15)
+- **1466-1515** A guest plays the host's game: rules, where they land, and what is alive (2026-09-15)
+- **1516-1585** The world crosses the link: two consoles in one world (2026-09-15)
+- **1586-1624** Terrain crosses the link: the expensive half of a chunk, made on somebody else's console (2026-09-14)
+- **1625-1662** Two consoles in one room: the link, the session, and the menu that opens one (2026-09-14)
+- **1663-1683** Three from the jukebox: the disc was free, breaking it voided it, and the record outlived the world (2026-09-14)
+- **1684-1724** Four more from play: DNS, a splash that repeated, a hollow door, and glass that was a stack of boxes (2026-09-14)
+- **1725-1772** Six reports from play: a port row, the fence and furnace icons, the jukebox, the special carts (2026-09-14)
+- **1773-1797** Checkout context
+- **1798-1918** Multiplayer is joinable (2026-09-13)
+- **1919-1935** Fences need ground again, and sign boards stopped sliding (2026-09-13)
+- **1936-1978** Six reports from play: an invisible join, far signs, stacked torches, buckets, X (2026-09-13)
+- **1979-2018** The chest connects, a third one goes in through water, and a seed breaks bedrock (2026-09-13)
+- **2019-2050** The near plane, the spawn lift's order, and a death screen that outlived its world (2026-09-13)
+- **2051-2089** The two screens: a square hotbar slot, Spectator's forty pixels, and a wear bar (2026-09-13)
+- **2090-2129** Survival is on (M3 step 4)
+- **2130-2166** Five things the first Survival playthrough found (2026-09-13)
+- **2167-2194** Create World is a screen now, not two keyboards
+- **2195-2260** Extra Settings: a per-world screen that is deliberately not a1.1.2
+- **2261-2281** World Settings measures a world on a thread, so a big world no longer freezes the menu
+- **2282-2396** Main-menu bottom-screen previews: a row of skins, a pack scene, a world diorama
+- **2397-2425** Options and World Settings: grouped scrolling lists, tooltips on a dirt bottom screen
+- **2426-2435** Explosions destroy dropped items
+- **2436-2454** Water and lava are generated textures now; fire's standing still is not yet explained
+- **2455-2479** The open inventory keeps up, the carried stack is visible, and X throws it
+- **2480-2516** The sky: colours from the clock, two flat planes, the sun, the moon and 780 stars
+- **2517-2550** Walking on a block: farmland is trampled, and redstone ore lights up
+- **2551-2628** You can stand on a minecart, and a minecart stops at what is standing on it
+- **2629-2680** The bottom map follows the world, and the game never waits for it
+- **2681-2714** `TileEntities` is modelled, so signs, spawners and dungeon loot all persist
+- **2715-2746** The mob spawner works, and the mob was in the world file all along
+- **2747-2773** A sword hits for what it is worth, and the hoe works
+- **2774-2802** Arrows are not eaten by the archer any more, and a flying player can shoot a painting down
+- **2803-2833** The stone button is a button in the hand and in the slot, not a stone block
+- **2834-2856** An arrow no longer shoots the player who fired it
+- **2857-2874** Dropped items do not stack on their own any more, and Beta 1.8 was the wrong date
+- **2875-2909** A cactus hurts what touches it, and an item cactus is the cell and not the inset box
+- **2910-2932** Fire burns entities now: `Entity`'s method's tail, and a finding that was wrong
+- **2933-2962** A burning mob now shows it: a method of another original class
+- **2963-3013** TNT is complete: `EntityTNTPrimed`, and all four ways a1.1.2 lights it
+- **3014-3049** Sneaking is a toggle, it lowers the camera, and it slows you down
+- **3050-3079** All twelve particles
+- **3080-3098** A Creative player is not something a monster hunts
+- **3099-3122** Where the monsters actually go, and the chunk order that decided it
+- **3123-3149** Three fixes on top of the hostile mobs
+- **3150-3195** The hostile mobs are in: zombie, skeleton, creeper, spider, slime
+- **3196-3229** The entity sounds, and the boot list that was swallowing half of them
+- **3230-3266** The peaceful animals are in: pig, sheep, cow, chicken
+- **3267-3282** A door's texture now shows which side its hinge is on
+- **3283-3297** Item-sheet sprites were never uploaded at launch
+- **3298-3314** Teleport has no height range; cacti have spikes
+- **3315-3335** Greedy meshing is in, through a cube atlas and a seam
+- **3336-3349** The crosshair's entity pick is `getMouseOver`'s now
+- **3350-3362** Furnaces and stairs face their neighbours, and a furnace draws its mouth where it faces
+- **3363-3371** A sign whose support is broken now goes
+- **3372-3381** A minecart stack no longer overflows to NaN; a NaN entity no longer bricks a save
+- **3382-3420** Entity pools have no cap
+- **3421-3433** Breaking entities, and the crop's seeds
+- **3434-3449** Entity persistence
+- **3450-3476** The held item
+- **3477-3500** Skins
+- **3501-3532** Hardware save crash — cause found, previous verdict corrected
+- **3533-3553** Dungeons after the null-side-effects tweak
+- **3554-3574** Minecart placement and the crosshair, checked rather than assumed
+- **3575-3603** The crosshair was being back-face culled
+- **3604-3630** The compass no longer repaints a screen that has not changed
+- **3631-3651** Arrow and minecart follow-up
+- **3652-3665** Verification evidence
+- **3666-3720** Done, uncommitted (2026-12-05): Switch backport round 2
+- **3721-3794** One core for both ports (2026-12-06)
 
 ## `docs/entity-render-a1.1.2.md`
 
@@ -321,32 +323,32 @@ grep -n 'geometry shader' docs/*.md   # find which section first
 
 ## `docs/mobs-a1.1.2.md`
 
-735 lines, ~11,960 tokens.
+763 lines, ~12,491 tokens.
 
 - **13-53** The classes
 - **54-82** The four, as numbers
 - **83-115** The tick, in order
 - **116-149** The AI
-- **150-195** The pathfinder, and the loop that is not a loop
-- **196-234** Where animals come from
-  - **235-262** The order of the 9 x 9, which is not a detail
-  - **263-286** Why the surface is so quiet at night
-- **287-308** What a right click does
-- **309-334** Drawing one
-- **335-347** The five hostiles
-  - **348-392** `EntityMob` -- EntityMob, which is five short methods
-  - **393-410** The four, as numbers
-  - **411-422** `mb` and `cw` -- catching fire
-  - **423-439** `cw` -- the bow
-  - **440-470** `dd` -- the fuse
-  - **471-490** `ax` -- the spider
-  - **491-556** `ma` -- the slime, which is not an `EntityCreature`
-  - **557-576** `k` -- the monster spawner
-  - **577-604** `Explosion` -- the explosion
-  - **605-631** Drawing them
-- **632-684** What is this port's and not a1.1.2's
-- **685-701** Not in this version at all
-- **702-735** What is not done
+- **150-223** The pathfinder, and the loop that is not a loop
+- **224-262** Where animals come from
+  - **263-290** The order of the 9 x 9, which is not a detail
+  - **291-314** Why the surface is so quiet at night
+- **315-336** What a right click does
+- **337-362** Drawing one
+- **363-375** The five hostiles
+  - **376-420** `EntityMob` -- EntityMob, which is five short methods
+  - **421-438** The four, as numbers
+  - **439-450** `mb` and `cw` -- catching fire
+  - **451-467** `cw` -- the bow
+  - **468-498** `dd` -- the fuse
+  - **499-518** `ax` -- the spider
+  - **519-584** `ma` -- the slime, which is not an `EntityCreature`
+  - **585-604** `k` -- the monster spawner
+  - **605-632** `Explosion` -- the explosion
+  - **633-659** Drawing them
+- **660-712** What is this port's and not a1.1.2's
+- **713-729** Not in this version at all
+- **730-763** What is not done
 
 ## `docs/online-play.md`
 

@@ -88,8 +88,7 @@ inline u8 clampedOpacity(u8 blockId)
     const block::BlockDef& def = block::def(blockId);
     // **An id this version does not define has opacity 0, not 255.** The block
     // table gives unknown ids a solid opaque cube on purpose -- a visible wrong
-    // block is a bug report -- but the block's light-opacity table in the jar
-    // is a plain
+    // block is a bug report -- but `Block.lightOpacity` in the jar is a plain
     // 256-entry array that was simply never written for those ids, so the
     // original lets light straight through. Faithful lighting has to agree with
     // the array, not with our fallback.

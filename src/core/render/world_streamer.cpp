@@ -1,5 +1,6 @@
 #include "core/render/world_streamer.hpp"
 
+#include "core/diag/section_timer.hpp"
 #include "core/item/block_breaking.hpp"
 #include "core/settings/world_settings.hpp"
 #include "core/tick/behaviour.hpp"
@@ -52,7 +53,7 @@ bool WorldStreamer::open(const char* worldDir, int meshDistance, i64 nowMillis)
     open_ = true;
 
     meshDistance_ = meshDistance;
-    loadRadius_ = meshDistance + 1;
+    loadRadius_ = loadRadiusFor(meshDistance, false);
     // The budget starts wide at every distance change; an over-budget pass is
     // what narrows it again, and a radius chosen against the old distance says
     // nothing about the new one.
@@ -119,6 +120,7 @@ bool WorldStreamer::open(const char* worldDir, int meshDistance, i64 nowMillis)
     tickAccess.ctx = this;
     tickAccess.column = &WorldStreamer::tickColumn;
     tickAccess.changed = &WorldStreamer::tickBlockChanged;
+    tickAccess.demand = &WorldStreamer::tickDemand;
     tick_ = std::make_unique<tick::TickWorld>(tickAccess, level_.randomSeed);
     tick_->setTime(level_.time);
     tick_->setSnowCovered(level_.snowCovered);
@@ -129,10 +131,14 @@ bool WorldStreamer::open(const char* worldDir, int meshDistance, i64 nowMillis)
         settings::WorldSettings worldSettings;
         settings::loadWorldSettings(fs_, worldDir, &worldSettings);
         tick_->setImprovedFencePlacement(worldSettings.improvedFencePlacement);
+        tick_->setImprovedSlabPlacement(worldSettings.improvedSlabPlacement);
+        tick_->setBedrockBridging(worldSettings.bedrockBridging);
     }
     tickDirtyCells_ = 0;
     served_.clear();
     servedAreaCount_ = 0;
+    hostAreaCount_ = 0;
+    demandCount_ = 0;
     servedOwed_ = 0;
     servedOwedScan_ = 0;
     servedCursor_ = 0;
@@ -154,6 +160,11 @@ bool WorldStreamer::open(const char* worldDir, int meshDistance, i64 nowMillis)
     builder_.reserveQuads(4096);
     startMeshPool();
     return true;
+}
+
+void WorldStreamer::tickDemand(void* ctx, i32 chunkX, i32 chunkZ, int radius)
+{
+    static_cast<WorldStreamer*>(ctx)->demandArea(chunkX, chunkZ, radius);
 }
 
 world::ChunkColumn* WorldStreamer::tickColumn(void* ctx, i32 chunkX, i32 chunkZ)
@@ -239,6 +250,7 @@ void WorldStreamer::markServedModified(i32 chunkX, i32 chunkZ)
 
 void WorldStreamer::tickBlockChanged(void* ctx, i32 x, int y, i32 z)
 {
+    MC_SECTION("stream.blockChanged");
     auto* self = static_cast<WorldStreamer*>(ctx);
     const i32 cx = x >> 4;
     const i32 cz = z >> 4;
@@ -347,6 +359,7 @@ void WorldStreamer::refreshMasks(ChunkRenderer& renderer)
 
 void WorldStreamer::stepTicks(ChunkRenderer& renderer, int ticks)
 {
+    MC_SECTION("stream.stepTicks");
     if (!open_ || tick_ == nullptr || ticks <= 0 || !centreSet_) {
         return;
     }
@@ -363,12 +376,13 @@ void WorldStreamer::stepTicks(ChunkRenderer& renderer, int ticks)
     }
 
     // a1.1.2 ticks a 19x19 square of chunks around the player regardless of
-    // render distance. We cannot tick a column we do not hold, so the radius
-    // is the smaller of the two -- and at the render distances this console
-    // runs, ours is the smaller one. The consequence is stated rather than
-    // hidden: at render distance 6 a world simulates 13x13 chunks where the
-    // original simulates 19x19, so crops at the edge of view grow while the
-    // original's grow a little further out still.
+    // render distance, generating whatever is missing in it. `loadRadius_` is
+    // therefore never less than the tick radius plus the ring a column needs
+    // around it (see `loadRadiusFor`): columns past the render distance are
+    // held and ticked but not meshed (`publishIfReady` gates on the renderer's
+    // range). The memory budget can still narrow `admitRadius()` below this on
+    // a console that is short of heap, and then the simulated area shrinks with
+    // it -- a column that is not held cannot be ticked.
     int radius = loadRadius_;
     if (radius > tick::TickWorld::kChunkTickRadius) {
         radius = tick::TickWorld::kChunkTickRadius;
@@ -394,6 +408,7 @@ void WorldStreamer::stepTicks(ChunkRenderer& renderer, int ticks)
 bool WorldStreamer::setBlock(ChunkRenderer& renderer, i32 x, int y, i32 z,
                              block::BlockId id, u8 metadata)
 {
+    MC_SECTION("stream.setBlock");
     if (tick_ == nullptr) {
         return false;
     }
@@ -478,6 +493,7 @@ WorldStreamer::RenderBracket::~RenderBracket()
     // a renderer to invalidate through. Skipped when this is a nested bracket,
     // whose outer one will drain once on its own way out.
     if (previous_ == nullptr && streamer_.light_ != nullptr) {
+        MC_SECTION("light.drain");
         streamer_.light_->drain(kLightBudgetPerFrame);
     }
     streamer_.tickRenderer_ = previous_;
@@ -541,6 +557,54 @@ void WorldStreamer::flushTickDirty(SaveReport* report)
 // because nothing here is on this console's screen.
 
 void WorldStreamer::setServedAreas(const ServedArea* areas, int count)
+{
+    if (areas == nullptr || count < 0) {
+        count = 0;
+    }
+    if (count > kMaxServedAreas) {
+        count = kMaxServedAreas;
+    }
+    for (int i = 0; i < count; ++i) {
+        hostAreas_[i] = areas[i];
+    }
+    hostAreaCount_ = count;
+    applyServedAreas();
+}
+
+void WorldStreamer::demandArea(i32 chunkX, i32 chunkZ, int radius)
+{
+    for (int i = 0; i < demandCount_; ++i) {
+        ServedArea& a = demands_[i].area;
+        if (a.chunkX == chunkX && a.chunkZ == chunkZ && a.radius >= radius) {
+            demands_[i].ttl = kDemandFrames;
+            return;
+        }
+    }
+    // Full: the oldest (the front) goes.
+    if (demandCount_ >= kMaxDemands) {
+        for (int i = 1; i < kMaxDemands; ++i) demands_[i - 1] = demands_[i];
+        --demandCount_;
+    }
+    const int slot = demandCount_++;
+    demands_[slot].area = ServedArea{chunkX, chunkZ, radius};
+    demands_[slot].ttl = kDemandFrames;
+    applyServedAreas();
+}
+
+void WorldStreamer::applyServedAreas()
+{
+    ServedArea merged[kMaxServedAreas];
+    int count = 0;
+    for (int i = 0; i < hostAreaCount_ && count < kMaxServedAreas; ++i) {
+        merged[count++] = hostAreas_[i];
+    }
+    for (int i = 0; i < demandCount_ && count < kMaxServedAreas; ++i) {
+        merged[count++] = demands_[i].area;
+    }
+    installServedAreas(merged, count);
+}
+
+void WorldStreamer::installServedAreas(const ServedArea* areas, int count)
 {
     if (areas == nullptr) {
         count = 0;
@@ -613,6 +677,12 @@ void WorldStreamer::releaseServed(ServedColumn& entry, bool save)
     }
     const i32 cx = entry.column->x;
     const i32 cz = entry.column->z;
+    // The entities standing in it go into it first, and a change to them is a
+    // change to the column: given back unsaved, the cache would hand the next
+    // read the entities as they were when it arrived.
+    if (storeEntities(*entry.column)) {
+        entry.dirty = true;
+    }
     if (save && entry.dirty) {
         // Whatever the session holds outside the column goes back into it
         // first, exactly as `flushTickDirty` does for a cell. See
@@ -628,6 +698,8 @@ void WorldStreamer::releaseServed(ServedColumn& entry, bool save)
     if (columnDropped_ != nullptr) {
         columnDropped_(columnSinkCtx_, cx, cz);
     }
+    // Saved with the column, so out of the running world with it.
+    releaseEntities(cx, cz);
     // Given back rather than freed, for the reason `dropCell` gives: a guest
     // pacing over a chunk border would otherwise cost a read every step.
     cache_.give(std::move(entry.column));
@@ -791,6 +863,9 @@ void WorldStreamer::pumpServed(int budget)
                 if (columnAdopted_ != nullptr && entry.column != nullptr) {
                     columnAdopted_(columnSinkCtx_, *entry.column);
                 }
+                if (entry.column != nullptr) {
+                    claimEntities(*entry.column);
+                }
                 --servedOwedScan_;
                 --servedAreaPendingScan_[i];
                 ++served;
@@ -932,6 +1007,28 @@ void WorldStreamer::workerEntry(void* self)
     WorldStreamer* streamer = static_cast<WorldStreamer*>(self);
     streamer->workerMain();
     streamer->workerExited_.store(true);
+}
+
+void WorldStreamer::lastFailureText(char* out, usize size) const
+{
+    static const char* const kStages[] = {"?",         "not open", "no path", "encode",
+                                          "directory", "compress", "write",   "packed"};
+    const world::ChunkCache::Stats stats = cache_.stats();
+    const int stage = stats.lastFailStage;
+    const int step = stats.lastFailError / 1000;
+    const int err = stats.lastFailError % 1000;
+    static const char* const kSteps[] = {"", "open", "write", "fsync", "close", "rename",
+                                         "mkdir"};
+    if (stage == 7) {
+        // A packed world: `stage * 100 + the region's reason`, which is a number
+        // to read off the screen -- see `PackedStorage::lastSaveDetail`.
+        std::snprintf(out, size, "packed %d, errno %d", stats.lastFailDetail,
+                      stats.lastFailError);
+        return;
+    }
+    std::snprintf(out, size, "%s%s%s, errno %d", stage >= 0 && stage <= 7 ? kStages[stage] : "?",
+                  step > 0 && step <= 6 ? "/" : "", step > 0 && step <= 6 ? kSteps[step] : "",
+                  err);
 }
 
 void WorldStreamer::requestWorkerStop()
@@ -1373,7 +1470,7 @@ void WorldStreamer::setMeshDistance(int meshDistance, ChunkRenderer& renderer)
     std::vector<Cell> previous = std::move(cells_);
 
     meshDistance_ = meshDistance;
-    loadRadius_ = meshDistance + 1;
+    loadRadius_ = loadRadiusFor(meshDistance, remote_);
     // The budget starts wide at every distance change; an over-budget pass is
     // what narrows it again, and a radius chosen against the old distance says
     // nothing about the new one.
@@ -1579,6 +1676,9 @@ void WorldStreamer::close(i64 nowMillis, void* progressContext, SaveProgressFn p
     // stall in the join or in the generator's hand-over could not be told apart
     // from one in the walk over the grid.
     report.stage(kSaveStageEntities, 0);
+    // Every held column takes its entities back and is marked for the flush
+    // below, then level.dat takes the rest -- before the pools are let go.
+    stageEntities();
     snapshotEntities();
     entityPools_ = {};
     entitiesBound_ = false;
@@ -1652,8 +1752,10 @@ void WorldStreamer::close(i64 nowMillis, void* progressContext, SaveProgressFn p
             // **Said when the card is refusing writes**, so a save that is not
             // going to finish names the column instead of looking frozen.
             if (now.writeFailures > 0) {
-                std::snprintf(stopText_, sizeof(stopText_), "%s: %u refused", kSaveStageWriting,
-                              unsigned(now.writeFailures));
+                char why[48];
+                lastFailureText(why, sizeof(why));
+                std::snprintf(stopText_, sizeof(stopText_), "%s: %u refused (%s)",
+                              kSaveStageWriting, unsigned(now.writeFailures), why);
                 report.step(stopText_);
             } else {
                 report.step(kSaveStageWriting);
@@ -1674,6 +1776,8 @@ void WorldStreamer::close(i64 nowMillis, void* progressContext, SaveProgressFn p
     }
     served_.clear();
     servedAreaCount_ = 0;
+    hostAreaCount_ = 0;
+    demandCount_ = 0;
     servedOwed_ = 0;
     servedOwedScan_ = 0;
     servedCursor_ = 0;
@@ -1763,6 +1867,8 @@ bool WorldStreamer::openRemote(int meshDistance)
     // A client serves nobody: the world it is looking at is not its own.
     served_.clear();
     servedAreaCount_ = 0;
+    hostAreaCount_ = 0;
+    demandCount_ = 0;
     servedOwed_ = 0;
     servedOwedScan_ = 0;
     servedCursor_ = 0;
@@ -1780,7 +1886,7 @@ bool WorldStreamer::openRemote(int meshDistance)
     open_ = true;
 
     meshDistance_ = meshDistance;
-    loadRadius_ = meshDistance + 1;
+    loadRadius_ = loadRadiusFor(meshDistance, true);
     memoryRadius_ = loadRadius_;
     // See the same line in `open`.
     centreSet_ = false;
@@ -1803,6 +1909,30 @@ bool WorldStreamer::openRemote(int meshDistance)
     builder_.reserveQuads(4096);
     startMeshPool();
     return true;
+}
+
+int WorldStreamer::completeRadius(int limit) const
+{
+    if (!open_ || !centreSet_) {
+        return -1;
+    }
+    const auto loaded = [this](i32 x, i32 z) {
+        const Cell* cell = find(x, z);
+        return cell != nullptr && cell->state == CellState::Loaded;
+    };
+    int radius = -1;
+    for (int r = 0; r <= limit; ++r) {
+        bool full = true;
+        for (int d = -r; d <= r && full; ++d) {
+            full = loaded(centreX_ + d, centreZ_ - r) && loaded(centreX_ + d, centreZ_ + r)
+                   && loaded(centreX_ - r, centreZ_ + d) && loaded(centreX_ + r, centreZ_ + d);
+        }
+        if (!full) {
+            break;
+        }
+        radius = r;
+    }
+    return radius;
 }
 
 void WorldStreamer::supplyColumn(std::unique_ptr<world::ChunkColumn> column)
@@ -2206,6 +2336,8 @@ void WorldStreamer::adoptColumn(Cell& cell, std::unique_ptr<world::ChunkColumn> 
     if (columnAdopted_ != nullptr) {
         columnAdopted_(columnSinkCtx_, *cell.column);
     }
+    // And its entities, which `World.chunkLoaded` adds in the same call.
+    claimEntities(*cell.column);
 }
 
 // **How much world the generator is allowed to remember**, as a radius around
@@ -2575,6 +2707,7 @@ void WorldStreamer::dropCell(Cell& cell, ChunkRenderer& renderer)
         return;
     }
     if (cell.published) {
+        MC_SECTION("drop.renderer");
         renderer.dropColumn(cell.chunkX, cell.chunkZ);
     }
 
@@ -2589,7 +2722,18 @@ void WorldStreamer::dropCell(Cell& cell, ChunkRenderer& renderer)
     //
     // Saving here costs one clone and one queued write, on a path that already
     // runs only when the render distance moves past a column.
+    //
+    // **Its entities go into it first** (`World.unloadChunk`'s order: the chunk
+    // is saved with the entities standing in it, then they leave the world),
+    // and a column whose entities moved, came or went is one that needs the
+    // write even when no block in it changed -- given back unsaved, the cache
+    // would hand the next read the entities as they were when it arrived.
+    if (cell.column != nullptr && storeEntities(*cell.column) && !cell.tickDirty) {
+        cell.tickDirty = true;
+        ++tickDirtyCells_;
+    }
     if (cell.tickDirty && cell.column != nullptr && !remote_) {
+        MC_SECTION("drop.save");
         if (columnSaving_ != nullptr) {
             columnSaving_(columnSinkCtx_, *cell.column);
         }
@@ -2606,6 +2750,10 @@ void WorldStreamer::dropCell(Cell& cell, ChunkRenderer& renderer)
     if (columnDropped_ != nullptr) {
         columnDropped_(columnSinkCtx_, cell.chunkX, cell.chunkZ);
     }
+    // Saved above with the column, so out of the running world with it.
+    if (cell.column != nullptr) {
+        releaseEntities(cell.chunkX, cell.chunkZ);
+    }
 
     // **Given back rather than freed.** A column that leaves the grid is one
     // the player may walk straight back into, and re-reading it costs an open,
@@ -2618,6 +2766,7 @@ void WorldStreamer::dropCell(Cell& cell, ChunkRenderer& renderer)
             // so walking back into it costs nothing. See `openRemote`.
             remoteColumns_[remoteKey(cell.chunkX, cell.chunkZ)] = std::move(cell.column);
         } else {
+            MC_SECTION("drop.give");
             cache_.give(std::move(cell.column));
         }
     }
@@ -2714,6 +2863,7 @@ void WorldStreamer::publishIfReady(i32 chunkX, i32 chunkZ, ChunkRenderer& render
 
 bool WorldStreamer::meshSection(const VisibleSection& section, ChunkRenderer& renderer)
 {
+    MC_SECTION("mesh.section");
     const Cell* cell = find(section.chunkX, section.chunkZ);
     if (cell == nullptr || cell->state != CellState::Loaded) {
         // Only published columns reach the queue and only loaded ones are
@@ -2843,6 +2993,7 @@ void WorldStreamer::drainMeshes(ChunkRenderer& renderer)
 void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 cameraChunkZ,
                        const Budget& budget)
 {
+    MC_SECTION("stream.update");
     stats_.columnsLoadedThisFrame = 0;
     stats_.meshedThisFrame = 0;
     stats_.emptyThisFrame = 0;
@@ -2880,6 +3031,7 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
         renderer.setCentre(cameraChunkX, cameraChunkZ);
         publishRetireCentre();
 
+        MC_SECTION("stream.centreMove");
         for (Cell& cell : cells_) {
             if (cell.state == CellState::Empty) {
                 continue;
@@ -2894,13 +3046,17 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
         // columns worth reading ahead changes when the centre does and at no
         // other time, so doing this per frame would be several hundred lookups
         // a frame to reach the same conclusion.
+        MC_SECTION("stream.warmPrefetch");
         warmAndPrefetch();
     }
 
     // Whatever the worker finished since the last frame, and after the centre
     // has moved so a result is judged against where the player is now. A column
     // adopted here is one the scan below does not have to ask storage about.
-    drainGenerated(renderer);
+    {
+        MC_SECTION("stream.drainGenerated");
+        drainGenerated(renderer);
+    }
     if (remote_) {
         drainRemote(renderer);
     }
@@ -2912,6 +3068,16 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
     // the expensive half -- is still strictly the camera's first, because
     // `refreshSlate` will not touch a served column until the camera's own
     // spiral is clear. One branch in single player. See `setServedAreas`.
+    if (demandCount_ > 0) {
+        int kept = 0;
+        for (int i = 0; i < demandCount_; ++i) {
+            if (--demands_[i].ttl > 0) demands_[kept++] = demands_[i];
+        }
+        if (kept != demandCount_) {
+            demandCount_ = kept;
+            applyServedAreas();
+        }
+    }
     if (!remote_) {
         pumpServed(budget.columnsPerFrame);
     }
@@ -2922,6 +3088,8 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
     // cell whose group has not been listed yet is left Empty and asked about
     // again next frame -- see classifyCell.
     stats_.unclassified = 0;
+    {
+    MC_SECTION("stream.classify");
     for (const Offset& offset : spiral_) {
         const i32 cx = centreX_ + offset.dx;
         const i32 cz = centreZ_ + offset.dz;
@@ -2939,6 +3107,7 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
             ++stats_.unclassified;
         }
     }
+    }
 
     // **Republish everything the camera has just brought back into range.**
     //
@@ -2955,6 +3124,7 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
     // newly exposed neighbour has a state for neighboursReady to read. Most of
     // the sweep exits on the range check; what is left is a lookup each.
     if (centreMoved) {
+        MC_SECTION("stream.republish");
         for (const Offset& offset : spiral_) {
             publishIfReady(centreX_ + offset.dx, centreZ_ + offset.dz, renderer);
         }
@@ -2966,6 +3136,8 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
     int pending = 0;
     int pendingReads = 0;
     int pendingGeneration = 0;
+    {
+    MC_SECTION("stream.loadScan");
     for (const Offset& offset : spiral_) {
         const i32 cx = centreX_ + offset.dx;
         const i32 cz = centreZ_ + offset.dz;
@@ -2996,7 +3168,10 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
         // other one in the spiral behind it -- which at a budget of one or two
         // a frame is most of the world.
         LoadResult result;
-        result = loadColumn(cx, cz);
+        {
+            MC_SECTION("stream.loadColumn");
+            result = loadColumn(cx, cz);
+        }
         if (result == LoadResult::Pending) {
             ++pendingReads;
             continue;
@@ -3015,16 +3190,21 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
             }
         }
     }
+    }
     stats_.pendingGeneration = pendingGeneration;
 
     // **After the whole spiral, because the slate is the head of it.** The scan
     // above is what put the grid in the state this reads.
     {
+        MC_SECTION("stream.refreshSlate");
         std::lock_guard<std::mutex> guard(queueLock_);
         refreshSlate();
     }
 
-    pumpGeneration(budget);
+    {
+        MC_SECTION("stream.pumpGeneration");
+        pumpGeneration(budget);
+    }
 
     stats_.pendingColumns = pending;
     stats_.pendingReads = pendingReads;
@@ -3061,10 +3241,14 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
     // One lock and one struct copy, not two. `prefetchHits` is cumulative, and
     // `stats_.io` still holds last frame's, so the delta needs no second read.
     const u32 prefetchHitsBefore = stats_.io.prefetchHits;
-    cache_.pump();
+    {
+        MC_SECTION("stream.cachePump");
+        cache_.pump();
+    }
     stats_.io = cache_.stats();
     stats_.prefetched = int(stats_.io.prefetchHits - prefetchHitsBefore);
 
+    MC_SECTION("stream.residencyEvict");
     countResidency();
 
     // **After the count, because it spends the number the count just made.**
@@ -3132,6 +3316,19 @@ void WorldStreamer::bindEntities(const entity::EntityPools& pools)
     entityPools_ = pools;
     entitiesBound_ = true;
     if (level_.entities) level_.entities->restore(pools);
+
+    // **Columns that joined before the pools were here** -- the first rings a
+    // caller settles before binding -- hand over their entities now. `restore`
+    // has just emptied the pools, so none of theirs is in one already.
+    if (!chunkEntities()) return;
+    for (Cell& cell : cells_) {
+        if (cell.state == CellState::Loaded && cell.column != nullptr) {
+            claimEntities(*cell.column);
+        }
+    }
+    for (auto& pair : served_) {
+        if (pair.second.column != nullptr) claimEntities(*pair.second.column);
+    }
 }
 
 void WorldStreamer::snapshotEntities()
@@ -3140,7 +3337,85 @@ void WorldStreamer::snapshotEntities()
     auto state = std::make_shared<entity::PersistentEntities>();
     // A copy the heap would not hold keeps the last snapshot: an older set of
     // entities on disk is a save, a partial one is a loss.
-    if (state->capture(entityPools_)) player_.entities = std::move(state);
+    //
+    // **Only what no held column will save**, when the pools follow the
+    // columns: `stageEntities` has just written the rest into their columns.
+    const entity::PersistentEntities::ColumnFilter filter =
+        chunkEntities() ? &WorldStreamer::entityColumnNotHeld : nullptr;
+    if (state->capture(entityPools_, filter, this)) player_.entities = std::move(state);
+}
+
+bool WorldStreamer::holdsEntityColumn(i32 chunkX, i32 chunkZ) const
+{
+    const Cell* cell = find(chunkX, chunkZ);
+    if (cell != nullptr && cell->state == CellState::Loaded && cell->column != nullptr
+        && cell->chunkX == chunkX && cell->chunkZ == chunkZ) {
+        return true;
+    }
+    auto it = served_.find(remoteKey(chunkX, chunkZ));
+    return it != served_.end() && it->second.column != nullptr;
+}
+
+bool WorldStreamer::entityColumnNotHeld(void* ctx, i32 chunkX, i32 chunkZ)
+{
+    return !static_cast<const WorldStreamer*>(ctx)->holdsEntityColumn(chunkX, chunkZ);
+}
+
+void WorldStreamer::claimEntities(world::ChunkColumn& column)
+{
+    if (!chunkEntities() || column.entities.empty()) return;
+    MC_SECTION("entities.claim");
+    entity::ChunkEntities::claim(entityPools_, column);
+}
+
+bool WorldStreamer::storeEntities(world::ChunkColumn& column)
+{
+    if (!chunkEntities()) return false;
+    MC_SECTION("entities.store");
+    return entity::ChunkEntities::store(entityPools_, column, &entityRefs_);
+}
+
+void WorldStreamer::releaseEntities(i32 chunkX, i32 chunkZ)
+{
+    if (!chunkEntities()) return;
+    MC_SECTION("entities.release");
+    entity::ChunkEntities::release(entityPools_, chunkX, chunkZ, &entityRefs_);
+}
+
+void WorldStreamer::stageEntities()
+{
+    if (!chunkEntities()) return;
+    MC_SECTION("save.stageEntities");
+    // One index of every entity, sorted by column, rather than a walk of every
+    // pool per column: a large grid has thousands of cells.
+    entity::ChunkEntities::index(entityPools_, &entityRefs_);
+    auto storeInto = [this](world::ChunkColumn& column) {
+        const i64 key = entity::ChunkEntities::key(column.x, column.z);
+        const auto range = std::equal_range(
+            entityRefs_.begin(), entityRefs_.end(),
+            entity::ChunkEntityRef{key, entity::ChunkEntityKind::Mob, 0},
+            [](const entity::ChunkEntityRef& a, const entity::ChunkEntityRef& b) {
+                return a.column < b.column;
+            });
+        const entity::ChunkEntityRef* base = entityRefs_.data();
+        return entity::ChunkEntities::store(entityPools_, column,
+                                            base + (range.first - entityRefs_.begin()),
+                                            base + (range.second - entityRefs_.begin()));
+    };
+    for (Cell& cell : cells_) {
+        if (cell.state != CellState::Loaded || cell.column == nullptr) continue;
+        // A column whose entities changed is one the save has to write, which
+        // is what `tickDirty` means to the sweep and to `flushTickDirty`.
+        if (storeInto(*cell.column) && !cell.tickDirty) {
+            cell.tickDirty = true;
+            ++tickDirtyCells_;
+        }
+    }
+    for (auto& pair : served_) {
+        if (pair.second.column != nullptr && storeInto(*pair.second.column)) {
+            pair.second.dirty = true;
+        }
+    }
 }
 
 void WorldStreamer::setPlayerVitals(i16 health, i16 hurtTime, i16 deathTime, i16 attackTime,
@@ -3187,7 +3462,13 @@ void WorldStreamer::saveNow(i64 nowMillis)
         return;  // one is already under way; it will take what has changed so far
     }
     lastSaveMillis_ = nowMillis;
-    snapshotEntities();
+    {
+        // Into the columns first, then what is left into level.dat, in the
+        // same frame: see `stageEntities`.
+        stageEntities();
+        MC_SECTION("save.snapshotEntities");
+        snapshotEntities();
+    }
     saveSweepActive_ = true;
     saveSweepCursor_ = 0;
     saveSweepMillis_ = nowMillis;
@@ -3199,6 +3480,7 @@ bool WorldStreamer::stepSaveSweep(int maxColumns)
     if (!saveSweepActive_) {
         return true;
     }
+    MC_SECTION("save.sweepStep");
     // Whatever the tick changed since the last save becomes the cache's answer
     // for those columns now, so the flush below has something to write.
     // Same body as flushTickDirty, a few columns at a time.

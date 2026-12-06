@@ -340,8 +340,7 @@ TEST(snow_covered_puts_ice_only_at_the_waterline)
 
 // **The bedrock hole, measured, and the switch that closes it.**
 //
-// `ChunkProviderGenerate`'s field's floor test is the floor test (a height at most a draw below 6, minus
-// 1), drawn once for every one
+// `ChunkProviderGenerate`'s floor test is `y <= random.nextInt(6) - 1`, drawn once for every one
 // of the 128 steps of every column. At y = 0 it fails whenever the draw comes
 // back 0, which is one time in six -- so roughly a sixth of a1.1.2's columns
 // have stone rather than bedrock at the bottom of the world, and a player who

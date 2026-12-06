@@ -3,13 +3,11 @@
 #include "core/render/painting_mesh.hpp"
 
 #include "core/render/draw_budget.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/util/math_helper.hpp"
 
 namespace mc::render {
 namespace {
-
-constexpr double kUnits = double(mesh::kDetailUnitsPerBlock);
-constexpr double kLimit = 32000.0 / kUnits;
 
 // `glScalef(0.0625F, ...)` -- model units to blocks.
 constexpr double kModelToBlock = 1.0 / 16.0;
@@ -18,10 +16,11 @@ constexpr double kModelToBlock = 1.0 / 16.0;
 // colour; the light byte is what darkens a picture in a cellar.
 constexpr u8 kPaintingShade = 255;
 
+// The entity encoding (entity_units.hpp): 1/1024 of a block near the origin and
+// coarser out to `kEntityReach`.
 i16 toUnits(double blocks)
 {
-    const double units = blocks * kUnits;
-    return i16(units >= 0.0 ? units + 0.5 : units - 0.5);
+    return entityUnits(blocks);
 }
 
 // A fraction of the art sheet into the vertex's 1/16384 units. The art sheet is
@@ -77,8 +76,11 @@ int buildPaintings(const entity::PaintingSystem& system, double originX, double 
         *rx = p.x - originX;
         *ry = p.y - originY;
         *rz = p.z - originZ;
-        return *rx >= -kLimit && *rx <= kLimit && *ry >= -kLimit && *ry <= kLimit
-               && *rz >= -kLimit && *rz <= kLimit
+        // `getAverageEdgeLength` of the box the art and the wall gave it.
+        const double edge = ((p.box.maxX - p.box.minX) + (p.box.maxY - p.box.minY)
+                             + (p.box.maxZ - p.box.minZ)) / 3.0;
+        return withinEntityReach(*rx, *ry, *rz)
+               && inRange(view, *rx, *ry, *rz, edge * 64.0)
                && canSee(view, *rx, *ry, *rz, 4.0);
     };
     const auto cost = [&](int index) {

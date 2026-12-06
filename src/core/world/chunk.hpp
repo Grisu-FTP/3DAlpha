@@ -31,6 +31,20 @@ struct PendingAdd {
     u8 id;
 };
 
+// **One element of a chunk's `Entities` list**, as the compound's own bytes --
+// its fields and the closing TAG_End, with no type byte and no name -- so the
+// storage slot can carry it without knowing what an entity is.
+// core/entity/chunk_entities decodes the ones the session's pools can hold.
+struct ChunkEntityRecord {
+    std::vector<u8> nbt;
+
+    // **Runtime only, never saved:** this record became an entity in a session
+    // pool when the column joined the world, so the pool's copy is the truth and
+    // the next store replaces it. A record that is not live (an id this build
+    // has no pool for, or values it cannot hold) is written back verbatim.
+    bool live = false;
+};
+
 class ChunkColumn {
 public:
     static constexpr int kWidth = Section::kSize;
@@ -60,8 +74,8 @@ public:
     u8 heightMap[kArea] = {};
 
     // Tags carried through unchanged. `preserved` holds the ones inside Level
-    // -- which still includes Entities -- and `preservedRoot` the rare sibling
-    // of Level itself. See core/nbt/preserved.hpp.
+    // and `preservedRoot` the rare sibling of Level itself. See
+    // core/nbt/preserved.hpp.
     nbt::PreservedTags preserved;
     nbt::PreservedTags preservedRoot;
 
@@ -71,6 +85,14 @@ public:
     // all four had to land together. Usually empty: a real column has one of
     // these every few hundred chunks.
     std::vector<TileEntity> tileEntities;
+
+    // **`Entities`, one record per element, in file order.** a1.1.2 keeps its
+    // animals, dropped items, vehicles, paintings, arrows and falling blocks
+    // here (the chunk loader's writer, through `Entity.addEntityID`), and so does this
+    // port: the streamer turns the records into pool entities when the column
+    // joins the world and writes the pools back into them before it is saved.
+    // See core/entity/chunk_entities.hpp.
+    std::vector<ChunkEntityRecord> entities;
 
     // **Blocks population placed that still owe the world their
     // `onBlockAdded`.** `Chunk.setBlock` (a method of another original class) calls it whenever the

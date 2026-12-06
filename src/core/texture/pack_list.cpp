@@ -2,6 +2,7 @@
 
 #include "core/texture/atlas_image.hpp"
 #include "core/texture/entity_skins.hpp"
+#include "core/texture/jar_version.hpp"
 #include "core/texture/zip_archive.hpp"
 
 #include <algorithm>
@@ -155,6 +156,7 @@ bool describeZip(io::FileSystem& fs, const std::string& path, PackEntry* entry)
     entry->hasTerrain = zip.find(kTerrainName) != nullptr;
     entry->hasSkin = zip.find(kSkinFile) != nullptr;
     entry->textureCount = countKnown(names);
+    entry->gameVersion = readPackVersion(zip);
     return entry->hasTerrain;
 }
 

@@ -119,20 +119,39 @@ void LightUpdater::push(Queue* queue, i32 x, int y, i32 z, u8 level)
 
 void LightUpdater::noteSectionLit(i32 x, int y, i32 z)
 {
+    const auto note = [&](i32 chunkX, i32 chunkZ, int sectionY) {
+        if (sectionY < 0 || sectionY * Section::kSize >= kHeight) return;
+        for (usize i = 0; i < litSectionCount_; ++i) {
+            const LitSection& s = litSections_[i];
+            if (s.chunkX == chunkX && s.chunkZ == chunkZ && s.sectionY == sectionY) return;
+        }
+        if (litSectionCount_ == kLitSectionCapacity) {
+            // Full: report what is held and start again. Reporting twice is a
+            // wasted remesh, which is far cheaper than not reporting at all.
+            flushLitSections();
+        }
+        litSections_[litSectionCount_++] = LitSection{chunkX, chunkZ, i16(sectionY)};
+    };
+
     const i32 chunkX = x >> 4;
     const i32 chunkZ = z >> 4;
-    const i16 sectionY = i16(y / Section::kSize);
+    const int sectionY = y / Section::kSize;
+    note(chunkX, chunkZ, sectionY);
 
-    for (usize i = 0; i < litSectionCount_; ++i) {
-        const LitSection& s = litSections_[i];
-        if (s.chunkX == chunkX && s.chunkZ == chunkZ && s.sectionY == sectionY) return;
-    }
-    if (litSectionCount_ == kLitSectionCapacity) {
-        // Full: report what is held and start again. Reporting twice is a
-        // wasted remesh, which is far cheaper than not reporting at all.
-        flushLitSections();
-    }
-    litSections_[litSectionCount_++] = LitSection{chunkX, chunkZ, sectionY};
+    // **A cell on a section's edge is also read by the neighbour's faces.** The
+    // mesher lights a face from the cell it looks into, which for the outermost
+    // faces lives in the next section over. Remeshing only the owner left those
+    // strips of faces at their old light after a torch reached across the
+    // border: dark lines along section and chunk edges.
+    const int lx = localOf(x);
+    const int lz = localOf(z);
+    const int ly = y % Section::kSize;
+    if (lx == 0) note(chunkX - 1, chunkZ, sectionY);
+    if (lx == 15) note(chunkX + 1, chunkZ, sectionY);
+    if (lz == 0) note(chunkX, chunkZ - 1, sectionY);
+    if (lz == 15) note(chunkX, chunkZ + 1, sectionY);
+    if (ly == 0) note(chunkX, chunkZ, sectionY - 1);
+    if (ly == Section::kSize - 1) note(chunkX, chunkZ, sectionY + 1);
 }
 
 void LightUpdater::flushLitSections()

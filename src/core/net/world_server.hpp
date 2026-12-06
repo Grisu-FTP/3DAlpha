@@ -42,6 +42,7 @@
 // borrowed column pointer is safe; only the deflate crosses. See `ColumnOven`.
 
 #include "core/entity/arrow.hpp"
+#include "core/entity/snowball.hpp"
 #include "core/entity/boat.hpp"
 #include "core/entity/falling_block.hpp"
 #include "core/entity/item_entity.hpp"
@@ -103,10 +104,9 @@ public:
     // the neighbour updates and the lighting all happen once, here.
     //
     // **`heldItem` is what decides whether anything drops**, and leaving it out
-    // is what made a guest's mining drop nothing at all. `TileEntitySignRenderer`'s method in the
-    // 0.2.1 server ends the harvest call made only after a successful removal
-    // by a player who can harvest it, so the drop is the digger's tool's, not
-    // the
+    // is what made a guest's mining drop nothing at all. `ItemInWorldManager.tryHarvestBlock` in the
+    // 0.2.1 server ends `if (removed && player.canHarvestBlock(block))
+    // block.harvestBlock(...)`, so the drop is the digger's tool's, not the
     // host's -- stone under a bare hand leaves nothing and under a pickaxe
     // leaves cobblestone, decided here because the guest's world has no item
     // entities of its own. It is `player.heldItem`, which the guest keeps
@@ -184,9 +184,12 @@ public:
 
     // **What is in flight or stuck in the ground**, the host's own pool. An
     // arrow a guest fires is fired here, on their behalf, and the guests are
-    // told where every arrow is -- see `WorldServer::syncArrows`. Null for a
-    // world with no pool.
+    // told where every arrow is -- see `WorldServer::syncArrows`. 3DAlpha's
+    // arrangement, byte for byte. Null for a world with no pool.
     virtual entity::ArrowSystem* arrows() { return nullptr; }
+    // **The host's thrown snowballs**, announced to guests as `kObjectSnowball`
+    // exactly as the arrows are. Null announces none.
+    virtual entity::SnowballSystem* snowballs() { return nullptr; }
 
     // **A guest's right click in the air** -- `makeUseItem`. Only the bow means
     // anything at protocol 2's end of the game: the host fires the arrow from
@@ -516,10 +519,10 @@ private:
         std::vector<u8> skin;
         bool skinSeen = false;
         // **This guest has shown it speaks our extra packets** -- it sent a
-        // skin, which only a console running this code does. A client built
-        // without `0xE3` or `0x19` in its table ends the connection over an id
-        // it does not know, so nothing of ours is sent to a guest until it has
-        // said so.
+        // skin, which only a 3DAlpha/AlphaU console does. The 3DS build's table
+        // has no `0xE3` or `0x19`, and a packet id its client does not know
+        // ends the connection ("Bad packet id"), so nothing of ours is sent to
+        // a guest until it has said so.
         bool extended = false;
 
         // Positions were withheld while this guest's outbox was backed up, and
@@ -647,8 +650,11 @@ private:
     // `kObjectArrow` -- and otherwise `syncItems` again: an id and a Vehicle
     // Spawn for a new one, a teleport each tick for one that moved, a Destroy
     // for one that went, and a guest walking over their own stuck arrow takes
-    // it back.
+    // it back. 3DAlpha's.
     void syncArrows(i64 nowMillis);
+    // The snowballs the same way, minus the pick-up: announce, follow, destroy.
+    void syncSnowballs(i64 nowMillis);
+    void announceSnowball(entity::Snowball& snowball);
     void collectArrowsFor(Player& player, entity::ArrowSystem& arrows);
     // Tells every guest about `arrow` now, if they have not been told; gives it
     // an id first when it has none.
@@ -755,6 +761,8 @@ private:
         bool seen = false;
     };
     std::vector<KnownArrow> knownArrows_;
+    // A snowball needs no heading, so its yaw and pitch stay 0.
+    std::vector<KnownArrow> knownSnowballs_;
 
     // A falling block or a lit TNT the guests have been told about.
     struct KnownFaller {
@@ -774,6 +782,8 @@ private:
     i64 lastVehicleMs_ = 0;
     i64 lastFallerMs_ = 0;
     i64 lastArrowMs_ = 0;
+    i64 lastSnowballMs_ = 0;
+    u32 arrowsSpawned_ = 0;
     // Whether the host's own player has reported a position yet, which decides
     // where a joiner lands. See `addPlayer`.
     bool hostPosed_ = false;
@@ -783,7 +793,6 @@ private:
     u32 blockPacketsSent_ = 0;
     u32 itemsSpawned_ = 0;
     u32 mobsSpawned_ = 0;
-    u32 arrowsSpawned_ = 0;
 };
 
 }  // namespace mc::net

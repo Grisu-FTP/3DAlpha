@@ -79,6 +79,20 @@ public:
     // (originChunkX + ix, originChunkZ + iz).
     void reset(i32 originChunkX, i32 originChunkZ, int countX, int countZ, u8* const* columns);
 
+    // **Live mode: the same generators, writing into a running world.** A
+    // sapling that grows runs `WorldGenTrees` or `WorldGenBigTree` against the
+    // `World` itself, not against a window of fresh columns, so `blockAt` and
+    // `setBlock` can be handed to the caller instead. Only those two are
+    // delegated -- they are all the tree generators use; `heightAt`, `lightAt`
+    // and `canSeeSky` answer from the (empty) window and must not be used in
+    // this mode. `reset` leaves live mode.
+    struct LiveBlocks {
+        void* ctx = nullptr;
+        u8 (*get)(void* ctx, i32 x, int y, i32 z) = nullptr;
+        bool (*set)(void* ctx, i32 x, int y, i32 z, u8 id) = nullptr;
+    };
+    void resetLive(const LiveBlocks& live);
+
     // Where to note the cells whose `onBlockAdded` would schedule a tick: sand,
     // gravel and moving fluids. `Chunk.setBlock` runs that hook on every write
     // in a non-multiplayer world, which the raw store below does not. Null
@@ -158,6 +172,7 @@ private:
     u32 refusedOutOfWindow_ = 0;
     u32 writtenColumns_ = 0;
     std::vector<world::PendingAdd>* added_ = nullptr;
+    LiveBlocks live_;
 };
 
 }  // namespace mc::worldgen

@@ -68,11 +68,12 @@ struct Inventory;
 namespace mc::entity {
 class BoatSystem;
 class MinecartSystem;
+class FallingBlockSystem;
 class MobSystem;
 class PaintingSystem;
+class PrimedTntSystem;
 
-// `setSize(0.5F, 0.5F)`, and the model offset set to zero -- so unlike a
-// dropped item the
+// `setSize(0.5F, 0.5F)`, and `yOffset = 0.0F` -- so unlike a dropped item the
 // position is the box's **bottom** centre, which is `Entity.setPosition`'s
 // ordinary rule.
 inline constexpr double kArrowSize = 0.5;
@@ -125,9 +126,8 @@ inline constexpr float kArrowTurnRate = 0.2f;
 inline constexpr int kArrowSelfGrace = 5;
 
 // **Who fired it**, which a1.1.2 keeps as an `Entity shootingEntity` reference
-// and reads for exactly two things: the skip when the hit entity is the
-// shooter during the first five ticks, and a method of another original class's the type test for
-// that entity class. The second
+// and reads for exactly two things: `if (entityHit == shootingEntity) skip`
+// during the first five ticks, and `EntityCreeper.onDeath`'s `instanceof EntitySkeleton`. The second
 // is the only way to get a music disc in this version -- see
 // `MobSystem::dropOnDeath` -- so the arrow has to remember which it was.
 enum class ArrowShooter : u8 { Player, Skeleton };
@@ -238,6 +238,18 @@ struct Arrow {
     u32 shooterMob = 0;
     i8 shooterGrace = 0;
 
+    // **Where the shooter stands, for the knockback**: `attackEntityFrom(shooter, n)`
+    // measures the push and the hurt-tilt from the *shooter*, not from the
+    // arrow. Set where the shot left, then refreshed each tick while the shooter
+    // can still be found -- so a skeleton that died after loosing it is still
+    // where it died, as the jar's reference to the dead entity is. Meaningful only
+    // when `hasShooter()`; not saved.
+    double shooterX = 0.0, shooterZ = 0.0;
+
+    // The jar's `shootingEntity != null`. An arrow read back off the card has
+    // neither, and so is thrown by nobody: no scaling, no knockback, no shearing.
+    bool hasShooter() const { return shooterPlayer != 0 || shooterMob != 0; }
+
     void setPosition(double px, double py, double pz)
     {
         x = px;
@@ -283,10 +295,19 @@ struct ArrowTargets {
     // `EntityLiving`.
     MobSystem* mobs = nullptr;
 
+    // **Things that are hit and take nothing**: primed TNT and falling sand answer
+    // `canBeCollidedWith` true, so an arrow strikes them, `attackEntityFrom`
+    // refuses, and the arrow bounces off; a snowball is simply spent on them.
+    const PrimedTntSystem* tnt = nullptr;
+    const FallingBlockSystem* sand = nullptr;
+
     // **The player**, as a box and a place to send the damage. The same shape
     // `MobSurroundings::hurtPlayer` takes and for the same reason -- see
-    // core/entity/mob.hpp -- and the source is always `DamageSource::Arrow`,
-    // which difficulty scales whoever fired it.
+    // core/entity/mob.hpp. The source follows the *shooter*, as the jar's test
+    // does (`instanceof EntityMob/EntityArrow` of the attacker it was handed):
+    // `Monster` for a skeleton's arrow (scaled by difficulty), `Other` for a
+    // player's (not scaled, still pushed), `World` for an arrow with no shooter
+    // (neither). The position passed is the shooter's, not the arrow's.
     //
     // **A skeleton's arrow can hit the skeleton beside it**, and does: `EntityArrow`'s method
     // skips only the entity that fired it, and only while the arrow is under
@@ -392,6 +413,7 @@ public:
 
 private:
     friend struct PersistentEntities;
+    friend struct ChunkEntities;
 
     // `random.drr`, played at the arrow by both of `EntityArrow`'s method's strike sites.
     void playStruck(const tick::TickWorld& world, const Arrow& a);

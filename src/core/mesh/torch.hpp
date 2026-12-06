@@ -51,9 +51,8 @@ TorchMount torchMount(int metadata);
 
 // The light a torch's geometry is drawn at.
 //
-// `RenderBlocks`'s field asks the cell for its brightness and then discards the answer for any
-// block that emits light at all: the rule that any block that emits light
-// renders at full brightness.
+// `RenderBlocks.renderBlockTorch` asks the cell for its brightness and then discards the answer for any
+// block that emits light at all: `if (ly.t[blockID] > 0) brightness = 1.0f`.
 // That is not the same as reading the cell, because a lit torch stores light
 // **14** and would otherwise draw at 0.93 of full. The unlit redstone torch
 // emits 0 and so does read its cell, which is what makes it look dead.

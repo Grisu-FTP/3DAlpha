@@ -187,7 +187,7 @@ bool Manifest::save(io::FileSystem& fs, const char* path) const
     putU32(header + 40, summary.chunkCount);
     putU32(header + 44, summary.regionCount);
     putU64(header + 48, summary.unpackedBytes);
-    putU32(header + 56, 0);
+    putU32(header + 56, summary.savedVersion);
     putU32(header + kHeaderCrcOffset, util::crc32(ConstByteSpan(header, kHeaderCrcOffset)));
 
     out.insert(out.end(), body.begin(), body.end());
@@ -222,6 +222,7 @@ bool Manifest::peek(io::FileSystem& fs, const char* path, ManifestSummary* out)
     out->chunkCount = getU32(header + 40);
     out->regionCount = getU32(header + 44);
     out->unpackedBytes = getU64(header + 48);
+    out->savedVersion = getU32(header + 56);
     return true;
 }
 
@@ -258,6 +259,7 @@ bool Manifest::load(io::FileSystem& fs, const char* path)
     summary.chunkCount = getU32(header + 40);
     summary.regionCount = getU32(header + 44);
     summary.unpackedBytes = getU64(header + 48);
+    summary.savedVersion = getU32(header + 56);
 
     blob_.assign(bytes.begin() + blobOffset, bytes.begin() + blobOffset + usize(blobBytes));
 

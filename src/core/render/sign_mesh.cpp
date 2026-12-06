@@ -4,17 +4,13 @@
 
 #include "core/render/box_model.hpp"
 #include "core/render/draw_budget.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/util/math_helper.hpp"
 
 #include <cstring>
 
 namespace mc::render {
 namespace {
-
-// See kSignUnitsPerBlock: coarser than the other entity meshes, so the short
-// reaches as far as the game draws a sign.
-constexpr double kUnits = double(kSignUnitsPerBlock);
-constexpr double kLimit = 32000.0 / kUnits;
 
 constexpr float kPi = 3.1415927f;
 constexpr float kDegrees = kPi / 180.0f;
@@ -29,10 +25,11 @@ constexpr int kFontSheetEdge = texture::kFontEdge;
 constexpr int kFontCell = texture::kFontCellPixels;
 constexpr int kFontCells = texture::kFontGlyphsPerEdge;
 
+// The entity encoding (entity_units.hpp), as every entity pass writes; it
+// reaches far past the 64 blocks a sign is drawn to.
 i16 toUnits(double blocks)
 {
-    const double units = blocks * kUnits;
-    return i16(units >= 0.0 ? units + 0.5 : units - 0.5);
+    return entityUnits(blocks);
 }
 
 i16 fontUv(float texels)
@@ -116,8 +113,7 @@ SignFrame frameOf(const world::SignText& sign, double originX, double originY,
     const double cy = double(sign.y) + 0.5 - originY;
     const double cz = double(sign.z) + 0.5 - originZ;
     *inRange = cx * cx + cy * cy + cz * cz < kSignDrawDistanceSq
-               && !(f.x < -kLimit || f.x > kLimit || f.y < -kLimit || f.y > kLimit
-                    || f.z < -kLimit || f.z > kLimit)
+               && withinEntityReach(f.x, f.y, f.z)
                && canSee(view, f.x, f.y, f.z, 2.0);
 
     // **`glScalef(f, -f, -f)`**, which is not the `(-1, -1, 1)` every entity
@@ -199,21 +195,16 @@ int buildSignBoards(const world::SignStore& store, double originX, double origin
             continue;
         }
 
-        // **`buildBox` writes the detail format's own 1/1024**, and the draw
-        // scales everything by `kSignUnitScale` -- so the board has to be
-        // handed in already shrunk by the same factor, origin and axes both.
-        // Unshrunk, the board and post were drawn twice as far from the eye's
-        // block as they are, sliding the opposite way from every step the
-        // player took while the text stayed put.
-        const double shrink = 1.0 / double(kSignUnitScale);
+        // `buildBox` writes the same entity units as the text below, so the
+        // board and the words on it are placed by one rounding and one draw.
         Placement place;
-        place.x = f.x * shrink;
-        place.y = f.y * shrink;
-        place.z = f.z * shrink;
+        place.x = f.x;
+        place.y = f.y;
+        place.z = f.z;
         for (int a = 0; a < 3; ++a) {
-            place.ax[a] = float(double(f.ax[a]) * shrink);
-            place.ay[a] = float(double(f.ay[a]) * shrink);
-            place.az[a] = float(double(f.az[a]) * shrink);
+            place.ax[a] = f.ax[a];
+            place.ay[a] = f.ay[a];
+            place.az[a] = f.az[a];
         }
 
         const u8 light = sign.light;

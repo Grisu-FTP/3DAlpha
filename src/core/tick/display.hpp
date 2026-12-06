@@ -1,7 +1,6 @@
 #pragma once
 
-// **the block's random display tick, and the loop that drives it** --
-// `World`'s method,
+// **`Block.randomDisplayTick`, and the loop that drives it** -- `World.randomDisplayUpdates`,
 // which `Minecraft.i()` calls once a tick round the player.
 //
 // This is where almost every particle in ordinary play comes from. Nothing
@@ -9,8 +8,6 @@
 // yet a torch smokes, a fire smoulders, redstone glitters and lava spits --
 // because a1.1.2 throws **a thousand darts a tick** at a 33-block cube round
 // the player and asks whatever each one hits whether it would like a particle.
-//
-// Void fog: from the player's cell it takes 1000 samples, each offset on every axis by the difference of two draws below 16. If the sampled cell holds a real block, that block's random display tick runs for it, using a fresh random generator.
 //
 // **The offsets come out of the world's own generator and that is observable.**
 // `this.n` is the same `Random` the random block ticks draw from, so in a1.1.2
@@ -71,9 +68,8 @@ void redstoneOreSparkle(const TickWorld& world, i32 x, int y, i32 z, JavaRandom&
 void blockDisplayTick(const TickWorld& world, i32 x, int y, i32 z, block::BlockId self,
                       JavaRandom& rand);
 
-// `World`'s method -- the thousand darts, round the block the player is standing
-// in. `rand` is the block's generator, the an unseeded random generator the
-// jar makes once
+// `World.randomDisplayUpdates` -- the thousand darts, round the block the player is standing
+// in. `rand` is the block's generator, the `new Random()` the jar makes once
 // per call; the offsets are drawn from the world's own.
 //
 // **Does nothing at all without a particle sink**, which is what makes this

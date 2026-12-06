@@ -9,6 +9,7 @@
 #include "core/texture/dev_art.hpp"
 #include "core/texture/fluid_fx.hpp"
 #include "core/texture/pack_list.hpp"
+#include "core/texture/vignette_image.hpp"
 
 #include "version_slots.hpp"
 
@@ -547,3 +548,32 @@ TEST(the_a112_file_table_matches_what_the_jar_holds)
 }
 
 }  // namespace
+
+// `misc/vignette.png` is scaled to the 64 x 64 sheet the console keeps; a pack
+// without one, and Dev Art, have no vignette at all.
+TEST(the_vignette_is_read_from_misc_and_scaled_to_sixty_four)
+{
+    TempDir dir;
+    io::PosixFileSystem fs;
+    std::vector<u8> grey(usize(256) * 256 * 4);
+    for (usize i = 0; i < grey.size(); i += 4) {
+        grey[i] = grey[i + 1] = grey[i + 2] = 0x80;
+        grey[i + 3] = 0xFF;
+    }
+    TestZip zip;
+    zip.add("misc/vignette.png", mc::test::makeRgbaPng(256, 256, grey), true, false);
+    writeFile(fs, dir.at("with.zip"), zip.finish());
+    TestZip bare;
+    bare.add("terrain.png", makeTerrainPng(256), true, false);
+    writeFile(fs, dir.at("without.zip"), bare.finish());
+
+    std::vector<u8> sheet;
+    CHECK(texture::buildVignette(fs, dir.at("with.zip"), &sheet));
+    CHECK_EQ((long long) sheet.size(), (long long) texture::kVignetteBytes);
+    CHECK_EQ(int(sheet[0]), 0x80);
+    CHECK_EQ(int(sheet[sheet.size() - 1]), 0xFF);
+
+    CHECK(!texture::buildVignette(fs, dir.at("without.zip"), &sheet));
+    CHECK(sheet.empty());
+    CHECK(!texture::buildVignette(fs, std::string(), &sheet));
+}

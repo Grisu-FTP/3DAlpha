@@ -226,6 +226,7 @@ public:
 
 private:
     friend struct PersistentEntities;
+    friend struct ChunkEntities;
 
     // Spawn the item and take the painting out of the pool, which `tick` and
     // `attack` both do and which must not advance a caller's loop index: the

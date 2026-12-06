@@ -9,14 +9,13 @@
 //     and climbs while the block *above* is not air, then reports the block it
 //     stopped on. It never looks down, so a column whose 64 is air reports
 //     whatever 63 holds -- which over an ocean is water and not the sea bed.
-//   * `World`'s method -- whether a column may be spawned on: `g(x, z)` has to
+//   * `World`'s method -- whether a column may be spawned on: `getFirstUncoveredBlock(x, z)` has to
 //     be **sand**. That one test is why every Alpha world starts on a beach.
 //   * `World`'s constructor, on the branch taken when there is no level.dat:
 //     spawn starts at (0, 64, 0) and walks by `nextInt(64) - nextInt(64)` on
-//     both axes until `f` accepts, with no limit on how long it looks.
-// * `World`'s method -- run again on every respawn and every load: the reset of a
-// non-positive spawn height to 64, then nudge by `nextInt(8) - nextInt(8)`
-// until `g` reports
+//     both axes until `canCoordinateBeSpawn` accepts, with no limit on how long it looks.
+//   * `World.setSpawnLocation` -- run again on every respawn and every load: `if (spawnY <= 0)
+//     spawnY = 64`, then nudge by `nextInt(8) - nextInt(8)` until `getFirstUncoveredBlock` reports
 //     anything but air. It is the weaker test of the two and it never moves y.
 //
 // **y is never searched for.** Both loops move x and z only; `spawnY` stays 64

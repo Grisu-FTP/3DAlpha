@@ -4,6 +4,7 @@
 #include "core/tick/drop.hpp"
 #include "core/tick/rail.hpp"
 
+#include "core/block/collision.hpp"
 #include "core/block/registry.hpp"
 #include "core/tick/fire.hpp"
 #include "core/tick/fluid.hpp"
@@ -11,6 +12,7 @@
 #include "core/tick/tick_world.hpp"
 #include "core/util/math_helper.hpp"
 #include "core/world/tile_entity.hpp"
+#include "version_slots.hpp"
 
 namespace mc::tick {
 
@@ -55,9 +57,8 @@ bool flowerGround(BlockId ground)
            ground == id(mcver::Block::Farmland);
 }
 
-// a method of another original class -- BlockMushroom overrides it with a plain lookup into
-// the original's per-id opaque-cube table, the array and not the live method.
-// That is why a
+// `BlockFlower.canThisPlantGrowOnThisBlockID` -- BlockMushroom overrides it with a plain lookup into
+// `Block.opaqueCubeLookup`, the array and not the live method. That is why a
 // mushroom will sit on a leaf block; see the note on BlockDef::opaqueCube.
 bool mushroomGround(BlockId ground) { return block::def(ground).opaqueCube; }
 
@@ -204,13 +205,22 @@ void snowTick(TickWorld& world, i32 x, int y, i32 z, BlockId self)
 
 // ---- torch ------------------------------------------------------------
 
-// `BlockTorch`'s method -- BlockTorch.canPlaceBlockAt: any of the five faces that
+// Extension: a top-half slab has a flat, full-height upper face, so a torch can stand on it
+// even though it is not an opaque cube.
+bool torchFloorHolds(const TickWorld& world, i32 x, int y, i32 z)
+{
+    if (world.opaqueAt(x, y - 1, z)) return true;
+    return world.blockAt(x, y - 1, z) == BlockId(mcver::Block::Slab)
+           && (world.dataAt(x, y - 1, z) & block::kSlabTopBit) != 0;
+}
+
+// `BlockTorch.canPlaceBlockAt`: any of the five faces that
 // is an opaque cube will hold it. The sixth, the ceiling, will not.
 bool torchHasSupport(const TickWorld& world, i32 x, int y, i32 z)
 {
     return world.opaqueAt(x - 1, y, z) || world.opaqueAt(x + 1, y, z) ||
            world.opaqueAt(x, y, z - 1) || world.opaqueAt(x, y, z + 1) ||
-           world.opaqueAt(x, y - 1, z);
+           torchFloorHolds(world, x, y, z);
 }
 
 // `BlockTorch`'s method -- checkIfAttachedToBlock.
@@ -234,7 +244,7 @@ void torchNeighbourChanged(TickWorld& world, i32 x, int y, i32 z, BlockId self)
     if (!world.opaqueAt(x + 1, y, z) && md == 2) loose = true;
     if (!world.opaqueAt(x, y, z - 1) && md == 3) loose = true;
     if (!world.opaqueAt(x, y, z + 1) && md == 4) loose = true;
-    if (!world.opaqueAt(x, y - 1, z) && md == 5) loose = true;
+    if (!torchFloorHolds(world, x, y, z) && md == 5) loose = true;
     if (!loose) return;
 
     dropBlockAsItem(world, x, y, z, self, md);
@@ -393,12 +403,8 @@ void farmlandTick(TickWorld& world, i32 x, int y, i32 z, JavaRandom& rand)
     world.setBlockWithNotify(x, y, z, id(mcver::Block::Dirt));
 }
 
-// `BlockFarmland`'s method -- BlockFarmland.onEntityWalking, and the whole of it
-// is one roll in four:
-//
-//     if (world.rand.nextInt(4) == 0) {
-//         world.setBlockWithNotify(i, j, k, Block.dirt.blockID);
-//     }
+// `BlockFarmland.onEntityWalking`, and the whole of it
+// is one roll in four: a quarter of the time the farmland turns back to dirt.
 //
 // **Nothing else is in it in a1.1.2.** No fall-distance test -- the version
 // where a jump is what ruins a field, and a walk never does, is Beta's -- no
@@ -426,9 +432,8 @@ bool canFallInto(const TickWorld& world, i32 x, int y, i32 z)
     return isLiquid(below);
 }
 
-// `BlockSand`'s method -- tryToFall, and **both of its branches**:
-//
-// A falling block starts only if the cell below can be fallen into and the height is not below zero. The falling entity is created at the cell centre; in instant mode it is updated repeatedly until it is dead, otherwise it is simply added to the world.
+// `BlockSand.tryToFall`, and **both of its branches**: if the cell below is free
+// it spawns a falling block, or, while a chunk is populated, falls it to rest in place.
 //
 // `fallInstantly` is a static on BlockSand, set while a chunk is populated, and
 // it is what stops a generated world raining sand as the player walks into it.
@@ -491,17 +496,21 @@ int leafReach(const TickWorld& world, i32 x, int y, i32 z, int best, BlockId sel
 // **The budget is not optional.** Two adjacent leaf blocks can each decide the
 // other needs re-running, so the walk has to be bounded or a canopy overflows
 // the stack -- and on a 3DSX the main thread gets 32 KB that nothing in the
-// binary can enlarge. The original bounds it the same way, with a field of another original class: a
-// counter on the shared Block object, the counter that stops after 100 uses,
-// reset at
+// binary can enlarge. The original bounds it the same way, with a
+// counter on the shared `BlockLeaves` object, `if (counter++ >= 100) return;`, reset at
 // the entry points. That is copied exactly, as a budget threaded through the
 // walk rather than as a field, because a field shared by every leaf in the
 // world is the one part of it that is an artefact of Java rather than a rule.
 constexpr int kLeafPassBudget = 100;
 
-void leafPass(TickWorld& world, i32 x, int y, i32 z, BlockId self, int& budget)
+// The original's counter is one field on the shared Block object. It is zeroed by the
+// neighbour-changed entry and by `updateTick`'s metadata-0 branch only; the random-roll branch
+// spends from whatever is left. thread_local keeps the "one shared counter" semantics per ticking thread.
+thread_local int g_leafBudget = 0;
+
+void leafPass(TickWorld& world, i32 x, int y, i32 z, BlockId self)
 {
-    if (budget++ >= kLeafPassBudget) return;
+    if (g_leafBudget++ >= kLeafPassBudget) return;
 
     int best = block::def(world.blockAt(x, y - 1, z)).solid ? 16 : 0;
 
@@ -533,29 +542,25 @@ void leafPass(TickWorld& world, i32 x, int y, i32 z, BlockId self, int& budget)
         const i32 nz = z + dz[i];
         if (world.blockAt(nx, ny, nz) != self) continue;
         const int theirs = int(world.dataAt(nx, ny, nz));
-        if (theirs != 0 && theirs != recorded - 1) continue;
-        leafPass(world, nx, ny, nz, self, budget);
+        // only a neighbour sitting exactly one below our old value; one still at 0 is left alone.
+        if (theirs == 0 || theirs != recorded - 1) continue;
+        leafPass(world, nx, ny, nz, self);
     }
 }
 
-// The entry point, which is where the original resets its counter.
-void leafPass(TickWorld& world, i32 x, int y, i32 z, BlockId self)
-{
-    int budget = 0;
-    leafPass(world, x, y, z, self, budget);
-}
-
-// a method of another original class.
+// `BlockLeaves.updateTick`.
 void leavesTick(TickWorld& world, i32 x, int y, i32 z, BlockId self, JavaRandom& rand)
 {
     const u8 md = world.dataAt(x, y, z);
     if (md == 0) {
+        g_leafBudget = 0;
         leafPass(world, x, y, z, self);
     } else if (md == 1) {
         // a field of another original class -- out of reach of any log, so it goes.
         dropBlockAsItem(world, x, y, z, self, md);
         world.setBlockWithNotify(x, y, z, kAir);
     } else if (rand.nextInt(10) == 0) {
+        // no reset here: the original's random-roll branch spends from the shared counter as it stands.
         leafPass(world, x, y, z, self);
     }
 }
@@ -564,16 +569,12 @@ void leavesTick(TickWorld& world, i32 x, int y, i32 z, BlockId self, JavaRandom&
 
 // a method of another original class -- BlockSapling.updateTick.
 //
-// **Half implemented, and the missing half is named.** The metadata counter
-// and the light and roll conditions are exactly the original's. What is not
-// wired is the last step: at metadata 15 a1.1.2 clears the cell and runs
-// `WorldGenTrees`, or `WorldGenBigTree` on a one-in-ten roll, putting the
-// sapling back if the generator declines. Both generators exist in this tree
-// -- `src/impl/worldgen/alpha_nobiome/trees.cpp` and `big_tree.cpp` -- but
-// they write through `PopulationView`, a window sized and positioned for
-// population, and handing them a live world is an adapter rather than a call.
-// Until that exists the counter saturates at 15 and the sapling stays a
-// sapling, which is visibly wrong and deliberately not hidden.
+// The metadata counts up to 15 on a one-in-five roll in light 9 or more. On the
+// roll after that the cell is cleared (`setBlock`, no notification), a
+// `WorldGenTrees` is made, replaced by a `WorldGenBigTree` on `nextInt(10) == 0`,
+// and run at the sapling's own cell with the tick's Random; if it declines the
+// sapling is put back. The put-back is `setBlock(x, y, z, id)` -- and so is
+// the clear -- so what happens to the metadata is `TickWorld::setBlockRaw`'s.
 void saplingTick(TickWorld& world, i32 x, int y, i32 z, BlockId self, JavaRandom& rand)
 {
     checkPlantChange(world, x, y, z, self);
@@ -583,7 +584,14 @@ void saplingTick(TickWorld& world, i32 x, int y, i32 z, BlockId self, JavaRandom
     if (rand.nextInt(5) != 0) return;
 
     const u8 age = world.dataAt(x, y, z);
-    if (age < 15) world.setDataRaw(x, y, z, u8(age + 1));
+    if (age < 15) {
+        world.setDataRaw(x, y, z, u8(age + 1));
+        return;
+    }
+
+    // The roll is won. If the tree's ground is not there yet the sapling waits
+    // for it rather than being cut off at the edge of what is loaded.
+    if (!growSapling(world, x, y, z, self, rand)) world.addGrowthWait(x, y, z);
 }
 
 // `BlockCrops`'s method -- BlockCrops.updateTick.
@@ -777,6 +785,9 @@ u8 attachedPlacementMetadata(const TickWorld& world, BlockId placed, i32 x, int 
     case TickBehaviour::Button: {
         // 1 to 4 hang on the -x, +x, -z and +z walls; 5, and a floor lever's
         // other roll 6, stand on the block below.
+        const bool torchLike = behaviour == TickBehaviour::Torch
+                               || behaviour == TickBehaviour::RedstoneTorch;
+        const bool floorHeld = torchLike ? torchFloorHolds(world, x, y, z) : opaque(0, -1, 0);
         bool held = false;
         switch (orientation) {
         case 1: held = opaque(-1, 0, 0); break;
@@ -784,7 +795,7 @@ u8 attachedPlacementMetadata(const TickWorld& world, BlockId placed, i32 x, int 
         case 3: held = opaque(0, 0, -1); break;
         case 4: held = opaque(0, 0, 1); break;
         case 5:
-        case 6: held = opaque(0, -1, 0); break;
+        case 6: held = floorHeld; break;
         default: break;
         }
         if (held) {
@@ -802,7 +813,7 @@ u8 attachedPlacementMetadata(const TickWorld& world, BlockId placed, i32 x, int 
         if (opaque(1, 0, 0)) return u8(kept | 2);
         if (opaque(0, 0, -1)) return u8(kept | 3);
         if (opaque(0, 0, 1)) return u8(kept | 4);
-        if (behaviour != TickBehaviour::Button && opaque(0, -1, 0)) return u8(kept | 5);
+        if (behaviour != TickBehaviour::Button && floorHeld) return u8(kept | 5);
         return kept;
     }
     case TickBehaviour::Ladder: {
@@ -953,6 +964,12 @@ namespace {
 // and is measurable in a running client. Ours does the same.
 void slabPlaced(TickWorld& world, i32 x, int y, i32 z)
 {
+    // The Extra Setting merges two slabs in one cell at placement time, so the
+    // look-down merge would collapse a slab standing on a bottom slab -- which
+    // is two half-blocks with a gap between them, not a double slab.
+    if (world.improvedSlabPlacement()) {
+        return;
+    }
     if (y <= 0) {
         return;
     }
@@ -1290,8 +1307,7 @@ bool blockActivated(TickWorld& world, i32 x, int y, i32 z)
     case TickBehaviour::Chest:
         return chestActivated(world, x, y, z);
     case TickBehaviour::Workbench:
-        // a method of another original class -- opening the workbench screen and reporting
-        // the click as used
+        // `BlockWorkbench.blockActivated` -- `player.displayWorkbenchGUI(); return true;`
         world.openContainer(TickWorld::ContainerKind::Workbench, x, y, z);
         return true;
     case TickBehaviour::Furnace:
@@ -1392,14 +1408,60 @@ void chestRemoved(TickWorld& world, i32 x, int y, i32 z)
 
 }  // namespace
 
+bool growSapling(TickWorld& world, i32 x, int y, i32 z, BlockId self, JavaRandom& rand)
+{
+    // **Peek at the draw that picks the tree, so the footprint is known before
+    // anything is spent.** The jar generates a missing chunk on the spot; here
+    // generation is asynchronous, so a tree that would cross into ground that
+    // is not resident asks for it and waits. A big tree reaches 16 blocks, an
+    // ordinary one 2 plus the canopy.
+    JavaRandom peek = rand;
+    const bool big = peek.nextInt(10) == 0;
+    const int reach = big ? 16 : 3;
+    if (!world.chunksExist(x - reach, 0, z - reach, x + reach, 127, z + reach) &&
+        world.demandColumns(x >> 4, z >> 4, 1)) {
+        return false;
+    }
+
+    // `BlockSapling.updateTick`: the cell is cleared (`setBlock`, no
+    // notification), a `WorldGenTrees` is made, replaced by a `WorldGenBigTree`
+    // on `nextInt(10) == 0`, and run at the sapling's own cell with the tick's
+    // Random; if it declines the sapling is put back.
+    world.setBlockRaw(x, y, z, kAir);
+    rand.nextInt(10);
+    if (!mcver::growTreeInWorld(world, rand, x, y, z, big)) {
+        world.setBlockRaw(x, y, z, self);
+    }
+    return true;
+}
+
 void blockRemoved(TickWorld& world, i32 x, int y, i32 z, BlockId old)
 {
     switch (block::def(old).tick) {
+    case TickBehaviour::Ice: {
+        // `BlockIce.onBlockRemoval`: ice that goes leaves flowing water behind
+        // when what is under it is solid or liquid, and nothing over a void or
+        // a plant. `Material.blocksMovement` and `isSolid` agree for every
+        // material in this version, so the `solid` column answers for both.
+        const BlockId below = y > 0 ? world.blockAt(x, y - 1, z) : kAir;
+        if (block::def(below).solid || isLiquid(below)) {
+            world.setBlockWithNotify(x, y, z, id(mcver::Block::FlowingWater));
+        }
+        break;
+    }
     case TickBehaviour::RedstoneWire:
         wireRemoved(world, x, y, z, old);
         break;
     case TickBehaviour::RedstoneTorch:
         redstoneTorchRemoved(world, x, y, z, old);
+        break;
+    case TickBehaviour::Lever:
+    case TickBehaviour::Button:
+        switchRemoved(world, x, y, z, old);
+        break;
+    case TickBehaviour::PressurePlateAll:
+    case TickBehaviour::PressurePlateMobs:
+        plateRemoved(world, x, y, z, old);
         break;
     case TickBehaviour::Sponge:
         spongeRemoved(world, x, y, z);
@@ -1462,6 +1524,7 @@ void neighbourChanged(TickWorld& world, i32 x, int y, i32 z, BlockId fromId)
         checkPlantChange(world, x, y, z, self);
         break;
     case TickBehaviour::Leaves:
+        g_leafBudget = 0;
         leafPass(world, x, y, z, self);
         break;
     case TickBehaviour::Torch:

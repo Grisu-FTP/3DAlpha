@@ -7,6 +7,7 @@
 #include "platform/ctr/hud.hpp"
 #include "platform/ctr/overlay.hpp"
 #include "platform/ctr/renderer.hpp"
+#include "platform/ctr/splash_defaults.hpp"
 
 #include "core/audio/vorbis_stream.hpp"
 #include "core/gui/settings_list.hpp"
@@ -15,7 +16,13 @@
 #include "core/settings/world_settings.hpp"
 #include "core/texture/background.hpp"
 #include "core/texture/jar_import.hpp"
-#include "core/util/about.hpp"
+#include "core/texture/splash_text.hpp"
+#include "core/texture/cloud_image.hpp"
+#include "core/texture/shadow_image.hpp"
+#include "core/texture/snow_image.hpp"
+#include "core/texture/vignette_image.hpp"
+#include "platform/port/about.hpp"
+#include "core/util/game_version.hpp"
 #include "core/util/java_random.hpp"
 #include "core/util/seed_text.hpp"
 #include "core/world/any_storage.hpp"
@@ -30,6 +37,7 @@
 
 #include <3ds.h>
 
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -297,6 +305,10 @@ enum OptionsRow {
     kOptControls,
     kOptPack,
     kOptSkin,
+    // **The Graphics page**: view bobbing, shadows, clouds, the vignette and the
+    // version line. A screen of its own so the toggles a1.1.2 kept under "Fancy
+    // graphics" are one row here. See `Screen::Graphics`.
+    kOptGraphics,
     kOptAudio,
     kOptMusic,
     kOptSound,
@@ -319,7 +331,20 @@ enum OptionsRow {
     kOptBack,
     kOptCount,
 };
-constexpr u8 kOptionsGroups[kOptCount] = {0, 0, 0, 0, 0, 1, 1, 1, 2, 3, 4, 5};
+constexpr u8 kOptionsGroups[kOptCount] = {0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 3, 4, 5};
+
+// **The Graphics page's rows.** The four the Switch's page has, all on by
+// default as a1.1.2's fancy graphics are, then the version line, which is off.
+enum GraphicsRow {
+    kGfxBobbing = 0,
+    kGfxShadows,
+    kGfxClouds,
+    kGfxVignette,
+    kGfxVersion,
+    kGfxBack,
+    kGfxCount,
+};
+constexpr u8 kGraphicsGroups[kGfxCount] = {0, 0, 0, 0, 1, 2};
 
 // **The Profile screen's rows.** Server first, because nothing else on the
 // screen means anything until it points somewhere; then the two rows that are
@@ -395,13 +420,16 @@ enum ExtraRow {
     kExtraPanorama,
     kExtraBedrockFix,
     kExtraFencePlacement,
+    kExtraSlabPlacement,
+    kExtraBridging,
     kExtraBack,
     kExtraCount,
 };
-constexpr u8 kExtraRows[] = {kExtraSeed,       kExtraOreFix,         kExtraSecret,
-                             kExtraPack,       kExtraPanorama,       kExtraBedrockFix,
-                             kExtraFencePlacement, kExtraBack};
-constexpr u8 kExtraGroups[] = {0, 0, 0, 1, 1, 2, 3, 4};
+constexpr u8 kExtraRows[] = {kExtraSeed,           kExtraOreFix,        kExtraSecret,
+                             kExtraPack,           kExtraPanorama,      kExtraBedrockFix,
+                             kExtraFencePlacement, kExtraSlabPlacement, kExtraBridging,
+                             kExtraBack};
+constexpr u8 kExtraGroups[] = {0, 0, 0, 1, 1, 2, 3, 3, 3, 4};
 
 // **The same screen reached from Create World**, where three of the rows have
 // nothing to act on: the seed and the secret roll are level.dat values and
@@ -409,9 +437,10 @@ constexpr u8 kExtraGroups[] = {0, 0, 0, 1, 1, 2, 3, 4};
 // and the panorama is a picture taken of ground that has not been generated.
 // What is left is the four choices that are about the world rather than about
 // the file, in the order they were asked for.
-constexpr u8 kExtraRowsNew[] = {kExtraPack, kExtraOreFix, kExtraBedrockFix,
-                                kExtraFencePlacement, kExtraBack};
-constexpr u8 kExtraGroupsNew[] = {0, 1, 1, 2, 3};
+constexpr u8 kExtraRowsNew[] = {kExtraPack,           kExtraOreFix,        kExtraBedrockFix,
+                                kExtraFencePlacement, kExtraSlabPlacement, kExtraBridging,
+                                kExtraBack};
+constexpr u8 kExtraGroupsNew[] = {0, 1, 1, 2, 2, 2, 3};
 
 // **The Create World screen's rows.** What a world is called and what it is
 // generated from first, then how it is played, then the three things that are
@@ -532,12 +561,25 @@ const char* optionsTitle(int row)
     case kOptControls: return "Controls";
     case kOptPack:     return "Texture Pack";
     case kOptSkin:     return "Skin";
+    case kOptGraphics: return "Graphics";
     case kOptAudio:    return "Audio";
     case kOptMusic:    return "Music";
     case kOptSound:    return "Sound";
     case kOptAutosave: return "Autosave";
     case kOptProfile:  return "Profile";
     case kOptInfo:     return "About 3DAlpha";
+    default:           return "Back";
+    }
+}
+
+const char* graphicsTitle(int row)
+{
+    switch (row) {
+    case kGfxBobbing:  return "View Bobbing";
+    case kGfxShadows:  return "Entity Shadows";
+    case kGfxClouds:   return "Clouds";
+    case kGfxVignette: return "Vignette";
+    case kGfxVersion:  return "Version Text";
     default:           return "Back";
     }
 }
@@ -582,6 +624,8 @@ const char* extraSettingsTitle(int row)
     case kExtraPanorama:    return "Move Panorama";
     case kExtraBedrockFix:  return "Fix Bedrock Hole Bug";
     case kExtraFencePlacement: return "Improved Fence Placement";
+    case kExtraSlabPlacement: return "Improved Slab Placement";
+    case kExtraBridging:    return "Bedrock-Style Bridging";
     default:                return "Back";
     }
 }
@@ -1004,7 +1048,17 @@ void Menu::loadPackArt(bool force)
         // when the pack changes and never in a frame.
         texture::buildParticleSheet(fs_, path, &particleSheet_);
         texture::buildWaterOverlay(fs_, path, &waterOverlay_);
+        texture::buildVignette(fs_, path, &vignette_);
+        texture::buildShadowSheet(fs_, path, &shadowSheet_);
+        texture::buildCloudSheet(fs_, path, &cloudSheet_);
+        texture::buildSnowSheet(fs_, path, &snowSheet_);
         texture::buildBackground(fs_, path, atlas_, &backgroundTile_);
+        // The platform's list only stands in when the pack brought none.
+        texture::loadPackSplashes(fs_, path, &splashes_);
+        if (splashes_.empty()) {
+            defaultSplashes(&splashes_);
+        }
+        pickSplash();
         artPackName_ = packName_;
         artLoaded_ = true;
         decoded = true;
@@ -1134,6 +1188,11 @@ void Menu::loadSettings()
     privacyCursor_ = int(saved.onlinePrivacy);
     autosaveSeconds_ = saved.autosaveSeconds;
     chunkCacheMB_ = saved.chunkCacheMB;
+    graphics_.viewBobbing = saved.viewBobbing;
+    graphics_.entityShadows = saved.entityShadows;
+    graphics_.clouds = saved.clouds;
+    graphics_.vignette = saved.vignette;
+    graphics_.showVersion = saved.showVersion;
 
     // -1 is "not chosen yet"; the menu fills in a1.1.2's own default of 1.0F
     // rather than the settings file inventing a number. Anything else is
@@ -1176,6 +1235,11 @@ void Menu::saveSettings()
     current.skin = skinKey_;
     current.autosaveSeconds = autosaveSeconds_;
     current.chunkCacheMB = chunkCacheMB_;
+    current.viewBobbing = graphics_.viewBobbing;
+    current.entityShadows = graphics_.entityShadows;
+    current.clouds = graphics_.clouds;
+    current.vignette = graphics_.vignette;
+    current.showVersion = graphics_.showVersion;
     current.audio = audioEnabled_ ? 1 : 0;
     current.musicVolume = musicVolume_;
     current.soundVolume = soundVolume_;
@@ -1220,6 +1284,9 @@ void Menu::setScreen(Screen screen)
     // nothing using it. See `releaseLocalWireless`.
     if (screen == Screen::Title) {
         releaseLocalWireless();
+        if (screen_ != Screen::Title) {
+            pickSplash();
+        }
     }
     screen_ = screen;
     consoleDirty_ = true;
@@ -1369,6 +1436,49 @@ void Menu::paintSettingInfo(const char* title, RowKind kind)
 
     // The paint is finished: one copy puts all of it on the glass.
     bottom::flush();
+}
+
+void Menu::buildGraphicsInfo(int row)
+{
+    std::string& out = infoBody_;
+    out.clear();
+    switch (row) {
+    case kGfxBobbing:
+        appendf(&out, "%s.\n", graphics_.viewBobbing ? "On" : "Off");
+        appendf(&out, "§7The view sways as you walk and dips as\n");
+        appendf(&out, "§7you fall, as a1.1.2's does. Never in\n");
+        appendf(&out, "§7third person.");
+        break;
+    case kGfxShadows:
+        appendf(&out, "%s.\n", graphics_.entityShadows ? "On" : "Off");
+        appendf(&out, "§7A soft round shadow under mobs, items,\n");
+        appendf(&out, "§7carts and players, on the blocks below\n");
+        appendf(&out, "§7them. Off saves a little drawing time\n");
+        appendf(&out, "§7in a crowd.");
+        break;
+    case kGfxClouds:
+        appendf(&out, "%s.\n", graphics_.clouds ? "On" : "Off");
+        appendf(&out, "§7a1.1.2's fancy clouds from the pack's\n");
+        appendf(&out, "§7environment/clouds.png, drifting west\n");
+        appendf(&out, "§7at the height of the sky.");
+        break;
+    case kGfxVignette:
+        appendf(&out, "%s.\n", graphics_.vignette ? "On" : "Off");
+        appendf(&out, "§7The screen's edges darken where it is\n");
+        appendf(&out, "§7bright around you, from the pack's\n");
+        appendf(&out, "§7misc/vignette.png. A pack without one\n");
+        appendf(&out, "§7draws none.");
+        break;
+    case kGfxVersion:
+        appendf(&out, "%s.\n", graphics_.showVersion ? "On" : "Off");
+        appendf(&out, "§7The game's version in the top left of\n");
+        appendf(&out, "§7the screen while you play, the way\n");
+        appendf(&out, "§7a1.1.2 draws it.");
+        break;
+    default:
+        appendf(&out, "Return to Options.");
+        break;
+    }
 }
 
 void Menu::buildOptionsInfo(int row)
@@ -1665,11 +1775,18 @@ void Menu::printConsoleHelp()
         buildOptionsInfo(optionsCursor_);
         const RowKind kind = optionsCursor_ == kOptInfo ? RowKind::Info
                              : optionsCursor_ == kOptPack || optionsCursor_ == kOptSkin ||
+                                             optionsCursor_ == kOptGraphics ||
                                              optionsCursor_ == kOptProfile ||
                                              optionsCursor_ == kOptBack
                                  ? RowKind::Action
                                  : RowKind::Value;
         paintSettingInfo(optionsTitle(optionsCursor_), kind);
+        return;
+    }
+    if (screen_ == Screen::Graphics) {
+        buildGraphicsInfo(graphicsCursor_);
+        paintSettingInfo(graphicsTitle(graphicsCursor_),
+                         graphicsCursor_ == kGfxBack ? RowKind::Action : RowKind::Value);
         return;
     }
     if (screen_ == Screen::Profile) {
@@ -1908,6 +2025,7 @@ void Menu::printConsoleHelp()
         std::printf("version's.\n");
         break;
     case Screen::Options:
+    case Screen::Graphics:
     case Screen::Profile:
         break;  // painted above, not printed
     case Screen::OnlinePrivacy:
@@ -2056,6 +2174,9 @@ MenuChoice Menu::run()
             break;
         case Screen::Options:
             handleOptions(down);
+            break;
+        case Screen::Graphics:
+            handleGraphics(down);
             break;
         case Screen::ConfirmDelete:
             handleConfirmDelete(down);
@@ -2244,6 +2365,9 @@ bool Menu::stepPause(u32 down)
     case Screen::Options:
         handleOptions(down);
         break;
+    case Screen::Graphics:
+        handleGraphics(down);
+        break;
     case Screen::TexturePacks:
         handleTexturePacks(down);
         break;
@@ -2281,6 +2405,8 @@ PauseChoice Menu::endPause()
     pauseChoice_.gamemode = worldSettings_.gamemode;
     pauseChoice_.difficulty = worldSettings_.difficulty;
     pauseChoice_.improvedFencePlacement = worldSettings_.improvedFencePlacement;
+    pauseChoice_.improvedSlabPlacement = worldSettings_.improvedSlabPlacement;
+    pauseChoice_.bedrockBridging = worldSettings_.bedrockBridging;
     // Back to where the main menu was standing when this world was opened, so
     // Exit World returns to the world list rather than to the pause menu.
     setScreen(resumeScreen_);
@@ -2631,6 +2757,43 @@ void Menu::turnInfoPage(u32 down, bool arrowsTurn)
 // row is the exception -- ndsp is a process-scoped service and bringing it up
 // or down under a playing track is not worth the complication, so it takes
 // effect on the next launch and its explanation says so.
+void Menu::handleGraphics(u32 down)
+{
+    const int before = graphicsCursor_;
+    graphicsCursor_ = step(down, graphicsCursor_, kGfxCount);
+    graphicsScroll_ = gui::listScrollFor(kGraphicsGroups, kGfxCount, graphicsCursor_,
+                                         graphicsScroll_, settingsGeometry(kOptionsTop));
+    if (graphicsCursor_ != before) {
+        infoPage_ = 0;
+    }
+    if (down != 0) {
+        consoleDirty_ = true;
+    }
+
+    bool* flag = graphicsCursor_ == kGfxBobbing    ? &graphics_.viewBobbing
+                 : graphicsCursor_ == kGfxShadows  ? &graphics_.entityShadows
+                 : graphicsCursor_ == kGfxClouds   ? &graphics_.clouds
+                 : graphicsCursor_ == kGfxVignette ? &graphics_.vignette
+                 : graphicsCursor_ == kGfxVersion  ? &graphics_.showVersion
+                                                   : nullptr;
+    if (flag != nullptr && (down & (kLeft | kRight | KEY_A)) != 0) {
+        *flag = !*flag;
+        playClick();
+        saveSettings();
+    }
+
+    if (graphicsCursor_ == before) {
+        turnInfoPage(down, graphicsCursor_ == kGfxBack);
+    }
+
+    if ((down & KEY_B) != 0 || ((down & KEY_A) != 0 && graphicsCursor_ == kGfxBack)) {
+        if ((down & KEY_A) != 0) {
+            playClick();
+        }
+        setScreen(Screen::Options);
+    }
+}
+
 void Menu::handleOptions(u32 down)
 {
     const int before = optionsCursor_;
@@ -2810,6 +2973,16 @@ void Menu::handleOptions(u32 down)
             return;
         }
         break;
+    case kOptGraphics:
+        if ((down & KEY_A) != 0) {
+            message_ = nullptr;
+            playClick();
+            graphicsCursor_ = 0;
+            graphicsScroll_ = 0;
+            setScreen(Screen::Graphics);
+            return;
+        }
+        break;
     default:
         break;
     }
@@ -2818,6 +2991,7 @@ void Menu::handleOptions(u32 down)
     // row the cursor has just left.
     if (optionsCursor_ == before) {
         const bool valueless = optionsCursor_ == kOptPack || optionsCursor_ == kOptSkin ||
+                               optionsCursor_ == kOptGraphics ||
                                optionsCursor_ == kOptProfile || optionsCursor_ == kOptInfo ||
                                optionsCursor_ == kOptBack;
         turnInfoPage(down, valueless);
@@ -3453,6 +3627,23 @@ void Menu::buildExtraSettingsInfo(int row)
         appendf(&out, "§7On lets a fence go anywhere a block can.\n");
         appendf(&out, "§7Fences already built are not changed.");
         break;
+    case kExtraSlabPlacement:
+        appendf(&out, "%s.\n", onOff(extraSettings().improvedSlabPlacement));
+        appendf(&out, "§7a1.1.2 always places a bottom half and\n");
+        appendf(&out, "§7stacks a slab only from on top.\n");
+        appendf(&out, "§7On places the half you aim at: the top\n");
+        appendf(&out, "§7under something or high on a side.\n");
+        appendf(&out, "§7A single slab fills to a double from\n");
+        appendf(&out, "§7either side.");
+        break;
+    case kExtraBridging:
+        appendf(&out, "%s.\n", onOff(extraSettings().bedrockBridging));
+        appendf(&out, "§7With a block in hand and the crosshair\n");
+        appendf(&out, "§7on nothing, R places beside the block\n");
+        appendf(&out, "§7you stand on, toward where you look,\n");
+        appendf(&out, "§7so you can build out over a gap.\n");
+        appendf(&out, "§7The outline shows where it will land.");
+        break;
     default:
         appendf(&out, extraForNewWorld_ ? "Return to Create World."
                                         : "Return to World Settings.");
@@ -3537,6 +3728,16 @@ void Menu::handleExtraSettings(u32 down)
         case kExtraFencePlacement:
             playClick();
             extraSettings().improvedFencePlacement = !extraSettings().improvedFencePlacement;
+            saveExtraSettings();
+            return;
+        case kExtraSlabPlacement:
+            playClick();
+            extraSettings().improvedSlabPlacement = !extraSettings().improvedSlabPlacement;
+            saveExtraSettings();
+            return;
+        case kExtraBridging:
+            playClick();
+            extraSettings().bedrockBridging = !extraSettings().bedrockBridging;
             saveExtraSettings();
             return;
         default:
@@ -3743,6 +3944,16 @@ void Menu::drawExtraSettings()
             view.name = "Fences:";
             view.value = extraSettings().improvedFencePlacement ? "Improved" : "a1.1.2";
             view.dimValue = !extraSettings().improvedFencePlacement;
+            break;
+        case kExtraSlabPlacement:
+            view.name = "Slabs:";
+            view.value = extraSettings().improvedSlabPlacement ? "Improved" : "a1.1.2";
+            view.dimValue = !extraSettings().improvedSlabPlacement;
+            break;
+        case kExtraBridging:
+            view.name = "Bridging:";
+            view.value = onOff(extraSettings().bedrockBridging);
+            view.dimValue = !extraSettings().bedrockBridging;
             break;
         default:
             view.name = "Back";
@@ -4874,6 +5085,9 @@ void Menu::drawScreen()
     case Screen::Options:
         drawOptions();
         break;
+    case Screen::Graphics:
+        drawGraphics();
+        break;
     case Screen::Profile:
         drawProfile();
         break;
@@ -4994,10 +5208,53 @@ void Menu::drawScrim()
     C2D_DrawRectangle(0.0f, 0.0f, 0.05f, kScreenWidth, kScreenHeight, top, top, bottom, bottom);
 }
 
+void Menu::pickSplash()
+{
+    splash_.clear();
+    if (!splashes_.empty()) {
+        JavaRandom random(clockSeed());
+        splash_ = splashes_[usize(random.nextInt(i32(splashes_.size())))];
+    }
+}
+
+// a1.1.2's `GuiMainMenu`: at the logo's lower right, turned -20 degrees, in
+// yellow with its shadow, pulsing once a second between 1.7 and 1.8 times a
+// size that fits the string into 100 + 32 GUI pixels -- a GUI pixel being a
+// screen pixel here (see `fontScale`). citro2d's view matrix applies to every
+// draw after it, so the turn and the scale are the label's own.
+void Menu::drawSplash(float logoRight, float logoBottom)
+{
+    if (splash_.empty()) {
+        return;
+    }
+    const int width = font_.ready() ? font_.measure(splash_) : int(splash_.size()) * 6;
+    const float t = float(osGetTime() % 1000) / 1000.0f * 6.2831853f;
+    float f = 1.8f - std::fabs(std::sin(t) * 0.1f);
+    f = f * 100.0f / float(width + 32);
+
+    C3D_Mtx saved;
+    C2D_ViewSave(&saved);
+    C2D_ViewTranslate(logoRight - 16.0f, logoBottom + 6.0f);
+    C2D_ViewRotateDegrees(-20.0f);
+    C2D_ViewScale(f, f);
+    drawLabelCentered(splash_.c_str(), 0.0f, 0.0f, 0.5f, C2D_Color32(0xFF, 0xFF, 0x00, 0xFF),
+                      true);
+    C2D_ViewRestore(&saved);
+}
+
 void Menu::drawTitle()
 {
     drawLabelCentered("3DAlpha", kScreenWidth * 0.5f, 36.0f, 1.4f, kInk, true);
-    drawLabelCentered(mcver::kDisplay, kScreenWidth * 0.5f, 72.0f, 0.5f, kInkDim, true);
+    // **Top left, where a1.1.2 puts it**: under the logo, the splash's lower
+    // left end could cover it.
+    drawLabel(mcver::kDisplay, 2.0f, 2.0f, 0.5f, kInkDim, 0, true);
+    {
+        const int pixels = fontScale(1.4f);
+        const float logoHalf = font_.ready() ? float(font_.measure("3DAlpha") * pixels) * 0.5f
+                                             : 60.0f;
+        drawSplash(kScreenWidth * 0.5f + logoHalf,
+                   36.0f + float(texture::kFontCellPixels * pixels) * 0.5f);
+    }
 
     const float x = (kScreenWidth - kButtonWidth) * 0.5f;
     const char* labels[] = {"Singleplayer", "Multiplayer", "Options", "Quit"};
@@ -5154,6 +5411,59 @@ void Menu::drawConfirmConvert()
                false, true);
 }
 
+namespace {
+
+// -1 for something saved by an older version than this build, 1 for a newer
+// one, 0 for the same version or no record at all (nothing worth a dot).
+int versionMarkFor(const std::string& recorded)
+{
+    const int order = compareToGameVersion(recorded);
+    return order == kVersionUnknown ? 0 : order;
+}
+
+constexpr float kDotSize = 8.0f;
+constexpr float kDotGap = 6.0f;  // between the dot and whatever is left of it
+
+// **A version dot**, the Switch port's: 8x8 screen pixels with a dark outline,
+// a flat body, a light cluster top-left and a shade along the bottom-right, the
+// way the game shades its dyes and redstone. Red is older, green is newer.
+void drawVersionDot(float x, float y, int mark)
+{
+    // O outline, H highlight, B body, D shade.
+    static const char* const kShape[8] = {
+        "..OOOO..",
+        ".OHHBBO.",
+        "OHHBBBBO",
+        "OHBBBBDO",
+        "OBBBBBDO",
+        "OBBBBDDO",
+        ".ODDDDO.",
+        "..OOOO..",
+    };
+    const bool red = mark < 0;
+    const u32 body = red ? C2D_Color32(0xC8, 0x28, 0x28, 0xFF) : C2D_Color32(0x38, 0xB0, 0x38, 0xFF);
+    const u32 light = red ? C2D_Color32(0xFF, 0x7A, 0x7A, 0xFF) : C2D_Color32(0x8C, 0xF0, 0x8C, 0xFF);
+    const u32 shade = red ? C2D_Color32(0x7A, 0x12, 0x12, 0xFF) : C2D_Color32(0x16, 0x60, 0x16, 0xFF);
+    const u32 outline = C2D_Color32(0x14, 0x14, 0x14, 0xFF);
+    for (int row = 0; row < 8; ++row) {
+        for (int col = 0; col < 8; ++col) {
+            u32 colour = 0;
+            switch (kShape[row][col]) {
+            case 'O': colour = outline; break;
+            case 'H': colour = light; break;
+            case 'B': colour = body; break;
+            case 'D': colour = shade; break;
+            default: break;
+            }
+            if (colour != 0) {
+                C2D_DrawRectSolid(x + float(col), y + float(row), 0.4f, 1.0f, 1.0f, colour);
+            }
+        }
+    }
+}
+
+}  // namespace
+
 void Menu::drawWorlds()
 {
     drawLabelCentered(pickingHost_ ? "Host a World" : "Select World", kScreenWidth * 0.5f,
@@ -5192,12 +5502,20 @@ void Menu::drawWorlds()
         char when[64];
         formatWhen(entry.lastPlayed, when, sizeof(when));
 
-        // The date's column is fixed, and the name gets whatever is left.
+        // The date's column is fixed, and the name gets whatever is left. **The
+        // version dot takes the right end** when the world was last saved by a
+        // version other than this build; the date moves left of it.
+        const int mark = versionMarkFor(entry.savedIn);
+        const float markRoom = mark != 0 ? kDotSize + kDotGap : 0.0f;
         constexpr float kWhenWidth = 100.0f;
         drawLabelClipped(entry.name.c_str(), rect.x + 10.0f, rect.y + 3.0f, 0.55f, kInk,
-                         rect.w - 20.0f - kWhenWidth);
-        drawLabel(when, rect.x + rect.w - 10.0f, rect.y + 6.0f, 0.4f, kInkDim, C2D_AlignRight,
-                  true);
+                         rect.w - 20.0f - kWhenWidth - markRoom);
+        drawLabel(when, rect.x + rect.w - 10.0f - markRoom, rect.y + 6.0f, 0.4f, kInkDim,
+                  C2D_AlignRight, true);
+        if (mark != 0) {
+            drawVersionDot(rect.x + rect.w - 10.0f - kDotSize,
+                           rect.y + (rect.h - kDotSize) * 0.5f, mark);
+        }
     }
 
     drawListChrome(rows, worldScroll_);
@@ -5295,6 +5613,7 @@ void Menu::drawOptions()
     rows[kOptControls] = {"Controls:", settings::controlSchemeLabel(controlScheme_), false};
     rows[kOptPack] = {"Texture Pack:", packLabel(), false};
     rows[kOptSkin] = {"Skin:", skinLabel(), false};
+    rows[kOptGraphics] = {"Graphics", nullptr, false};
     rows[kOptAudio] = {"Audio:", audioEnabled_ ? "On" : "Off", !audioEnabled_};
     rows[kOptMusic] = {"Music:", music, false};
     rows[kOptSound] = {"Sound:", effects, false};
@@ -5304,6 +5623,23 @@ void Menu::drawOptions()
     rows[kOptBack] = {"Back", nullptr, false};
 
     drawSettingsRows(rows, kOptionsGroups, kOptCount, optionsCursor_, optionsScroll_,
+                     kOptionsTop);
+}
+
+void Menu::drawGraphics()
+{
+    drawLabelCentered("Graphics", kScreenWidth * 0.5f, 16.0f, 0.8f, kInk, true);
+    const auto onOffRow = [](const char* name, bool on) {
+        return SettingRowView{name, on ? "ON" : "OFF", !on};
+    };
+    SettingRowView rows[kGfxCount];
+    rows[kGfxBobbing] = onOffRow("View bobbing:", graphics_.viewBobbing);
+    rows[kGfxShadows] = onOffRow("Entity shadows:", graphics_.entityShadows);
+    rows[kGfxClouds] = onOffRow("Clouds:", graphics_.clouds);
+    rows[kGfxVignette] = onOffRow("Vignette:", graphics_.vignette);
+    rows[kGfxVersion] = onOffRow("Version text:", graphics_.showVersion);
+    rows[kGfxBack] = {"Back", nullptr, false};
+    drawSettingsRows(rows, kGraphicsGroups, kGfxCount, graphicsCursor_, graphicsScroll_,
                      kOptionsTop);
 }
 
@@ -5521,11 +5857,19 @@ void Menu::drawTexturePacks()
                           texture::kA112FileCount);
         }
 
+        // The same dot as a world row's, for the jar the pack was extracted
+        // from. A pack not made by the importer has no record and no dot.
+        const int mark = pack.builtIn ? 0 : versionMarkFor(pack.gameVersion);
+        const float markRoom = mark != 0 ? kDotSize + kDotGap : 0.0f;
         constexpr float kDetailWidth = 84.0f;
         drawLabelClipped(pack.builtIn ? "Dev Art" : pack.name.c_str(), rect.x + 22.0f,
-                         rect.y + 3.0f, 0.55f, kInk, rect.w - 32.0f - kDetailWidth);
-        drawLabel(detail, rect.x + rect.w - 10.0f, rect.y + 6.0f, 0.4f, kInkDim,
+                         rect.y + 3.0f, 0.55f, kInk, rect.w - 32.0f - kDetailWidth - markRoom);
+        drawLabel(detail, rect.x + rect.w - 10.0f - markRoom, rect.y + 6.0f, 0.4f, kInkDim,
                   C2D_AlignRight, true);
+        if (mark != 0) {
+            drawVersionDot(rect.x + rect.w - 10.0f - kDotSize,
+                           rect.y + (rect.h - kDotSize) * 0.5f, mark);
+        }
     }
 }
 

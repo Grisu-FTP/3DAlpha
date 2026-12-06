@@ -132,6 +132,26 @@ struct AtlasImage {
     bool hasIcons() const { return iconsRgba.size() == usize(256) * 256 * 4; }
 };
 
+// **One 16 x 16 tile of RGBA into a decoded 256 x 256 sheet**, at `tile`.
+//
+// The terrain atlas and `gui/items.png` are the same grid of the same tiles --
+// they have to be, because the mesher's UV convention does not know which sheet
+// it is sampling -- so this serves both, and so does the tile index. It is what
+// `applyAnimatedTiles` stamps a settled flame in with, and what every software
+// reader of a sheet patches an animated tile with: the GUI's own copies of the
+// items sheet, whose icons are rasterised on the CPU and cannot sample the
+// GPU's. `texels` is 1,024 bytes, R,G,B,A in memory order and top row first.
+//
+// Out of range does nothing. `sheetRgba` is assumed to be `kAtlasBytes`; a
+// caller holding a vector should say so with `size()` before calling.
+void blitTile(u8* sheetRgba, int tile, const u8* texels);
+
+// **The inverse**: the 16 x 16 of `tile` out of a decoded sheet into `texels`,
+// 1,024 bytes. What seeds `CompassTexture::setBase` -- the needle is drawn over
+// the pack's own compass face, so the face has to be read back out of whatever
+// pack was loaded. Out of range leaves `texels` untouched.
+void readTile(const u8* sheetRgba, int tile, u8* texels);
+
 // Rescales a square source into an `edge` x `edge` RGBA buffer.
 //
 // Larger sources are area-averaged over the covering source rectangle.

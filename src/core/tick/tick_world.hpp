@@ -58,6 +58,12 @@ struct TickAccess {
     // put back -- see core/net/pending_edits.hpp.
     void (*beforeWrite)(void* ctx, i32 x, int y, i32 z, block::BlockId oldBlock,
                         u8 oldData) = nullptr;
+
+    // Asks for the columns within `radius` chunks of (chunkX, chunkZ) to be read
+    // or generated and held, because something is about to build across them (a
+    // sapling's tree). Asynchronous: the answer is that `column` stops returning
+    // null for them some frames later. Null when nothing can supply ground.
+    void (*demand)(void* ctx, i32 chunkX, i32 chunkZ, int radius) = nullptr;
 };
 
 // The six faces, in the order `World`'s method notifies them. The order is
@@ -109,8 +115,7 @@ public:
     // whether it may stay somewhere dark.
     bool canSeeSky(i32 x, int y, i32 z) const;
 
-    // `World`'s method -- the live is-opaque-cube method, the live method. What a
-    // torch
+    // `World.isBlockOpaqueCube` -- `Block.isOpaqueCube()`, the live method. What a torch
     // asks of the block it hangs on.
     bool opaqueAt(i32 x, int y, i32 z) const { return block::def(blockAt(x, y, z)).opaque; }
 
@@ -122,12 +127,25 @@ public:
 
     bool chunkResident(i32 chunkX, i32 chunkZ) const;
 
+    // Asks the access to make the columns around a chunk resident. False when it
+    // has no way to, in which case the caller carries on with what it has.
+    bool demandColumns(i32 chunkX, i32 chunkZ, int radius)
+    {
+        if (access_.demand == nullptr) return false;
+        access_.demand(access_.ctx, chunkX, chunkZ, radius);
+        return true;
+    }
+
+    // A sapling that has won its growth roll and is waiting for the ground its
+    // tree needs to be generated. Polled every ten ticks by `tick`.
+    void addGrowthWait(i32 x, int y, i32 z);
+
     // ---- entities ------------------------------------------------------
     //
     // **The one question block behaviour asks that is not about blocks.**
-    // `World`'s method and the by-class variant of that query
-    // build a
-    // list; the only caller in this version is a field of another original class, which does nothing with
+    // `World.getEntitiesWithinAABBExcludingEntity` and
+    // `World.getEntitiesWithinAABB` build a
+    // list; the only caller in this version is the pressure plate's, which does nothing with
     // it but ask whether it is empty -- so the seam is a predicate and not a
     // list, and nothing has to allocate to answer it.
     //
@@ -184,13 +202,11 @@ public:
     // passes null, because it cannot be in the list in the first place.
     //
     // **The same list has a second entry per neighbour**, and it is the
-    // mover's own answer rather than the neighbour's:
+    // mover's own answer rather than the neighbour's: asked of the mover about each
+    // neighbour, and added to the list when it overlaps the box.
     //
-    //     AABB c = entity.getCollisionBox(e);   // kh.b_(kh), on the MOVER
-    //     if (c != null && c.intersectsWith(box)) list.add(c);
-    //
-    // `Entity`'s field is null, so for a player, a mob, an item or a falling block this
-    // branch adds nothing at all. `EntityBoat`'s method and `EntityMinecart`'s method are both
+    // `Entity.getCollisionBox` is null, so for a player, a mob, an item or a falling block this
+    // branch adds nothing at all. `EntityBoat`'s and `EntityMinecart`'s overrides are both
     // `return e.boundingBox` -- unconditional, with no liveness or
     // can-be-collided-with test in front of them -- so **a moving boat or
     // minecart is stopped by every entity near it**, not only by the other
@@ -457,7 +473,7 @@ public:
     // window on the *host's* screen -- the player who was not clicking
     // anything. Held for the length of the one call that applies somebody
     // else's click, which is the only place that cannot want the screen. See
-    // `HostPlay::placeBlock`.
+    // `cafe::HostPlay::placeBlock`.
     //
     // The sink itself is left installed, so this cannot lose the host's own
     // next click by forgetting to put one back.
@@ -681,7 +697,24 @@ public:
     // `kChunkTickRadius`.
     void tick(const Centre* centres, int centreCount, int radius);
 
-    // a1.1.2's `World`'s method collects a 19x19 square of chunk coordinates around
+    // ---- the ambient cave sound ------------------------------------------
+    //
+    // `cn.getClosestPlayer(x, y, z, 8.0)` -- the one question the cave sound
+    // asks about a player, answered from a position the frame loop hands in
+    // before each `tick` (the tick does not own entities). `y` is the **eye**,
+    // because `posY` is the eye in a1.1.2, and `getDistance` reads it.
+    // Unset means nobody is near enough, so the sound never plays -- but every
+    // draw it would have made is still made, as with the other seams.
+    void setListener(double x, double y, double z)
+    {
+        listenerX_ = x;
+        listenerY_ = y;
+        listenerZ_ = z;
+        listenerSet_ = true;
+    }
+    void clearListener() { listenerSet_ = false; }
+
+    // a1.1.2's `World.updateBlocksAndPlayCaveSounds` collects a 19x19 square of chunk coordinates around
     // every player. Ours cannot exceed what the streamer holds, so the caller
     // passes the smaller of this and its load radius.
     static constexpr int kChunkTickRadius = 9;
@@ -710,6 +743,16 @@ public:
     void setImprovedFencePlacement(bool v) { improvedFencePlacement_ = v; }
     bool improvedFencePlacement() const { return improvedFencePlacement_; }
 
+    // The Extra Setting `improvedSlabPlacement`: top slabs (metadata bit 8) and
+    // merging into a double slab in one cell. Off is a1.1.2's `oi` behaviour.
+    void setImprovedSlabPlacement(bool v) { improvedSlabPlacement_ = v; }
+    bool improvedSlabPlacement() const { return improvedSlabPlacement_; }
+
+    // The Extra Setting `bedrockBridging` -- see core/settings/world_settings.hpp.
+    // The tick world only carries it for the click path, which asks it.
+    void setBedrockBridging(bool v) { bedrockBridging_ = v; }
+    bool bedrockBridging() const { return bedrockBridging_; }
+
     // The column cache holds a raw pointer into whatever owns the chunks, and
     // that owner may evict between ticks. Anything that moves or frees a
     // column must say so; `tick()` does it itself.
@@ -723,6 +766,15 @@ public:
 private:
     TickAccess access_;
     TickScheduler scheduler_;
+
+    struct GrowthWait {
+        i32 x;
+        int y;
+        i32 z;
+        int polls;
+    };
+    std::vector<GrowthWait> growthWaits_;
+    void runGrowthWaits();
     JavaRandom random_;
 
     // `World`'s field and `World`'s field: the update LCG and the constant it advances by. The
@@ -738,6 +790,14 @@ private:
 
     EntityQuery entityQuery_ = nullptr;
     void* entityQueryCtx_ = nullptr;
+
+    // `World`'s field -- soundCounter. Ticks until the next ambient cave sample is
+    // allowed; `rand.nextInt(12000)` at construction, 6000..17999 after a play.
+    i32 soundCounter_ = 0;
+    double listenerX_ = 0.0;
+    double listenerY_ = 0.0;
+    double listenerZ_ = 0.0;
+    bool listenerSet_ = false;
 
     SolidBoxQuery solidBoxQuery_ = nullptr;
     void* solidBoxQueryCtx_ = nullptr;
@@ -777,6 +837,8 @@ private:
     int skyDarken_ = 0;
     bool snowCovered_ = false;
     bool improvedFencePlacement_ = false;
+    bool improvedSlabPlacement_ = false;
+    bool bedrockBridging_ = false;
     bool wiresProvidePower_ = true;
 
     struct TorchToggle {
@@ -841,6 +903,7 @@ private:
     // `scheduleBlockUpdate` would refuse them.
     void runPendingAdds(world::ChunkColumn& column);
     void snowAndIce(world::ChunkColumn& column);
+    void ambientCave(world::ChunkColumn& column);
 
     // a method of another original class for every tile entity in the column that ticks -- the furnace;
     // the spawner has its own store. See core/tick/furnace.hpp.

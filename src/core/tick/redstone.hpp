@@ -66,8 +66,6 @@ void wireNeighbourChanged(TickWorld& world, i32 x, int y, i32 z, block::BlockId 
 // last way a1.1.2 lights TNT. The other three are a break, a fire and a blast;
 // this is the one that needed a subsystem, and the subsystem is here now.
 //
-// A block that can provide power but is itself being indirectly powered is broken as a player break would (metadata 0) and then removed with a neighbour notification.
-//
 // **The gate is the same one a door uses** -- only a block that can provide
 // power is worth re-reading the world for -- and it is why a block of TNT with
 // a wire running past it costs nothing until something on that wire changes.
@@ -114,7 +112,17 @@ void buttonTick(TickWorld& world, i32 x, int y, i32 z, block::BlockId self);
 // the thing it is attached to stops being an opaque cube.
 void switchNeighbourChanged(TickWorld& world, i32 x, int y, i32 z, block::BlockId self);
 
-// a method of another original class -- **setStateIfMobInteractsWithPlate**, and the whole of
+// `BlockLever`'s and `BlockButton`'s onBlockRemoval -- a switch that is on when it
+// goes tells the cell it hung from, so wire or a door on the far side of the
+// support block stops being powered. Reads its own metadata, which
+// `TickWorld::writeBlock` has not yet cleared.
+void switchRemoved(TickWorld& world, i32 x, int y, i32 z, block::BlockId self);
+
+// `BlockPressurePlate`'s onBlockRemoval -- a plate that is down (metadata above
+// zero) notifies its own cell and the one below it.
+void plateRemoved(TickWorld& world, i32 x, int y, i32 z, block::BlockId self);
+
+// **`BlockPressurePlate.setStateIfMobInteractsWithPlate`**, and the whole of
 // what a pressure plate does.
 //
 // It looks in a box an eighth of a block inset on the four sides and a quarter

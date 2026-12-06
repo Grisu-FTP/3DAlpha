@@ -46,6 +46,7 @@
 // where a literal seed is the point.
 
 #include "core/entity/item_entity.hpp"
+#include "core/entity/snowball.hpp"
 #include "core/item/item_def.hpp"
 #include "core/mesh/vertex.hpp"
 #include "core/render/draw_budget.hpp"
@@ -71,7 +72,9 @@ int itemCopies(int stackSize);
 //
 // An entity further from the origin than a 16-bit detail position can express
 // is **skipped rather than clamped**, exactly as a particle is: a clamped one
-// would be an item stuck to the edge of the world.
+// would be an item stuck to the edge of the world. With a `view` that carries
+// the eye, a stack is drawn to a1.1.2's 16 blocks and a snowball to its 64
+// (entity_view.hpp); one being picked up is a particle and goes anywhere.
 //
 // When the buffer cannot take every item in range, the **nearest** are drawn
 // (core/render/draw_budget.hpp). The two sheets' passes share one buffer, so
@@ -81,5 +84,17 @@ int buildItemEntities(const entity::ItemEntitySystem& system, float viewYawDegre
                       double originX, double originY, double originZ, float partial,
                       item::IconSheet sheet, mesh::DetailVertex* out, int max,
                       DrawCutoff* shared = nullptr, const EntityView* view = nullptr);
+
+// **Thrown snowballs**, as `RenderSnowball` draws them: the snowball's icon off
+// `gui/items.png`, half a block square, turned to face the camera, centred on
+// the entity -- and turned to face it in pitch as well as yaw, as `RenderSnowball` does
+// (`glRotatef(180 - playerViewY, 0, 1, 0)` then `glRotatef(-playerViewX, 1, 0, 0)`), so
+// the sprite is not edge-on from above or below. They ride the dropped items' buffer and sheet pass, so a
+// caller appends this after `buildItemEntities(.., IconSheet::Items, ..)` and
+// counts it with that span. Returns the vertices written.
+int buildSnowballs(const entity::SnowballSystem& system, float viewYawDegrees,
+                   float viewPitchDegrees, double originX, double originY, double originZ,
+                   float partial, mesh::DetailVertex* out, int max,
+                   const EntityView* view = nullptr);
 
 }  // namespace mc::render

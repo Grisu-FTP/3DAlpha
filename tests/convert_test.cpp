@@ -3,11 +3,14 @@
 #include "core/io/posix_file_system.hpp"
 #include "core/io/volume_info.hpp"
 #include "core/settings/world_settings.hpp"
+#include "core/util/compress.hpp"
 #include "core/world/any_storage.hpp"
 #include "core/world/format/converter.hpp"
 #include "core/world/format/manifest.hpp"
 #include "core/world/world_format.hpp"
 #include "core/world/world_list.hpp"
+
+#include "version_slots.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -191,6 +194,12 @@ TEST(a_world_survives_a_round_trip_through_the_packed_format)
     Snapshot got = after;
     expected.erase("session.lock");
     got.erase("session.lock");
+    // Packing records the version a real world cannot name (see
+    // packing_a_real_world_records_unknown_versions), so level.dat is the one
+    // file whose bytes legitimately change.
+    expected.erase("level.dat");
+    CHECK(got.find("level.dat") != got.end());
+    got.erase("level.dat");
 
     CHECK_EQ(got.size(), expected.size());
     for (const auto& entry : expected) {
@@ -204,6 +213,39 @@ TEST(a_world_survives_a_round_trip_through_the_packed_format)
     for (const auto& entry : got) {
         CHECK(expected.find(entry.first) != expected.end());
     }
+}
+
+TEST(packing_a_real_world_records_unknown_versions)
+{
+    TempDir temp;
+    io::PosixFileSystem fs;
+    const std::string world = temp.at("World1");
+    buildFolderWorld(fs, world);
+
+    // buildFolderWorld makes the world with this build, which dates it. Strip
+    // the records to get what a real a1.1.2 save looks like.
+    {
+        LevelData real;
+        AnyStorage reader(fs);
+        CHECK(reader.readLevel(world, &real));
+        real.createdIn.clear();
+        real.savedIn.clear();
+        std::vector<u8> nbt;
+        std::vector<u8> gz;
+        CHECK(mcver::LevelCodec::encode(real, &nbt));
+        CHECK(zip::compress(nbt, gz, mcver::LevelCodec::kWrapper));
+        CHECK(fs.writeFileAtomic((world + "/level.dat").c_str(),
+                                 ConstByteSpan(gz.data(), gz.size())));
+    }
+
+    ConvertOptions options;
+    CHECK(convertWorld(fs, world, WorldFormat::Packed, options) == ConvertResult::Ok);
+
+    LevelData level;
+    AnyStorage probe(fs);
+    CHECK(probe.readLevel(world, &level));
+    CHECK(level.createdIn == "???");
+    CHECK(level.savedIn == "???");
 }
 
 TEST(a_packed_world_still_plays_every_chunk_it_was_given)

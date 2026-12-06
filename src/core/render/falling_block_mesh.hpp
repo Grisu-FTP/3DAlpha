@@ -48,7 +48,8 @@ inline constexpr int kFallingBlockMaxVertices =
 //
 // An entity further from the origin than a 16-bit detail position can express
 // is **skipped rather than clamped**, exactly as an item and a particle are: a
-// clamped one would be a block stuck to the edge of the world.
+// clamped one would be a block stuck to the edge of the world. With a `view`
+// that carries the eye it is drawn to a1.1.2's 62.7 blocks (entity_view.hpp).
 int buildFallingBlocks(const entity::FallingBlockSystem& system, double originX,
                        double originY, double originZ, float partial,
                        mesh::DetailVertex* out, int max,

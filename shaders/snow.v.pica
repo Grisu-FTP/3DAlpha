@@ -1,0 +1,36 @@
+; Falling snow: core/render/snow_mesh's crossed quads round the eye, in detail
+; units about the eye's block as a section's are about its corner. The Switch
+; port's snow.vert on the PICA. It differs from detail.v.pica in two ways the
+; mesh needs: the UVs are 1/4096 of the texture, so the scroll can run four
+; textures either way, and the colour's fourth byte is the fade's alpha rather
+; than a light level. No fog, as `renderSnow` draws none. See Renderer::drawSnow.
+
+.constf consts(0.0, 1.0, 0.000244140625, 0.00097656250)
+.alias ones      consts.yyyy
+.alias div4096   consts.zzzz   ; UV scale:       1/4096
+.alias div1024   consts.wwww   ; position scale: 1/1024
+.constf colourconst(0.00392156862745, 0.0, 0.0, 0.0)
+.alias div255    colourconst.xxxx
+
+.fvec mvp[4]
+
+.out out_pos position
+.out out_uv  texcoord0
+.out out_col color
+
+.alias in_xyz v0
+.alias in_uv  v1
+.alias in_rgb v2
+
+.entry vmain
+.proc vmain
+	mul r0.xyz, div1024, in_xyz
+	mov r0.w,   ones
+	dp4 out_pos.x, mvp[0], r0
+	dp4 out_pos.y, mvp[1], r0
+	dp4 out_pos.z, mvp[2], r0
+	dp4 out_pos.w, mvp[3], r0
+	mul out_uv, div4096, in_uv.xy
+	mul out_col, div255, in_rgb
+	end
+.end

@@ -203,6 +203,7 @@ OpenResult AlphaChunkFileStorage::open(std::string_view worldDir, i64 nowMillis)
     worldDir_.assign(worldDir);
     level_ = world::LevelData{};
     lastChunkDir_.clear();
+    chunkDirs_.clear();
     open_ = false;
 
     ChunkPath path;
@@ -243,6 +244,7 @@ OpenResult AlphaChunkFileStorage::create(std::string_view worldDir, i64 seed, i6
     worldDir_.assign(worldDir);
     level_ = world::LevelData{};
     lastChunkDir_.clear();
+    chunkDirs_.clear();
     open_ = false;
 
     ChunkPath path;
@@ -262,6 +264,7 @@ OpenResult AlphaChunkFileStorage::create(std::string_view worldDir, i64 seed, i6
 
     level_.randomSeed = seed;
     level_.lastPlayed = nowMillis;
+    world::stampNewWorld(&level_);
     open_ = true;
 
     if (!saveLevel() || !writeLock(nowMillis)) {
@@ -300,6 +303,7 @@ bool AlphaChunkFileStorage::saveLevel()
         return false;
     }
 
+    world::stampSave(&level_);
     std::vector<u8> nbt;
     if (!encodeLevelDat(level_, &nbt)) {
         return false;
@@ -319,6 +323,7 @@ bool AlphaChunkFileStorage::close(i64 nowMillis)
     const bool ok = saveLevel();
     open_ = false;
     lastChunkDir_.clear();
+    chunkDirs_.clear();
     return ok;
 }
 
@@ -361,9 +366,17 @@ bool AlphaChunkFileStorage::ensureChunkDir(const ChunkPath& dir)
     if (lastChunkDir_ == dir.view()) {
         return true;
     }
+    if (chunkDirs_.find(std::string(dir.view())) != chunkDirs_.end()) {
+        lastChunkDir_.assign(dir.view());
+        return true;
+    }
     if (!fs_.makeDirectories(dir.text)) {
         return false;
     }
+    if (chunkDirs_.size() >= kMaxRememberedDirs) {
+        chunkDirs_.clear();
+    }
+    chunkDirs_.insert(std::string(dir.view()));
     lastChunkDir_.assign(dir.view());
     return true;
 }
@@ -372,17 +385,35 @@ bool AlphaChunkFileStorage::saveChunk(const world::ChunkColumn& chunk)
 {
     ChunkPath dir;
     ChunkPath path;
-    if (!open_ || !chunkDirPath(worldDir_, chunk.x, chunk.z, &dir) ||
+    if (!open_) {
+        lastSaveStage_ = 1;
+        return false;
+    }
+    if (!chunkDirPath(worldDir_, chunk.x, chunk.z, &dir) ||
         !pathFor(chunk.x, chunk.z, &path)) {
+        lastSaveStage_ = 2;
         return false;
     }
 
     std::vector<u8> nbt;
     if (!encodeChunk(chunk, &nbt)) {
+        lastSaveStage_ = 3;
         return false;
     }
-
-    return ensureChunkDir(dir) && deflateAndWrite(path.text, nbt);
+    if (!ensureChunkDir(dir)) {
+        lastSaveStage_ = 4;
+        return false;
+    }
+    std::vector<u8> packed;
+    if (!zip::compress(nbt, packed, zip::Wrapper::Gzip)) {
+        lastSaveStage_ = 5;
+        return false;
+    }
+    if (!fs_.writeFileAtomic(path.text, packed)) {
+        lastSaveStage_ = 6;
+        return false;
+    }
+    return true;
 }
 
 bool AlphaChunkFileStorage::removeChunk(i32 x, i32 z)

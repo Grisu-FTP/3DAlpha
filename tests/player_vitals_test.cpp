@@ -193,7 +193,7 @@ TEST(a_piece_worn_past_its_durability_is_gone)
 
 TEST(the_eye_tests_answer_for_their_own_fluid_only)
 {
-    // The same column, lava in it and then water: `Entity`'s method is asked with
+    // The same column, lava in it and then water: `Entity.isInsideOfMaterial` is asked with
     // one material, and the fog asks it with both.
     for (const auto fluid : {mcver::Block::Lava, mcver::Block::Water}) {
         Fixture f;

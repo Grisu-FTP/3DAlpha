@@ -1,16 +1,24 @@
 #pragma once
 
-// The box drawn around whatever the crosshair is on, as triangles.
+// The box drawn around whatever the crosshair is on.
 //
-// **Triangles, because the PICA200 has no line primitive.** a1.1.2 draws this
-// with `GL_LINE_STRIP` at one pixel wide; the 3DS GPU offers triangles, strips,
-// fans and the geometry primitive and nothing else, so each of the twelve edges
-// becomes a long thin box. That is a deviation and it is the only one available:
-// the alternative is not drawing the selection at all.
+// a1.1.2 draws this as twelve two-pixel-wide lines -- `RenderGlobal` sets
+// `glLineWidth(2.0F)` and `WorldRenderer.drawOutlinedBoundingBox` walks the
+// corners with `GL_LINE_STRIP`. Two builders live here because the two consoles
+// disagree about whether that is possible:
 //
-// The consequence is that our edges have a **thickness in world units** rather
-// than in pixels, so they thin out with distance where the original's would not.
-// At a four-block reach that is the difference between two pixels and one.
+//   buildOutlineLines   twelve segments, 24 vertices, for a GPU with a line
+//                       primitive. **This is what the Wii U uses**: GX2 has
+//                       `GX2_PRIMITIVE_MODE_LINES` and `GX2SetLineWidth`, so
+//                       the original's geometry ports across unchanged and an
+//                       edge is a constant width in *pixels*, as it should be.
+//
+//   buildOutline        the same twelve edges as long thin boxes, 432 vertices,
+//                       for the PICA200, which offers triangles, strips, fans
+//                       and the geometry primitive and nothing else. Kept
+//                       because 3DAlpha shares this file and has no other
+//                       option; its edges have a thickness in *world units* and
+//                       so thin out with distance, which the original's do not.
 //
 // **The 0.002 expansion is the original's**, and it is a float widened to a
 // double -- `RenderGlobal` calls `getSelectedBoundingBoxFromPool(...).expand(f,
@@ -35,6 +43,9 @@ struct OutlineVertex {
 
 inline constexpr int kOutlineEdges = 12;
 
+// A line list: two endpoints per edge.
+inline constexpr int kOutlineLineVertexCount = kOutlineEdges * 2;
+
 // A cuboid per edge: six faces, two triangles each, three vertices each.
 inline constexpr int kOutlineVerticesPerEdge = 36;
 inline constexpr int kOutlineVertexCount = kOutlineEdges * kOutlineVerticesPerEdge;
@@ -42,11 +53,21 @@ inline constexpr int kOutlineVertexCount = kOutlineEdges * kOutlineVerticesPerEd
 // `RenderGlobal`'s own 0.002f, widened exactly as the original widens it.
 inline constexpr double kOutlineExpand = 0.0020000000949949026;
 
-// Half-thickness of an edge, in blocks. **Ours, not the game's** -- a line has
-// no thickness in world units, so there is nothing to copy. 1/128 of a block
-// puts an edge at roughly two pixels at arm's length on a 400-pixel-wide top
-// screen, and one pixel at the far end of a four-block reach.
+// `RenderGlobal`'s own `glLineWidth(2.0F)`, for whoever draws the line list.
+inline constexpr float kOutlineLineWidth = 2.0f;
+
+// Half-thickness of an edge, in blocks, for the triangle builder only.
+// **Ours, not the game's** -- a line has no thickness in world units, so there
+// is nothing to copy. 1/128 of a block puts an edge at roughly two pixels at
+// arm's length on a 400-pixel-wide top screen, and one pixel at the far end of
+// a four-block reach.
 inline constexpr double kOutlineHalfThickness = 0.0078125;
+
+// Fills `out` with exactly kOutlineLineVertexCount vertices -- twelve segments,
+// to draw as a line list -- and returns how many it wrote, or 0 if `max` is too
+// small. `box` is in world coordinates, as for buildOutline below.
+int buildOutlineLines(const AABB& box, double originX, double originY, double originZ,
+                      OutlineVertex* out, int max);
 
 // Fills `out` with exactly kOutlineVertexCount vertices and returns how many it
 // wrote, or 0 if `max` is too small. `box` is in world coordinates -- add the

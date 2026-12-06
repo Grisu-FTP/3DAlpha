@@ -49,8 +49,7 @@ struct CollisionCase {
     CollisionBox boxes[2];
 };
 
-// Ground friction, the block's slipperiness. The default is 0.6 and exactly
-// one
+// Ground friction, `Block.slipperiness`. The default is 0.6 and exactly one
 // block in a1.1.2 overrides it. `moveEntityWithHeading` multiplies this by
 // 0.91 to get the factor it applies to horizontal motion each tick.
 inline constexpr float kBlockSlipperiness[256] = {
@@ -1228,8 +1227,7 @@ inline constexpr CollisionBox kSelectionBoxes[kCollisionCaseCount] = {
 
 // **The bounds an item render uses**, one box per block id rather than one per
 // (id, metadata) pair: `RenderBlocks.renderBlockAsItem` has no metadata to
-// consult and calls the original's item-render bounds hook on the singleton
-// before
+// consult and calls `Block.setBlockBoundsForItemRender` on the singleton before
 // it draws. Block's own is empty, so this is the constructor's bounds for all
 // but the two classes that override it -- `hu`, the button, and `al`, both
 // pressure plates -- and those two are exactly the blocks whose world bounds

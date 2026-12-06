@@ -482,6 +482,10 @@ inline constexpr double kPushScale = 0.05000000074505806;
 // a wheat use, an age field, a half-size model and an exception to the despawn
 // above, none of which this version has.
 
+// `Mob::target` for "the player". Handles are issued from 1 upward and will not
+// reach this.
+inline constexpr u32 kTargetPlayer = 0xFFFFFFFFu;
+
 // One animal.
 struct Mob {
     // **`EntityLiving`'s body**, which is the player's physics with different
@@ -533,7 +537,7 @@ struct Mob {
     // it and never to where the body has got to -- `gy` accumulates into
     // `kh.bd/be/bf`, the fixed-point server position, and divides that -- so a
     // body still catching up does not fall further behind with every packet.
-    // Seeded by the spawn, as a method of another original class seeds it.
+    // Seeded by the spawn, as `NetClientHandler.handleMobSpawn` seeds it.
     //
     // **The position no longer walks those three ticks**: it is carried on
     // through a late packet and taken back when the silence says the animal
@@ -612,13 +616,16 @@ struct Mob {
 
     // ---- the monsters ---------------------------------------------------
 
-    // **`EntityCreature`'s `f` -- entityToAttack, as a flag.** The only entity a monster
-    // can target in this build is the player: `EntityMob`'s method asks
-    // `World.getClosestPlayer`, and nothing else in a1.1.2 ever writes the
-    // field except `EntityMob`'s method, which sets it to whoever hit this -- and
-    // the only thing that hits a monster here is the player too. So a
-    // reference would have exactly two states and this is the honest width.
-    bool targetingPlayer = false;
+    // **`EntityCreature.entityToAttack`.** Zero is none, `kTargetPlayer` is
+    // the player (the one `EntityMob`'s method finds with `getClosestPlayer`), and
+    // anything else is the `Mob::handle` of another mob. The jar holds an `Entity`
+    // here, and `EntityMob`'s attackEntityFrom writes it with *whoever hit this*, so
+    // a zombie shot by a skeleton turns on the skeleton and a skeleton whose
+    // arrow landed on a zombie is hunted by it. A handle rather than an index
+    // because the pool swap-removes; a target that is gone (despawned, dead, or
+    // exploded) resolves to nothing and is dropped, as `isEntityAlive` does.
+    u32 target = 0;
+    bool targetsPlayer() const { return target == kTargetPlayer; }
 
     // `EntityCreature`'s `g` -- hasAttacked, cleared at the top of `updatePlayerActionState`
     // and set by the skeleton and the creeper. It does two things: it stops the
@@ -714,10 +721,9 @@ struct MobPlayer {
     // the despawn asks nothing about anything. "Invisible" here means invisible
     // to the AI's target search, not absent from the world.
     //
-    // **Spectator is deliberately left targetable.** It has no body, so a mob
-    // that walks over to it reaches nothing and hurts nobody (see
-    // platform/ctr/main.cpp); that is a different bargain from Creative's and
-    // is not changed here.
+    // **Spectator is not targetable either**: it has no body, so a mob drawn
+    // to it would reach nothing, and mobs gathering at a camera is just noise.
+    // The platform layer clears this for it, as for Creative.
     bool targetable = true;
 
     // The player's motion, so `applyEntityCollision` can push both ways. Null
@@ -837,7 +843,7 @@ public:
     Mob* findById(i32 entityId);
     bool removeById(i32 entityId);
 
-    // `gy` -> `Entity`'s method -- where the server says it is, to be followed
+    // `NetClientHandler` -> `Entity.setPositionAndRotation2` -- where the server says it is, to be followed
     // (and predicted past) rather than jumped to; the look turns over the next
     // `kServerSmoothTicks` ticks. The legs
     // follow from how far the body actually moves, as they do for another
@@ -875,9 +881,13 @@ public:
     // leaves the monster with no reason to come after whoever threw it. It is
     // what a Creative fist is, and defaults to true so that everything that
     // was already a provocation -- an arrow, a Survival punch -- still is.
+    // `attacker` is the `Mob::handle` of a mob that did the hitting (zero when
+    // none did): `EntityMob`'s attackEntityFrom makes a monster target *whatever*
+    // hit it, so a monster hit by a mob turns on that mob, except its own
+    // rider and mount.
     bool attack(tick::TickWorld& world, int index, int amount, bool fromPlayer,
                 double fromX = 0.0, double fromZ = 0.0, bool knockback = false,
-                bool fromSkeleton = false, bool provokes = true);
+                bool fromSkeleton = false, bool provokes = true, u32 attacker = 0);
 
     // **The right-click**, which is `Entity`'s method -- interact -- plus the
     // `ItemStack.useItemOnEntity` that runs when interact refuses. Three
@@ -985,13 +995,14 @@ public:
 
     // **The most searches any one tick has run**, since the per-tick cap became
     // a count. This is the number that says what removing it costs: against a
-    // 50 ms tick, a search that hits `PathFinder::kMaxNodes` is the expensive
-    // case and this says how many of them landed together. The debug page
+    // 50 ms tick, a large search is the expensive case and this says how
+    // many of them landed together. The debug page
     // carries it beside `path`/`ex`.
     int peakSearchesPerTick() const { return peakSearchesPerTick_; }
 
 private:
     friend struct PersistentEntities;
+    friend struct ChunkEntities;
 
     void removeAt(int index);
 
@@ -1051,10 +1062,16 @@ private:
     // `EntityMob`'s method and the four overrides of it. `distance` is
     // `getDistanceToEntity`, which is measured between *positions* and not
     // between boxes.
+    // `them` is the target as a position and a box, and `themMob` the pool
+    // index when it is another mob (-1 for the player).
     void attackTarget(tick::TickWorld& world, int index, const MobSurroundings& around,
-                      float distance);
+                      const MobPlayer& them, int themMob, float distance);
 
-    // a method of another original class -- the slime's whole action state, which is not `EntityCreature`'s at all:
+    // The pool index of the live mob holding `handle`, or -1.
+    int indexOfHandle(u32 handle) const;
+
+    // `EntitySlime.updatePlayerActionState` -- the slime's whole action state, which is
+    // not `EntityCreature`'s at all:
     // no path, no `moveSpeed`, one hop every 10 to 30 ticks.
     void hopAbout(const tick::TickWorld& world, Mob& mob, const MobSurroundings& around);
 
@@ -1142,10 +1159,9 @@ private:
     // `nextInt` calls the original makes. Every mob ticked after it in that
     // world saw a different stream from the one a1.1.2 would have given it.
     //
-    // The ceiling that remains is `PathFinder::kMaxNodes`, which is a fixed
-    // arena rather than a refusal and is the one budget this port still keeps:
-    // an unbounded search means allocating inside the 20 Hz tick, which the
-    // platform does not allow. `PathFinder::exhausted()` says when it binds.
+    // A search has no node ceiling either unless the port sets one
+    // (`PathFinder::setNodeLimit`): `PathFinder`'s buffers grow to the largest
+    // search seen and are kept, as the jar's hash map would be.
     int searchesThisTick_ = 0;
     int peakSearchesPerTick_ = 0;
 };

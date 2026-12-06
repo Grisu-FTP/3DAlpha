@@ -4,19 +4,35 @@
 
 #include "core/block/registry.hpp"
 #include "core/render/draw_budget.hpp"
-#include "core/render/entity_range.hpp"
+#include "core/render/entity_units.hpp"
 
 namespace mc::render {
 namespace {
 
-// 1/256 of a block, so a 0.98 box reaches the 63 blocks `Entity`'s method gives it --
-// see core/render/entity_range.hpp. The draw scales the matrix back.
-constexpr double kUnits = double(kEntityUnitsPerBlock);
-
+// The entity encoding (entity_units.hpp): 1/1024 of a block near the origin and
+// coarser out to `kEntityReach`.
 i16 toUnits(double blocks)
 {
-    const double units = blocks * kUnits;
-    return i16(units >= 0.0 ? units + 0.5 : units - 0.5);
+    return entityUnits(blocks);
+}
+
+// `kh.a(D)` for the 0.98 cube: 62.7 blocks.
+constexpr double kTntDrawRange = entityDrawRange(entity::kPrimedTntSize, entity::kPrimedTntSize);
+
+// Whether a block of TNT is drawn at all, and where its centre is. The cube
+// and the flash both ask, so the flash is never over a cube that is not there.
+bool placeTnt(const entity::PrimedTnt& e, double originX, double originY, double originZ,
+              float partial, const EntityView* view, double* cx, double* cy, double* cz)
+{
+    if (!e.alive()) {
+        return false;
+    }
+    *cx = e.prevX + (e.x - e.prevX) * double(partial) - originX;
+    *cy = e.prevY + (e.y - e.prevY) * double(partial) - originY;
+    *cz = e.prevZ + (e.z - e.prevZ) * double(partial) - originZ;
+    return withinEntityReach(*cx, *cy, *cz)
+           && inRange(view, e.x - originX, e.y - originY, e.z - originZ, kTntDrawRange)
+           && canSee(view, *cx, *cy, *cz, 2.0);
 }
 
 struct TileUv {
@@ -89,15 +105,7 @@ int buildPrimedTnt(const entity::PrimedTntSystem& system, double originX, double
     }
 
     const auto place = [&](int i, double* cx, double* cy, double* cz) {
-        const entity::PrimedTnt& e = system[i];
-        if (!e.alive()) {
-            return false;
-        }
-        *cx = e.prevX + (e.x - e.prevX) * double(partial) - originX;
-        *cy = e.prevY + (e.y - e.prevY) * double(partial) - originY;
-        *cz = e.prevZ + (e.z - e.prevZ) * double(partial) - originZ;
-        return entityInDrawRange(*cx, *cy, *cz, entity::kPrimedTntSize, entity::kPrimedTntSize)
-               && canSee(view, *cx, *cy, *cz, 2.0);
+        return placeTnt(system[i], originX, originY, originZ, partial, view, cx, cy, cz);
     };
     DrawCutoff cutoff;
     if (system.count() * kPrimedTntVerticesEach > max) {
@@ -158,30 +166,26 @@ int buildPrimedTnt(const entity::PrimedTntSystem& system, double originX, double
 }
 
 int buildPrimedTntFlash(const entity::PrimedTnt& e, double originX, double originY,
-                        double originZ, float partial, OutlineVertex* out, int max)
+                        double originZ, float partial, OutlineVertex* out, int max,
+                        const EntityView* view)
 {
-    if (out == nullptr || max < kPrimedTntFlashVerticesEach || !e.alive()
-        || !primedTntFlashing(e.fuse)) {
-        return 0;
-    }
-
-    const double cx = e.prevX + (e.x - e.prevX) * double(partial) - originX;
-    const double cy = e.prevY + (e.y - e.prevY) * double(partial) - originY;
-    const double cz = e.prevZ + (e.z - e.prevZ) * double(partial) - originZ;
-    // No flash where the textured pass drew no cube to flash.
-    if (!entityInDrawRange(cx, cy, cz, entity::kPrimedTntSize, entity::kPrimedTntSize)) {
+    double cx = 0.0;
+    double cy = 0.0;
+    double cz = 0.0;
+    if (out == nullptr || max < kPrimedTntFlashVerticesEach || !primedTntFlashing(e.fuse)
+        || !placeTnt(e, originX, originY, originZ, partial, view, &cx, &cy, &cz)) {
         return 0;
     }
 
     // **The same cube the textured pass drew, to the bit.** `hw` reuses one
     // `glScalef` for both draws, so any disagreement here would show as a white
-    // rind round the block -- and the overlay is depth-tested `GEQUAL` against
-    // what that pass wrote, so a corner a rounding step behind it would not
-    // draw at all. Hence the corners are snapped to the textured pass's grid.
+    // rind round the block -- and the textured corners are rounded to the
+    // entity units, which past sixteen blocks are coarser than a float would
+    // place them. So these are rounded the same way and decoded back.
     const double half = 0.5 * double(primedTntScale(e.fuse, partial));
     const double lo[3] = {cx - half, cy - half, cz - half};
     const double hi[3] = {cx + half, cy + half, cz + half};
-    const auto snap = [](double blocks) { return float(double(toUnits(blocks)) / kUnits); };
+    const auto snap = [](double blocks) { return float(entityBlocks(entityUnits(blocks))); };
 
     float px[8], py[8], pz[8];
     for (int c = 0; c < 8; ++c) {

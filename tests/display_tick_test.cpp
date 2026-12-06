@@ -1,5 +1,4 @@
-// the block's random display tick and the thousand darts that drive it: which
-// blocks
+// `Block.randomDisplayTick` and the thousand darts that drive it: which blocks
 // answer, what each one throws, and the four lit/unlit pairs where the answer
 // depends on which of the two ids it is.
 //
@@ -309,8 +308,7 @@ TEST(a_world_with_no_particle_sink_draws_no_darts_at_all)
     (void) before;
     tick::displayTick(world.w(), 0, 64, 0, rand);
     // Nothing to check but that it returned; the point is that the 6,000 draws
-    // off the world's own random generator did not happen, which the next
-    // line proves.
+    // off `world.random()` did not happen, which the next line proves.
     JavaRandom fresh{7};
     CHECK_EQ((long long) rand.nextInt(), (long long) fresh.nextInt());
 }

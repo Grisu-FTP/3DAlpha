@@ -10,9 +10,9 @@
 // that returned. So a1.1.2's most ordinary consequence did not happen: knock a
 // block out from under a torch and the torch was simply deleted.
 //
-// The method itself is four lines:
-//
-// A drop: the block's quantity rule gives a count. Each item is skipped if a random float exceeds the drop chance (always 1.0 here) or if the drop rule yields no id. Otherwise the item appears at a random point inside the middle 70% of the cell on each axis, with a pickup delay of 10 ticks, and is added to the world.
+// The method itself is four lines: ask how many drops, then for each one roll the
+// chance, ask which id (skipping zero), pick an offset in the cell's middle 70 % and
+// spawn the item with a pickup delay of 10.
 //
 // Three things in it are load-bearing and none is obvious:
 //
@@ -58,7 +58,20 @@ class TickWorld;
 void dropBlockAsItem(TickWorld& world, i32 x, int y, i32 z, block::BlockId self, u8 metadata,
                      float chance = 1.0f);
 
-// `Block`'s method -- **onBlockDestroyedByPlayer**, the hook a method of another original class
+// `Block`'s method -- **harvestBlock**, the call `PlayerController` makes after
+// it has removed a block the held tool can harvest. It is `dropBlockAsItem` for
+// every block but one: **the snow layer overrides it**, and that override is
+// why a shovel gets a snowball out of a layer whose `quantityDropped` is 0.
+//
+// It does not go through the drop table at all. It spawns one snowball
+// (pickup delay 10) at three offsets drawn exactly as `dropBlockAsItem`'s
+// are, with no quantity roll and no chance roll, and then writes the cell to
+// air. The neighbour-change and melt paths call `dropBlockAsItem` directly,
+// not this, so a layer that falls off or melts still leaves nothing.
+void harvestBlockDrop(TickWorld& world, i32 x, int y, i32 z, block::BlockId self, u8 metadata);
+
+// **`Block.onBlockDestroyedByPlayer`**, the hook
+// `PlayerController.onPlayerDestroyBlock`
 // runs on the block it has just written to air, with the metadata it read
 // before the write.
 //

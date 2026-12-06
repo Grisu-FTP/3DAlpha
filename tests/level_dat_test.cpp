@@ -399,3 +399,46 @@ TEST(an_edited_level_saves_what_was_edited)
     CHECK_EQ(reloaded.player.inventory[2].id, i16(50));
     CHECK_EQ(reloaded.player.inventory[2].count, i8(12));
 }
+
+TEST(version_records_round_trip_and_absent_ones_stay_absent)
+{
+    // A real level.dat has neither tag: decoding must not invent them, or the
+    // byte-for-byte round trip above would break.
+    LevelData plain;
+    CHECK(alpha::decodeLevelDat(buildLevelDat(), &plain));
+    CHECK(plain.createdIn.empty());
+    CHECK(plain.savedIn.empty());
+
+    plain.createdIn = "a1.1.2";
+    plain.savedIn = world::kUnknownGameVersion;
+    std::vector<u8> encoded;
+    CHECK(alpha::encodeLevelDat(plain, &encoded));
+
+    LevelData again;
+    CHECK(alpha::decodeLevelDat(encoded, &again));
+    CHECK(again.createdIn == "a1.1.2");
+    CHECK(again.savedIn == "???");
+}
+
+TEST(stamping_dates_new_worlds_and_leaves_old_ones_unknown)
+{
+    LevelData fresh;
+    world::stampNewWorld(&fresh);
+    CHECK(fresh.createdIn == mcver::kId);
+    CHECK(fresh.savedIn == mcver::kId);
+
+    // A save by this build never rewrites where the world came from.
+    LevelData old;
+    world::stampSave(&old);
+    CHECK(old.createdIn == "???");
+    CHECK(old.savedIn == mcver::kId);
+
+    LevelData converted;
+    world::stampConverted(&converted);
+    CHECK(converted.createdIn == "???");
+    CHECK(converted.savedIn == "???");
+
+    converted.createdIn = "a1.1.2";
+    world::stampConverted(&converted);
+    CHECK(converted.createdIn == "a1.1.2");
+}

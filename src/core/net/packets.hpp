@@ -256,17 +256,29 @@ bool isUseItem(const Packet& place);
 inline constexpr int kPlaceOnCell = kUseItemFace;
 
 // **The object type an arrow is announced under**, in a Vehicle Spawn from a
-// host of this family. a1.1.2's a method of another original class knows 1 (boat) and 10-12 (carts) only;
+// host of this family. a1.1.2's `NetClientHandler.handleVehicleSpawn` knows 1 (boat) and 10-12 (carts) only;
 // 60 is the number later versions gave `EntityArrow`, and it is used here at the
 // packet's own shape so nothing new has to be parsed. A host sends it only to its
 // own guests, never to a Java client. Every port uses the same number, so an
 // arrow crosses between them.
 inline constexpr int kObjectArrow = 60;
+
+// **A snowball's Vehicle Spawn type**, a1.1.2's own: `EntitySnowball` is announced
+// as object 61 by a Java server too, so a host of this family and a real one
+// look the same to a guest.
+inline constexpr int kObjectSnowball = 61;
 Packet makeHoldingChange(int itemId);
 Packet makeArmSwing(i32 entityId);
 // See `packet::UseEntity`. `leftClick` false is a right click, which nothing
 // sends yet.
 Packet makeUseEntity(i32 fromEntityId, i32 toEntityId, bool leftClick);
+// **"That entity shot you"**: Use Entity with `kUseShot` as its third field, which
+// a host sends for an arrow or a snowball that landed on a guest. The first field
+// is the *shooter* -- `attackEntityFrom(shootingEntity, n)` measures the push from
+// them and asks what they are -- or 0 for an arrow nobody fired. A host from before
+// this sends 1 and the arrow's own id, which `RemoteEntities::hitFrom` still reads.
+inline constexpr i32 kUseShot = 2;
+Packet makeUseEntityShot(i32 shooterEntityId, i32 victimEntityId);
 
 // See `packet::EntityStatus`. `status` is `entity::kStatusHurt` or
 // `entity::kStatusDead`.
@@ -278,7 +290,6 @@ inline constexpr int kActionUncrouch = 2;
 Packet makeEntityAction(i32 entityId, int action);
 // See `packet::Respawn`.
 Packet makeRespawn();
-
 Packet makeInventory(int type, const WireStack* stacks, int count);
 // Position in 1/32 of a block and motion in 1/128 of a block per tick, the way
 // `ha(dx)` packs a thrown item: **the last three bytes are its velocity**, not a

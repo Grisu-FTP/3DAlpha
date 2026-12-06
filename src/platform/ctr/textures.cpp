@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace mc::ctr {
 
@@ -442,6 +443,96 @@ bool Atlas::initParticles(const std::vector<u8>& sheet)
     return particlesReady_;
 }
 
+bool Atlas::initShadow(const std::vector<u8>& sheet)
+{
+    if (shadowReady_) {
+        C3D_TexDelete(&shadow_);
+        shadowReady_ = false;
+    }
+    if (sheet.size() != texture::kShadowSheetBytes) {
+        return false;
+    }
+    shadowReady_ = uploadSheet(&shadow_, sheet.data(), texture::kShadowSheetEdge,
+                               texture::kShadowSheetEdge);
+    if (shadowReady_) {
+        // `Render.renderShadow` clamps: the quads' UVs run past the disc's
+        // edge wherever a shadow is cut by the block it falls on.
+        C3D_TexSetWrap(&shadow_, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    }
+    return shadowReady_;
+}
+
+bool Atlas::initRepeatingSheet(C3D_Tex* tex, bool* ready, const std::vector<u8>& sheet,
+                               int width, int height)
+{
+    if (*ready) {
+        C3D_TexDelete(tex);
+        *ready = false;
+    }
+    if (sheet.size() != usize(width) * usize(height) * 4) {
+        return false;
+    }
+    *ready = uploadSheet(tex, sheet.data(), width, height);
+    if (*ready) {
+        C3D_TexSetWrap(tex, GPU_REPEAT, GPU_REPEAT);
+    }
+    return *ready;
+}
+
+bool Atlas::initClouds(const std::vector<u8>& sheet)
+{
+    return initRepeatingSheet(&clouds_, &cloudsReady_, sheet, texture::kCloudSheetEdge,
+                              texture::kCloudSheetEdge);
+}
+
+bool Atlas::initSnow(const std::vector<u8>& sheet)
+{
+    return initRepeatingSheet(&snow_, &snowReady_, sheet, texture::kSnowSheetWidth,
+                              texture::kSnowSheetHeight);
+}
+
+bool Atlas::initCloudRamp()
+{
+    if (rampReady_) {
+        return true;
+    }
+    constexpr int n = kCloudRampEdge;
+    u8 pixels[n * n * 4];
+    for (int y = 0; y < n; ++y) {
+        for (int x = 0; x < n; ++x) {
+            u8* p = &pixels[(y * n + x) * 4];
+            const u8 fog = u8((x * 255 + (n - 1) / 2) / (n - 1));
+            p[0] = p[1] = p[2] = fog;
+            p[3] = u8((y * 255 + (n - 1) / 2) / (n - 1));
+        }
+    }
+    rampReady_ = uploadSheet(&ramp_, pixels, n, n);
+    if (rampReady_) {
+        C3D_TexSetFilter(&ramp_, GPU_LINEAR, GPU_LINEAR);
+    }
+    return rampReady_;
+}
+
+bool Atlas::initVignette(const std::vector<u8>& sheet)
+{
+    if (vignetteReady_) {
+        C3D_TexDelete(&vignette_);
+        vignetteReady_ = false;
+    }
+    if (sheet.size() != texture::kVignetteBytes) {
+        return false;
+    }
+    vignetteReady_ = uploadSheet(&vignette_, sheet.data(), texture::kVignetteEdge,
+                                 texture::kVignetteEdge);
+    if (vignetteReady_) {
+        // A blur with no edge in it, stretched over 400 x 240: linear, and
+        // clamped so the corners do not sample the opposite side.
+        C3D_TexSetFilter(&vignette_, GPU_LINEAR, GPU_LINEAR);
+        C3D_TexSetWrap(&vignette_, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    }
+    return vignetteReady_;
+}
+
 bool Atlas::initWaterOverlay(const std::vector<u8>& sheet)
 {
     if (waterOverlayReady_) {
@@ -792,6 +883,21 @@ void Atlas::shutdown()
     if (waterOverlayReady_) {
         C3D_TexDelete(&waterOverlay_);
         waterOverlayReady_ = false;
+    }
+    if (vignetteReady_) {
+        C3D_TexDelete(&vignette_);
+        vignetteReady_ = false;
+    }
+    if (shadowReady_) {
+        C3D_TexDelete(&shadow_);
+        shadowReady_ = false;
+    }
+    for (auto [tex, ready] : {std::pair{&clouds_, &cloudsReady_}, std::pair{&snow_, &snowReady_},
+                              std::pair{&ramp_, &rampReady_}}) {
+        if (*ready) {
+            C3D_TexDelete(tex);
+            *ready = false;
+        }
     }
     if (wireReady_) {
         C3D_TexDelete(&wire_);

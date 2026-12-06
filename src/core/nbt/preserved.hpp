@@ -8,9 +8,9 @@
 // intact. Losing one is silent world corruption that only shows up when the
 // world is opened somewhere else.
 //
-// It is also how unfinished subsystems stay honest. Entities and TileEntities
-// are captured here until there is an entity system to decode them into, so
-// round-trip safety does not have to wait for M3.
+// It is also how unfinished subsystems stay honest: Entities and TileEntities
+// were captured here until there was an entity system to decode them into, so
+// round-trip safety did not have to wait for M3. Both are modelled now.
 //
 // Usage is the default branch of a read loop:
 //
@@ -47,6 +47,9 @@ public:
     bool capture(Reader& reader, std::string_view name, TagType type);
 
     void writeTo(Writer& writer) const;
+    // The same, leaving out any tag called `skip` -- for a tag the caller has
+    // just written a modelled replacement for.
+    void writeTo(Writer& writer, std::string_view skip) const;
 
     bool empty() const { return tags_.empty(); }
     usize size() const { return tags_.size(); }

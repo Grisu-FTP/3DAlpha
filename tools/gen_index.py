@@ -25,6 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # bare path is not self-explanatory to someone who has not read the tree.
 GROUPS = {
     "src/core/block": "Block table and registry",
+    "src/core/diag": "Diagnostics: section timers and self-checks",
     "src/core/entity": "Entities",
     "src/core/gui": "GUI primitives shared by the menu and the HUD",
     "src/core/io": "Filesystem abstraction",
@@ -44,6 +45,7 @@ GROUPS = {
     "src/impl/strings": "Version slot: strings",
     "src/impl/worldgen": "Version slot: world generation",
     "src/platform/ctr": "3DS: GPU, screens, menus, HUD",
+    "src/platform/port": "This port's values core asks for: settings path, game tag, About text",
     "src/platform/host": "Linux/SDL2 harness",
     "tests": "Host test suite",
 }

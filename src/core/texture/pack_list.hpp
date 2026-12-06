@@ -44,6 +44,10 @@ struct PackEntry {
     // listing a folder of packs costs one file read each.
     int textureCount = 0;
     bool hasTerrain = false;
+    // Minecraft version the pack was extracted from ("a1.1.2"), from its
+    // 3dalpha_version.txt. Empty for a pack that has none: anything not made
+    // by our own jar importer. See core/texture/jar_version.hpp.
+    std::string gameVersion;
 
     // **Whether the pack carries a player skin**, which is `char.png` at its
     // root. Read from the same name list the count above comes from, so it

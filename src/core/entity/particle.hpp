@@ -193,8 +193,7 @@ struct Particle {
     // Deriving the other way costs a particle its floor. The clip lands the
     // box's bottom exactly on the block's top; rebuilding that box next tick
     // from a rounded centre puts it a fraction of an ulp *below*, and the very
-    // next `calculateYOffset` -- whose guard is the test that the mover's
-    // bottom is at or above the block's top --
+    // next `calculateYOffset` -- whose guard is `mover.minY >= block.maxY` --
     // then declines to stop it and the fleck falls through the world. That is
     // not a hypothetical: it is what the first version of this did, and the
     // test that caught it is `particles_fall_land_and_stop`.

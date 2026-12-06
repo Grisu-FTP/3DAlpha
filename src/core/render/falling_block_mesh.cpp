@@ -4,19 +4,16 @@
 
 #include "core/block/registry.hpp"
 #include "core/render/draw_budget.hpp"
-#include "core/render/entity_range.hpp"
+#include "core/render/entity_units.hpp"
 
 namespace mc::render {
 namespace {
 
-// 1/256 of a block, so a 0.98 box reaches the 63 blocks `Entity`'s method gives it --
-// see core/render/entity_range.hpp. The draw scales the matrix back.
-constexpr double kUnits = double(kEntityUnitsPerBlock);
-
+// The entity encoding (entity_units.hpp): 1/1024 of a block near the origin and
+// coarser out to `kEntityReach`.
 i16 toUnits(double blocks)
 {
-    const double units = blocks * kUnits;
-    return i16(units >= 0.0 ? units + 0.5 : units - 0.5);
+    return entityUnits(blocks);
 }
 
 struct TileUv {
@@ -67,7 +64,9 @@ int buildFallingBlocks(const entity::FallingBlockSystem& system, double originX,
         *cx = e.prevX + (e.x - e.prevX) * double(partial) - originX;
         *cy = e.prevY + (e.y - e.prevY) * double(partial) - originY;
         *cz = e.prevZ + (e.z - e.prevZ) * double(partial) - originZ;
-        return entityInDrawRange(*cx, *cy, *cz, entity::kFallingBlockSize, entity::kFallingBlockSize)
+        return withinEntityReach(*cx, *cy, *cz)
+               && inRange(view, e.x - originX, e.y - originY, e.z - originZ,
+                          entityDrawRange(entity::kFallingBlockSize, entity::kFallingBlockSize))
                && canSee(view, *cx, *cy, *cz, 2.0);
     };
     // Nearest first when the buffer cannot take them all; see draw_budget.hpp.

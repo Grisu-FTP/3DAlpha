@@ -1,5 +1,6 @@
-// Under water: the fog's colour, mode and brightness (`EntityRenderer`'s method, `EntityRenderer`'s method,
-// `EntityRenderer`'s method), and the sheet of `water.png` over the view (`ItemRenderer`'s method).
+// Under water: the fog's colour, mode and brightness (`EntityRenderer`'s
+// `updateFogColor`, `setupFog` and `updateRenderer`), and the sheet of `water.png`
+// over the view (`ItemRenderer.renderWarpedTextureOverlay`).
 //
 // The constants are the jar's, read off the bytecode; what is checked here is
 // the arithmetic around them -- the ease, the render-distance lift, the UV

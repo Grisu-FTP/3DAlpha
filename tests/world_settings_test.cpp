@@ -275,6 +275,8 @@ TEST(the_extra_settings_round_trip_and_default_to_vanilla)
     CHECK(!fresh.fixOreGeneration);
     CHECK(!fresh.fixBedrockHole);
     CHECK(!fresh.improvedFencePlacement);
+    CHECK(!fresh.improvedSlabPlacement);
+    CHECK(!fresh.bedrockBridging);
     CHECK(fresh.texturePack.empty());
     CHECK_EQ(int(fresh.panoramaTileX), 0);
     CHECK_EQ(int(fresh.panoramaTileZ), 0);
@@ -284,6 +286,8 @@ TEST(the_extra_settings_round_trip_and_default_to_vanilla)
     written.fixOreGeneration = true;
     written.fixBedrockHole = true;
     written.improvedFencePlacement = true;
+    written.improvedSlabPlacement = true;
+    written.bedrockBridging = true;
     written.texturePack = "Faithful.zip";
     written.panoramaTileX = -7;
     written.panoramaTileZ = 13;
@@ -295,6 +299,8 @@ TEST(the_extra_settings_round_trip_and_default_to_vanilla)
     CHECK(read.fixOreGeneration);
     CHECK(read.fixBedrockHole);
     CHECK(read.improvedFencePlacement);
+    CHECK(read.improvedSlabPlacement);
+    CHECK(read.bedrockBridging);
     CHECK_EQ(read.texturePack, std::string("Faithful.zip"));
     CHECK_EQ(int(read.panoramaTileX), -7);
     CHECK_EQ(int(read.panoramaTileZ), 13);
@@ -323,6 +329,7 @@ TEST(a_settings_file_without_the_extra_keys_reads_as_vanilla)
     CHECK(!read.fixOreGeneration);
     CHECK(!read.fixBedrockHole);
     CHECK(!read.improvedFencePlacement);
+    CHECK(!read.improvedSlabPlacement);
     CHECK(read.texturePack.empty());
     CHECK_EQ(int(read.panoramaTileX), 0);
     CHECK_EQ(int(read.panoramaTileZ), 0);
@@ -420,4 +427,28 @@ TEST(a_world_pack_tells_default_apart_from_the_built_in_art)
     settings::WorldSettings back;
     CHECK(settings::loadWorldSettings(fs, temp.path, &back));
     CHECK(back.texturePack.empty());
+}
+
+// A world copied from a 3DS keeps its settings: 3DAlpha writes `3dalpha.ini`,
+// and this build reads it when its own file is not there. The next save writes
+// `alpha.ini` and leaves the old file alone.
+TEST(a_world_from_the_3ds_is_read_through_its_own_file_name)
+{
+    TempDir dir;
+    io::PosixFileSystem fs;
+    const std::string world = std::string(dir.path) + "/World1";
+    CHECK(fs.makeDirectories(world.c_str()));
+
+    const std::string legacy = world + "/" + settings::kLegacyWorldSettingsName;
+    writeText(fs, legacy, "gamemode=survival\ndifficulty=hard\n");
+
+    settings::WorldSettings read;
+    CHECK(settings::loadWorldSettings(fs, world, &read));
+    CHECK(read.gamemode == settings::Gamemode::Survival);
+    CHECK(read.difficulty == settings::Difficulty::Hard);
+
+    // Saving writes this build's name, and the 3DS file stays as it was.
+    CHECK(settings::saveWorldSettings(fs, world, read));
+    CHECK(fs.exists((world + "/" + settings::kWorldSettingsName).c_str()));
+    CHECK(fs.exists(legacy.c_str()));
 }

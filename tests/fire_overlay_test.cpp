@@ -36,8 +36,7 @@ TEST(fire_overlay_is_two_sheets_off_the_two_flame_tiles)
     mesh::DetailVertex v[kFireOverlayVertices]{};
     CHECK_EQ(buildFireOverlay(v, kFireOverlayVertices), kFireOverlayVertices);
 
-    // the fire block's base texture index plus 16 per frame: the first sheet
-    // off the first
+    // `Block.fire.blockIndexInTexture + i * 16`: the first sheet off the first
     // tile, the second off the one a row below it.
     for (int sheet = 0; sheet < 2; ++sheet) {
         const int tile = texture::flameTile(sheet);

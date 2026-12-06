@@ -370,7 +370,7 @@ bool MobSystem::spawn(const tick::TickWorld& world, MobType type, double x, doub
         mob.body.setFeet(x, y, z);
     }
 
-    mob.light = packedLightAt(world, x, y + double(mob.body.height) * 0.5, z);
+    mob.light = packedLightAt(world, x, y + double(mob.body.height) * 0.66, z);
 
     Mob* slot = mobs_.push();
     if (slot == nullptr) {
@@ -519,9 +519,8 @@ RiderSeat MobSystem::dismount()
 
 void MobSystem::dropOnDeath(const tick::TickWorld& world, const Mob& mob, bool fromSkeleton)
 {
-    // `EntityLiving`'s method: the death-drop rule: ask the mob's drop id; if it is
-    // positive, draw a count below 3 and drop that many of the item -- so
-    // **nought to two**, and
+    // `EntityLiving.onDeath`: `int i = getDropItemId(); if (i > 0) { int j = rand(3);
+    // for (k = 0; k < j; k++) dropItem(i, 1); }` -- so **nought to two**, and
     // an empty-handed kill really does leave nothing a third of the time.
     const MobDef& def = mobDef(mob.type);
     const double midY = mob.body.y + double(mob.body.height) * 0.5;
@@ -545,8 +544,7 @@ void MobSystem::dropOnDeath(const tick::TickWorld& world, const Mob& mob, bool f
     // `Item.record13.shiftedIndex + rand(2)`, which is one of the two records
     // a1.1.2 has. Nothing crafts them, no chest generates them and no other
     // entity drops them, so a player who wants one has to get a skeleton to
-    // shoot a creeper. the type test for that entity class in the jar; the
-    // arrow carries who fired
+    // shoot a creeper. `instanceof cw` in the jar; the arrow carries who fired
     // it here -- see core/entity/arrow.hpp.
     if (mob.type == MobType::Creeper && fromSkeleton) {
         world.spawnItem(mob.body.x, midY, mob.body.z,
@@ -556,7 +554,7 @@ void MobSystem::dropOnDeath(const tick::TickWorld& world, const Mob& mob, bool f
 
 bool MobSystem::attack(tick::TickWorld& world, int index, int amount, bool fromPlayer,
                        double fromX, double fromZ, bool knockback, bool fromSkeleton,
-                       bool provokes)
+                       bool provokes, u32 attacker)
 {
     if (index < 0 || index >= mobs_.size() || !mobs_[index].alive) {
         return false;
@@ -644,20 +642,33 @@ bool MobSystem::attack(tick::TickWorld& world, int index, int amount, bool fromP
                           mob.body.z, def.soundVolume, pitch);
     }
 
-    // `EntityMob`'s method -- **a monster that is hit turns on whoever hit it**,
+    // `EntityMob.attackEntityFrom` -- **a monster that is hit turns on whoever hit it**,
     // whatever it was doing and however far away. It is what makes a skeleton
     // shot from a distance start walking, and it is the only thing besides
     // `findPlayerToAttack` that ever writes `entityToAttack`. The jar excludes
-    // the mount, the rider and the mob itself; none of those can be the player
-    // here, so the test is the source alone.
+    // the mount, the rider and the mob itself.
     //
     // **`provokes` is ours and is the Creative exception** -- see
     // `MobPlayer::targetable`, which refuses the same player on the other side
     // of the search. Without it a monster hit by a Creative fist would hold a
     // target `findPlayerToAttack` will never hand it again, and would follow
     // somebody it cannot touch for the rest of its life.
-    if (def.hostile && fromPlayer && provokes && mob.health > 0) {
-        mob.targetingPlayer = true;
+    if (def.hostile && provokes && mob.health > 0) {
+        if (attacker != 0) {
+            bool bonded = attacker == mob.handle;
+            if (mob.mountIndex >= 0 && mob.mountIndex < mobs_.size()
+                && mobs_[mob.mountIndex].handle == attacker) {
+                bonded = true;
+            }
+            for (int r = 0; r < mobs_.size() && !bonded; ++r) {
+                bonded = mobs_[r].mountIndex == index && mobs_[r].handle == attacker;
+            }
+            if (!bonded) {
+                mob.target = attacker;
+            }
+        } else if (fromPlayer) {
+            mob.target = kTargetPlayer;
+        }
     }
 
     if (mob.health <= 0) {
@@ -743,11 +754,23 @@ float MobSystem::pathWeight(const tick::TickWorld& world, MobType type, i32 x, i
     return cellBrightness(world, x, y, z) - 0.5f;
 }
 
+int MobSystem::indexOfHandle(u32 handle) const
+{
+    if (handle == 0 || handle == kTargetPlayer) {
+        return -1;
+    }
+    for (int i = 0; i < mobs_.size(); ++i) {
+        if (mobs_[i].handle == handle) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 bool MobSystem::canSee(const tick::TickWorld& world, const Mob& mob, double x, double y,
                        double z) const
 {
-    // `EntityLiving`'s method -- the line-of-sight ray from one eye to the other hitting
-    // nothing. The port's ray
+    // `EntityLiving.canEntityBeSeen` -- `rayTraceBlocks(eye, theirEye) == null`. The port's ray
     // takes a direction and a length rather than two points, which is the same
     // segment written differently.
     const double eyeY = mob.body.y + double(mob.body.height) * kEyeScale;
@@ -942,10 +965,42 @@ bool MobSystem::updateCreatureActionState(tick::TickWorld& world, int index,
     // unreachable. It is reachable now, and `hostile` is what gates it.
     mob.hasAttacked = false;
 
+    // **Who the target is, as a position and a box.** The player is asked of
+    // `around`; another mob is looked up by handle and is gone when it is dead,
+    // exploded or despawned -- `isEntityAlive`, which drops the target below.
+    const MobPlayer* prey = nullptr;
+    MobPlayer mobPrey;
+    int preyMob = -1;
+    double preySeeY = 0.0;
+    if (mob.target == kTargetPlayer) {
+        if (around.player.present) {
+            prey = &around.player;
+            preySeeY = around.player.y;
+        }
+    } else if (mob.target != 0) {
+        const int at = indexOfHandle(mob.target);
+        if (at >= 0 && at != index && mobs_[at].alive && mobs_[at].health > 0) {
+            const Mob& other = mobs_[at];
+            mobPrey.present = true;
+            mobPrey.x = other.body.x;
+            mobPrey.y = other.body.y;
+            mobPrey.z = other.body.z;
+            mobPrey.box = other.body.box;
+            mobPrey.targetable = true;
+            prey = &mobPrey;
+            preyMob = at;
+            // `canEntityBeSeen` ends at the target's eye.
+            preySeeY = other.body.y + double(other.body.height) * kEyeScale;
+        }
+    }
+
     if (def.hostile) {
-        if (!mob.targetingPlayer) {
-            mob.targetingPlayer = findTarget(world, mob, around);
-            if (mob.targetingPlayer) {
+        if (mob.target == 0) {
+            if (findTarget(world, mob, around)) {
+                mob.target = kTargetPlayer;
+                prey = &around.player;
+                preySeeY = around.player.y;
+                preyMob = -1;
                 ++searchesThisTick_;
                 PathRoute route;
                 if (paths_.find(world, mob.body.box, mob.body.width, mob.body.height,
@@ -956,17 +1011,17 @@ bool MobSystem::updateCreatureActionState(tick::TickWorld& world, int index,
                     mob.path.clear();
                 }
             }
-        } else if (around.player.present && around.player.targetable) {
+        } else if (prey != nullptr && prey->targetable) {
             // `getDistanceToEntity` -- between positions, not between boxes,
             // and **a field of another original class is `sqrt` through a float**, which is why a mob at
             // exactly 2.5 blocks is a coin toss rather than a rule.
-            const double dx = mob.body.x - around.player.x;
-            const double dy = mob.body.y - around.player.y;
-            const double dz = mob.body.z - around.player.z;
+            const double dx = mob.body.x - prey->x;
+            const double dy = mob.body.y - prey->y;
+            const double dz = mob.body.z - prey->z;
             const float distance =
                 MathHelper::sqrtDouble(dx * dx + dy * dy + dz * dz);
-            if (canSee(world, mob, around.player.x, around.player.y, around.player.z)) {
-                attackTarget(world, index, around, distance);
+            if (canSee(world, mob, prey->x, preySeeY, prey->z)) {
+                attackTarget(world, index, around, *prey, preyMob, distance);
                 if (!mobs_[index].alive) {
                     // A creeper that went off. `F()` in the jar, and it is not
                     // a death: no drops, no death sound, no twenty ticks.
@@ -975,10 +1030,10 @@ bool MobSystem::updateCreatureActionState(tick::TickWorld& world, int index,
             }
         } else {
             // `entityToAttack = null` when the target is gone, which in the jar
-            // is a dead or unloaded player. **Switching to Creative arrives
+            // is a dead or unloaded entity. **Switching to Creative arrives
             // here too**, so a zombie already chasing somebody drops the chase
             // on the tick the mode changes rather than finishing its walk.
-            mob.targetingPlayer = false;
+            mob.target = 0;
         }
     }
 
@@ -989,13 +1044,13 @@ bool MobSystem::updateCreatureActionState(tick::TickWorld& world, int index,
     // **The two branches are exclusive**, which is what stops a mob that is
     // chasing somebody from also wandering: a monster with a target re-asks for
     // the path one tick in twenty and never draws the ten wander cells at all.
-    const bool chasing = !mob.hasAttacked && mob.targetingPlayer && around.player.present;
+    const bool chasing = !mob.hasAttacked && mob.target != 0 && prey != nullptr;
     if (chasing && (mob.path.empty() || rand_.nextInt(kRetargetOdds) == 0)) {
         {
             ++searchesThisTick_;
             PathRoute route;
             if (paths_.find(world, mob.body.box, mob.body.width, mob.body.height,
-                            around.player.x, around.player.box.minY, around.player.z,
+                            prey->x, prey->box.minY, prey->z,
                             kTargetPathRange, &route)) {
                 mob.path = route;
             } else {
@@ -1096,11 +1151,11 @@ bool MobSystem::updateCreatureActionState(tick::TickWorld& world, int index,
         // **`hasAttacked` turns the walk into a sidestep.** A skeleton that has
         // just fired points its body at you and converts the path's forward
         // into strafe plus forward about that heading, which is why one circles
-        // rather than marching in. `EntityCreature`'s method's the guard that there is a target
-        // and the mob is set to attack it.
-        if (mob.hasAttacked && mob.targetingPlayer && around.player.present) {
-            const double tx = around.player.x - mob.body.x;
-            const double tz = around.player.z - mob.body.z;
+        // rather than marching in. `EntityCreature.updatePlayerActionState`'s
+        // `if (hasAttacked && entityToAttack != null)`.
+        if (mob.hasAttacked && mob.target != 0 && prey != nullptr) {
+            const double tx = prey->x - mob.body.x;
+            const double tz = prey->z - mob.body.z;
             const float wasYaw = mob.yaw;
             mob.yaw = float(std::atan2(tz, tx) * 180.0 / kPi) - 90.0f;
             const float turned = (wasYaw - mob.yaw + 90.0f) * kPi_f / 180.0f;
@@ -1116,8 +1171,8 @@ bool MobSystem::updateCreatureActionState(tick::TickWorld& world, int index,
     // turning to face the target by up to 30 degrees, when there is one --
     // **faceEntity, and it is after
     // the path turn**, so a monster following a corridor still looks at you.
-    if (mob.targetingPlayer && around.player.present) {
-        faceTowards(mob, around.player.x, around.player.y, around.player.z, kTurnLimit);
+    if (mob.target != 0 && prey != nullptr) {
+        faceTowards(mob, prey->x, preySeeY, prey->z, kTurnLimit);
     }
 
     // A wall is jumped at, which is how an animal gets over the fence it has
@@ -1134,11 +1189,25 @@ bool MobSystem::updateCreatureActionState(tick::TickWorld& world, int index,
 }
 
 void MobSystem::attackTarget(tick::TickWorld& world, int index, const MobSurroundings& around,
-                             float distance)
+                             const MobPlayer& them, int themMob, float distance)
 {
     Mob& mob = mobs_[index];
     const MobDef& def = mobDef(mob.type);
-    const MobPlayer& them = around.player;
+
+    // `kh.attackEntityFrom(this, strength)` on whatever the target is. A player
+    // goes to the seam; a mob is hit in place, from here, with this mob as the
+    // source -- which pushes it, shears a sheep, and (for a monster) turns it on us.
+    const u32 selfHandle = mob.handle;
+    const double fromX = mob.body.x;
+    const double fromZ = mob.body.z;
+    auto hurtThem = [&](int strength) {
+        if (themMob < 0) {
+            around.hurtPlayer(strength, DamageSource::Monster, fromX, fromZ);
+        } else {
+            attack(world, themMob, strength, true, fromX, fromZ, true, false, true,
+                   selfHandle);
+        }
+    };
 
     switch (def.ai) {
     case MobAi::Bow: {
@@ -1211,7 +1280,7 @@ void MobSystem::attackTarget(tick::TickWorld& world, int index, const MobSurroun
         // off. It does not catch fire -- only `mb` and `cw` do.
         if (entityBrightness(world, mob) > kSunBurnBrightness
             && rand_.nextInt(kSpiderForgetOdds) == 0) {
-            mob.targetingPlayer = false;
+            mob.target = 0;
             mob.path.clear();
             break;
         }
@@ -1221,8 +1290,7 @@ void MobSystem::attackTarget(tick::TickWorld& world, int index, const MobSurroun
             if (distance < kMeleeRange && them.box.maxY > mob.body.box.minY
                 && them.box.minY < mob.body.box.maxY) {
                 mob.attackTime = i16(kAttackCooldown);
-                around.hurtPlayer(def.attackStrength, DamageSource::Monster, mob.body.x,
-                                  mob.body.z);
+                hurtThem(def.attackStrength);
             }
             break;
         }
@@ -1252,7 +1320,7 @@ void MobSystem::attackTarget(tick::TickWorld& world, int index, const MobSurroun
             break;
         }
         mob.attackTime = i16(kAttackCooldown);
-        around.hurtPlayer(def.attackStrength, DamageSource::Monster, mob.body.x, mob.body.z);
+        hurtThem(def.attackStrength);
         break;
     }
     }
@@ -1681,9 +1749,7 @@ void MobSystem::shove(Mob& mob, double otherX, double otherZ, double* otherMotio
     }
 }
 
-// **`EntityLiving`'s method's first block** -- the walk towards where the server last said.
-//
-// While interpolation steps remain, position moves 1/steps of the way towards the target on every axis (pitch too), yaw moves by the wrapped difference over the same count, the count drops by one, and the position and rotation are applied.
+// **`EntityLiving.onLivingUpdate`'s first block** -- the walk towards where the server last said.
 //
 // The divisor is what is *left* on the clock, not what it started at, so the
 // gap is closed by a third, then a half, then wholly -- a body that hears
@@ -1708,7 +1774,7 @@ void MobSystem::interpolateToServer(Mob& mob) const
         --mob.smoothTicks;
     }
 
-    // **The position is this port's, not `EntityLiving`'s method's**: predicted past a late
+    // **The position is this port's, not `onLivingUpdate`'s**: predicted past a late
     // packet and taken back on a wrong guess. See core/entity/server_track.hpp.
     double x = mob.body.x;
     double y = mob.body.y;
@@ -1781,7 +1847,7 @@ void MobSystem::headingAndLight(const tick::TickWorld& world, Mob& mob, double b
     // sun. `EntityFX`/`RenderLiving` read the world's light at the entity on every frame; this
     // is the tick's share of that.
     mob.light = packedLightAt(world, mob.body.x,
-                              mob.body.y + double(mob.body.height) * 0.5, mob.body.z);
+                              mob.body.y + double(mob.body.height) * 0.66, mob.body.z);
 }
 
 void MobSystem::strikeGuest(void* ctx, int, DamageSource, double, double)
@@ -2192,8 +2258,7 @@ void MobSystem::tick(tick::TickWorld& world, const MobSurroundings& around)
         // ---- the body's heading, `EntityLiving`'s method's tail -----------------------
         headingAndLight(world, mob, beforeX, beforeZ);
 
-        // `EntityMob`'s method's last line: **the removal of the mob when the difficulty is
-        // peaceful**,
+        // `EntityMob.onUpdate`'s last line: **`if (world.difficulty == 0) setEntityDead()`**,
         // after the whole tick and not before it. So on Peaceful a monster is
         // spawned, ticks once, and is gone -- it is a removal and not a
         // suppression, which is why the 200-cap spawner still runs and still

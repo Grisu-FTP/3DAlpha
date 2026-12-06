@@ -11,12 +11,15 @@
 
 #include <3ds.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
 #include <detail_shader_shbin.h>
 #include <outline_shader_shbin.h>
+#include <cloud_shader_shbin.h>
 #include <quad_shader_shbin.h>
+#include <snow_shader_shbin.h>
 #include <world_shader_shbin.h>
 
 namespace mc::ctr {
@@ -40,6 +43,32 @@ void geoTrace(const char* what)
 
 
 namespace {
+
+// **`EntityRenderer.setupViewBobbing`** -- the walk's sway. In the jar it is
+// `glTranslatef(sin(w*PI)*a*0.5, -|cos(w*PI)*a|, 0)`, a roll of `sin(w*PI)*a*3`,
+// a pitch of `|cos(w*PI + 0.2)*a|*5` and a further pitch of `tilt`, all made
+// before the camera's own turn -- so an eye-space transform that premultiplies
+// the view. `walk` is the interpolated distance walked, `amp` the smoothed
+// sway and `tilt` the smoothed fall pitch, as `ctr::Camera` carries them.
+C3D_Mtx bobMatrix(float walk, float amp, float tilt)
+{
+    constexpr float kPi = 3.14159265358979f;
+    constexpr float kDeg = kPi / 180.0f;
+    const float tx = std::sin(walk * kPi) * amp * 0.5f;
+    const float ty = -std::fabs(std::cos(walk * kPi) * amp);
+    const float roll = std::sin(walk * kPi) * amp * 3.0f * kDeg;
+    const float pitch = std::fabs(std::cos(walk * kPi + 0.2f) * amp) * 5.0f * kDeg + tilt * kDeg;
+    const float cr = std::cos(roll), sr = std::sin(roll);
+    const float cp = std::cos(pitch), sp = std::sin(pitch);
+    // T * Rz(roll) * Rx(pitch), multiplied out. A C3D_FVec row stores x, y, z
+    // and w as the four columns.
+    C3D_Mtx m;
+    Mtx_Identity(&m);
+    m.r[0].x = cr;   m.r[0].y = -sr * cp; m.r[0].z = sr * sp;  m.r[0].w = tx;
+    m.r[1].x = sr;   m.r[1].y = cr * cp;  m.r[1].z = -cr * sp; m.r[1].w = ty;
+    m.r[2].x = 0.0f; m.r[2].y = sp;       m.r[2].z = cp;       m.r[2].w = 0.0f;
+    return m;
+}
 
 // **The sky and the fog are the same colour and neither is a constant any more.**
 //
@@ -201,6 +230,18 @@ constexpr float kHeldItemFocalBlocks = 0.72f;
 // citro3d's own default, restored on the way out -- see C3D_Init.
 constexpr float kDepthMapScale = -1.0f;
 constexpr float kDepthMapOffset = 0.0f;
+
+// **Where the sky is, in the depth buffer: one level above clear.** The sky is
+// drawn after the opaque terrain, not before it, and tested against it, so the
+// pixels the ground covers -- most of them -- never pay for the sky's fragments
+// (`C3D_DepthMap` with no scale puts every sky fragment here). Depth is reversed,
+// cleared to 0 with nearer larger, so this is behind everything drawn and in
+// front of nothing. 2^-20 is sixteen levels of the 24-bit buffer: above the
+// clear by a margin no rounding eats, and below every terrain fragment but
+// those within a hair of the far plane: under a block at render distance 8,
+// six at the debug page's 24. The far plane is 1.414 times past the fog's end
+// (see `farPlane`), so that band is always terrain drawn in the fog's colour.
+constexpr float kSkyDepth = 1.0f / 1048576.0f;
 
 // The alpha test, and it is the original's own rather than a threshold of ours.
 //
@@ -366,33 +407,16 @@ bool drainGpu(float seconds)
 // wedged the GPU is told rather than left holding a dead console.
 constexpr float kGpuDrainSeconds = 0.5f;
 
-// **The matrix for a pass written in `render::kEntityUnitsPerBlock`**: the eye's
-// block folded in as a translation, as every entity pass folds it, and then the
-// scale from 1/256 of a block back to the 1/1024 the detail shader divides by.
-// Translation first, from the unscaled columns, because the scale belongs
-// inside it. `drawSigns` does the same at 1/512. See
-// core/render/entity_range.hpp.
-// The same translate with detail-vertex units left as they are, for the passes that
-// share a frame with an entity pass but were built in those.
-C3D_Mtx detailMatrix(const C3D_Mtx& viewProjection, float tx, float ty, float tz)
+// `viewProjection` with a translation by (tx, ty, tz) blocks put in front of
+// it: what a mesh in blocks, in detail units about some point, or in the entity
+// encoding about the eye's block needs. The last says so to the shader too;
+// see `Renderer::setDetailMvp`.
+C3D_Mtx translatedMatrix(const C3D_Mtx& viewProjection, float tx, float ty, float tz)
 {
     C3D_Mtx mvp = viewProjection;
     for (int row = 0; row < 4; ++row) {
         const float* r = viewProjection.r[row].c;
         mvp.r[row].c[0] = r[3] * tx + r[2] * ty + r[1] * tz + r[0];
-    }
-    return mvp;
-}
-
-C3D_Mtx entityMatrix(const C3D_Mtx& viewProjection, float tx, float ty, float tz)
-{
-    C3D_Mtx mvp = viewProjection;
-    for (int row = 0; row < 4; ++row) {
-        const float* r = viewProjection.r[row].c;
-        mvp.r[row].c[0] = r[3] * tx + r[2] * ty + r[1] * tz + r[0];
-        mvp.r[row].c[1] = r[1] * render::kEntityUnitScale;
-        mvp.r[row].c[2] = r[2] * render::kEntityUnitScale;
-        mvp.r[row].c[3] = r[3] * render::kEntityUnitScale;
     }
     return mvp;
 }
@@ -450,6 +474,17 @@ bool Renderer::buildPipeline(Pipeline* pipeline, const void* shbin, u32 shbinSiz
     pipeline->uLocSeam = shaderInstanceGetUniformLocation(pipeline->program.vertexShader, "seam");
     pipeline->uLocSeamDir =
         shaderInstanceGetUniformLocation(pipeline->program.vertexShader, "seamDir");
+    // libctru counts a uniform's location from the float registers' base (0x10),
+    // so a bool comes back offset by the bool registers' own base, 0x78, less
+    // that: `b0` is location 104. **Kept as libctru gives it**: citro3d's
+    // `C3D_BoolUnifSet` takes the location and subtracts the 0x68 itself
+    // (c3d/uniforms.h). Subtracting it here as well handed it -104, whose
+    // `BIT()` sets nothing -- the shader never decoded the entity encoding, and
+    // every mob past 16 blocks was drawn nearer than it stood.
+    constexpr int kBoolUniformBase = 0x78 - 0x10;
+    const int entityUnits =
+        shaderInstanceGetUniformLocation(pipeline->program.vertexShader, "entityunits");
+    pipeline->uBoolEntityUnits = entityUnits >= kBoolUniformBase ? entityUnits : -1;
 
     AttrInfo_Init(&pipeline->attrs);
     if (detail) {
@@ -519,12 +554,12 @@ bool Renderer::buildOutlinePipeline(const void* shbin, u32 shbinSize)
     // one: the slime's shell is a *pass* and not a box, so it cannot share a
     // draw with the models it is drawn over. See `drawMobs`.
     mobShellVerts_ =
-        linearAlloc(sizeof(mesh::DetailVertex) * usize(render::kMobShellMaxVertices));
+        linearAlloc(sizeof(mesh::DetailVertex) * usize(kMaxMobShellVertices));
     // 6 KB more, and its own buffer for the same reason again: the spider's eye
     // page is a *pass* with its own blend, its own alpha source and -- unlike
     // the shell -- depth writes left on, so it cannot share a draw with either
     // of the two above it.
-    mobEyeVerts_ = linearAlloc(sizeof(mesh::DetailVertex) * usize(render::kMobEyeMaxVertices));
+    mobEyeVerts_ = linearAlloc(sizeof(mesh::DetailVertex) * usize(kMaxMobEyeVertices));
     // 16 KB more, and a buffer of its own rather than room at the end of the
     // one above: a mob's flames come off the *block* atlas and its body off the
     // entity sheet, so the two are different draws whatever they are built
@@ -551,6 +586,34 @@ bool Renderer::buildOutlinePipeline(const void* shbin, u32 shbinSize)
     // eye it is drawn in. See core/render/water_overlay.hpp.
     waterOverlayVerts_ =
         linearAlloc(sizeof(mesh::DetailVertex) * usize(render::kWaterOverlayVertices));
+    // 64 bytes for the vignette: one quad over the screen, in the chat's
+    // pixel units, sampling the whole sheet.
+    vignetteVerts_ = linearAlloc(sizeof(mesh::DetailVertex) * 4);
+    if (vignetteVerts_ != nullptr) {
+        auto* verts = static_cast<mesh::DetailVertex*>(vignetteVerts_);
+        const int corner[4][2] = {{0, 0}, {400, 0}, {400, 240}, {0, 240}};
+        for (int c = 0; c < 4; ++c) {
+            mesh::DetailVertex v{};
+            v.x = i16(corner[c][0] * render::kChatUnitsPerPixel);
+            v.y = i16(corner[c][1] * render::kChatUnitsPerPixel);
+            v.z = 0;
+            v.u = i16(corner[c][0] == 0 ? 0 : mesh::kUvUnitsPerAtlas);
+            v.v = i16(corner[c][1] == 0 ? 0 : mesh::kUvUnitsPerAtlas);
+            v.r = v.g = v.b = 0xFF;
+            v.light = 0xFF;
+            verts[c] = v;
+        }
+        GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * 4);
+    }
+    // 16 KB for the shadows, rebuilt in each eye as the entity flames are.
+    // See core/render/shadow_mesh.hpp.
+    shadowVerts_ = linearAlloc(sizeof(mesh::DetailVertex) * usize(kMaxShadowVertices));
+    // 56 KB for the snow, rebuilt once a frame. See core/render/snow_mesh.hpp.
+    snowVerts_ = linearAlloc(sizeof(mesh::DetailVertex) * usize(render::kSnowMaxVertices));
+    // 64 bytes for the block over the view; see setInsideBlock.
+    insideBlockVerts_ =
+        linearAlloc(sizeof(mesh::DetailVertex) * usize(render::kInsideBlockOverlayVertices));
+    insideBlockBuilt_ = -1;
     // 70 KB for the whole sky -- two 169-quad planes, the sun, the moon and 780
     // stars -- written once below and never again. See core/render/sky.hpp.
     skyVerts_ = linearAlloc(sizeof(mesh::DetailVertex) * usize(render::kSkyVertexCount));
@@ -640,10 +703,10 @@ void Renderer::drawParticles(const C3D_Mtx& viewProjection, i32 originChunkX,
     }
 
     // The quads are relative to the eye's *block*, not to the chunk origin the
-    // rest of the frame uses: a detail position is a signed short of 1/1024
-    // blocks and reaches 32 blocks, where a chunk-relative one would have to
-    // reach the whole render distance. Flooring keeps the translation exact in
-    // a float.
+    // rest of the frame uses: the entity encoding (core/render/entity_units.hpp)
+    // is finest near its origin and reaches 164 blocks, where a chunk-relative
+    // one would have to reach the whole render distance. Flooring keeps the
+    // translation exact in a float.
     const double eyeBlockX = std::floor(particleEyeX_);
     const double eyeBlockY = std::floor(particleEyeY_);
     const double eyeBlockZ = std::floor(particleEyeZ_);
@@ -712,7 +775,7 @@ void Renderer::drawParticles(const C3D_Mtx& viewProjection, i32 originChunkX,
         const float* r = viewProjection.r[row].c;
         mvp.r[row].c[0] = r[3] * tx + r[2] * ty + r[1] * tz + r[0];
     }
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    setDetailMvp(mvp, true);
 
     bool rebound = false;
     int base = 0;
@@ -754,11 +817,12 @@ void Renderer::drawParticles(const C3D_Mtx& viewProjection, i32 originChunkX,
 }
 
 void Renderer::setItemEntities(const mc::entity::ItemEntitySystem* items,
-                              float viewYawDegrees, double eyeX, double eyeY, double eyeZ,
-                              float partial)
+                              float viewYawDegrees, float viewPitchDegrees, double eyeX,
+                              double eyeY, double eyeZ, float partial)
 {
     items_ = items;
     itemViewYaw_ = viewYawDegrees;
+    itemViewPitch_ = viewPitchDegrees;
     itemEyeX_ = eyeX;
     itemEyeY_ = eyeY;
     itemEyeZ_ = eyeZ;
@@ -768,12 +832,12 @@ void Renderer::setItemEntities(const mc::entity::ItemEntitySystem* items,
 void Renderer::drawItemEntities(const C3D_Mtx& viewProjection, i32 originChunkX,
                                 i32 originChunkZ)
 {
-    if (items_ == nullptr || items_->count() == 0 || itemVerts_ == nullptr) {
+    const bool anySnowballs = snowballs_ != nullptr && snowballs_->count() > 0;
+    if (items_ == nullptr || (items_->count() == 0 && !anySnowballs) || itemVerts_ == nullptr) {
         return;
     }
 
-    // The same eye-block origin the particles use, and for the same reason: a
-    // detail position is a signed short of 1/1024 blocks and reaches 32.
+    // The same eye-block origin the particles use, and for the same reason.
     const double eyeBlockX = std::floor(itemEyeX_);
     const double eyeBlockY = std::floor(itemEyeY_);
     const double eyeBlockZ = std::floor(itemEyeZ_);
@@ -790,7 +854,7 @@ void Renderer::drawItemEntities(const C3D_Mtx& viewProjection, i32 originChunkX,
         const float* r = viewProjection.r[row].c;
         mvp.r[row].c[0] = r[3] * tx + r[2] * ty + r[1] * tz + r[0];
     }
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    setDetailMvp(mvp, true);
 
     auto* verts = static_cast<mesh::DetailVertex*>(itemVerts_);
 
@@ -818,7 +882,7 @@ void Renderer::drawItemEntities(const C3D_Mtx& viewProjection, i32 originChunkX,
     // A pack with no gui/items.png. The bottom screen falls back to a terrain
     // tile for these; here there is nothing to fall back to that would not be a
     // lie, so they are not drawn. See core/texture/atlas_image.hpp.
-    const int itemCount =
+    int itemCount =
         atlas_.hasItems() ? render::buildItemEntities(*items_, itemViewYaw_, eyeBlockX,
                                                       eyeBlockY, eyeBlockZ, itemPartial_,
                                                       item::IconSheet::Items,
@@ -826,6 +890,15 @@ void Renderer::drawItemEntities(const C3D_Mtx& viewProjection, i32 originChunkX,
                                                       kMaxItemVertices - terrainCount,
                                                       &itemCutoff, &view)
                           : 0;
+    // **Snowballs go on the end of the items-sheet span**: they are
+    // `gui/items.png` quads like the dropped sprites and need no pass of their
+    // own.
+    if (anySnowballs && atlas_.hasItems()) {
+        const int used = terrainCount + itemCount;
+        itemCount += render::buildSnowballs(*snowballs_, itemViewYaw_, itemViewPitch_,
+                                            eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+                                            verts + used, kMaxItemVertices - used, &view);
+    }
     if (terrainCount + itemCount < 4) {
         return;
     }
@@ -902,9 +975,8 @@ void Renderer::drawFallingBlocks(const C3D_Mtx& viewProjection, i32 originChunkX
     const float ty = float(eyeBlockY);
     const float tz = float(eyeBlockZ - double(originChunkZ) * 16.0);
 
-    // Scaled back from render::kEntityUnitsPerBlock, as `drawMobs` is.
-    const C3D_Mtx mvp = entityMatrix(viewProjection, tx, ty, tz);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    // In the entity encoding, as `drawMobs` is.
+    setDetailMvp(translatedMatrix(viewProjection, tx, ty, tz), true);
 
     C3D_BufInfo bufInfo;
     BufInfo_Init(&bufInfo);
@@ -966,17 +1038,12 @@ void Renderer::drawPrimedTnt(const C3D_Mtx& viewProjection, i32 originChunkX,
     const float ty = float(eyeBlockY);
     const float tz = float(eyeBlockZ - double(originChunkZ) * 16.0);
 
-    // The cube is in render::kEntityUnitsPerBlock and the flash in plain
-    // blocks, so they take the same translation and different scales.
-    C3D_Mtx mvp = viewProjection;
-    for (int row = 0; row < 4; ++row) {
-        const float* r = viewProjection.r[row].c;
-        mvp.r[row].c[0] = r[3] * tx + r[2] * ty + r[1] * tz + r[0];
-    }
-    const C3D_Mtx cubeMvp = entityMatrix(viewProjection, tx, ty, tz);
+    // The cube is in the entity encoding and the flash in plain blocks, so they
+    // take the same translation and the cube says how it counts.
+    const C3D_Mtx mvp = translatedMatrix(viewProjection, tx, ty, tz);
 
     bindPipeline(detailPipeline_);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &cubeMvp);
+    setDetailMvp(mvp, true);
 
     C3D_BufInfo bufInfo;
     BufInfo_Init(&bufInfo);
@@ -1141,7 +1208,7 @@ void Renderer::drawPaintings(const C3D_Mtx& viewProjection, i32 originChunkX,
         const float* r = viewProjection.r[row].c;
         mvp.r[row].c[0] = r[3] * tx + r[2] * ty + r[1] * tz + r[0];
     }
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    setDetailMvp(mvp, true);
 
     C3D_BufInfo bufInfo;
     BufInfo_Init(&bufInfo);
@@ -1191,7 +1258,7 @@ void Renderer::drawArrows(const C3D_Mtx& viewProjection, i32 originChunkX, i32 o
         const float* r = viewProjection.r[row].c;
         mvp.r[row].c[0] = r[3] * tx + r[2] * ty + r[1] * tz + r[0];
     }
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    setDetailMvp(mvp, true);
 
     C3D_BufInfo bufInfo;
     BufInfo_Init(&bufInfo);
@@ -1233,9 +1300,8 @@ void Renderer::drawBoats(const C3D_Mtx& viewProjection, i32 originChunkX, i32 or
     const float ty = float(eyeBlockY);
     const float tz = float(eyeBlockZ - double(originChunkZ) * 16.0);
 
-    // Scaled back from render::kEntityUnitsPerBlock; see `entityMatrix`.
-    const C3D_Mtx mvp = entityMatrix(viewProjection, tx, ty, tz);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    // In the entity encoding; see `setDetailMvp`.
+    setDetailMvp(translatedMatrix(viewProjection, tx, ty, tz), true);
 
     C3D_BufInfo bufInfo;
     BufInfo_Init(&bufInfo);
@@ -1271,10 +1337,13 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
     const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
 
     auto* verts = static_cast<mesh::DetailVertex*>(mobVerts_);
+    // Which animals the solid pass drew, for the shell and eye passes to draw
+    // the same ones -- see `render::buildMobShells`.
+    render::DrawCutoff mobsAdmitted;
     int written = 0;
     if (liveMobs > 0) {
         written = render::buildMobs(*mobs_, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
-                                    verts, render::kMobMaxVertices, &view);
+                                    verts, kMaxMobOnlyVertices, &view, &mobsAdmitted);
     }
     // **The miniatures append to the same buffer**, so a spawner costs no bind
     // and no draw call of its own -- see the note on `kMaxMobVertices`. They
@@ -1315,7 +1384,8 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
         shellVertices = render::buildMobShells(*mobs_, eyeBlockX, eyeBlockY, eyeBlockZ,
                                                itemPartial_,
                                                static_cast<mesh::DetailVertex*>(mobShellVerts_),
-                                               render::kMobShellMaxVertices, &view);
+                                               kMaxMobShellVertices, &view,
+                                               &mobsAdmitted);
     }
 
     // **`ok`'s render pass 0**: the spider's head from the eye page, in its own
@@ -1325,7 +1395,8 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
         eyeVertices = render::buildMobEyes(*mobs_, eyeBlockX, eyeBlockY, eyeBlockZ,
                                            itemPartial_,
                                            static_cast<mesh::DetailVertex*>(mobEyeVerts_),
-                                           render::kMobEyeMaxVertices, &view);
+                                           kMaxMobEyeVertices, &view,
+                                           &mobsAdmitted);
     }
 
     const bool carried =
@@ -1359,9 +1430,8 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
     const float ty = float(eyeBlockY);
     const float tz = float(eyeBlockZ - double(originChunkZ) * 16.0);
 
-    // Scaled back from render::kEntityUnitsPerBlock; see `entityMatrix`.
-    const C3D_Mtx mvp = entityMatrix(viewProjection, tx, ty, tz);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    // In the entity encoding; see `setDetailMvp`.
+    setDetailMvp(translatedMatrix(viewProjection, tx, ty, tz), true);
 
     C3D_BufInfo bufInfo;
     if (written >= 4) {
@@ -1393,11 +1463,9 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
         atlas_.bindEntity(0);
     }
 
-    // **What they carry**, each off its own sheet and in detail units, and then
-    // the entity sheet and matrix put back for the passes below.
+    // **What they carry**, each off its own sheet but in the same encoding, and
+    // then the entity sheet put back for the passes below.
     if (players.heldCount[0] >= 4 || players.heldCount[1] >= 4) {
-        const C3D_Mtx detail = detailMatrix(viewProjection, tx, ty, tz);
-        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &detail);
         if (players.heldCount[0] >= 4) {
             atlas_.bind(0, wireframe_);
             drawCarried(players.held[0], players.heldCount[0]);
@@ -1407,7 +1475,6 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
             drawCarried(players.held[1], players.heldCount[1]);
         }
         atlas_.bindEntity(0);
-        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
     }
 
     if (shellVertices >= 4) {
@@ -1575,9 +1642,8 @@ void Renderer::drawEntityFire(const C3D_Mtx& viewProjection, i32 originChunkX,
     const float ty = float(eyeBlockY);
     const float tz = float(eyeBlockZ - double(originChunkZ) * 16.0);
 
-    // The flames are in render::kEntityUnitsPerBlock too.
-    const C3D_Mtx mvp = entityMatrix(viewProjection, tx, ty, tz);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    // The flames are in the entity encoding too.
+    setDetailMvp(translatedMatrix(viewProjection, tx, ty, tz), true);
 
     C3D_BufInfo bufInfo;
     BufInfo_Init(&bufInfo);
@@ -1588,6 +1654,275 @@ void Renderer::drawEntityFire(const C3D_Mtx& viewProjection, i32 originChunkX,
     C3D_DrawElements(GPU_TRIANGLES, quads * 6, C3D_UNSIGNED_SHORT, indices_);
     ++frameStats_.drawCalls;
     frameStats_.quads += usize(quads);
+}
+
+// **Entity shadows** -- `Render.renderShadow`: the shadow texture on the top
+// of every block under an entity, cut to its shadow square and faded with the
+// height above it. The quads are in detail units about the eye's block, as a
+// section's are about its corner, so they take the section's matrix.
+//
+// **Alpha is the vertex's red byte.** The detail vertex has no alpha of its
+// own and the mesh writes the fade there; stage 0 multiplies the texture's
+// alpha by it and keeps the texture's colour, with src-alpha blending, which
+// is `glColor4f(1, 1, 1, alpha)` over `shadow.png`. The alpha test stays on,
+// as a1.1.2's entity pass leaves it.
+void Renderer::drawShadows(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ)
+{
+    if (!shadowsEnabled_ || shadowWorld_ == nullptr || shadowVerts_ == nullptr
+        || !atlas_.hasShadow()) {
+        return;
+    }
+
+    const double eyeBlockX = std::floor(itemEyeX_);
+    const double eyeBlockY = std::floor(itemEyeY_);
+    const double eyeBlockZ = std::floor(itemEyeZ_);
+    const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
+
+    render::ShadowScene scene;
+    scene.mobs = mobs_;
+    scene.items = items_;
+    scene.fallingBlocks = fallingBlocks_;
+    scene.primedTnt = primedTnt_;
+    scene.boats = boats_;
+    scene.minecarts = minecarts_;
+    scene.players = remotePlayers_;
+    scene.self = selfPlayer_;
+
+    auto* verts = static_cast<mesh::DetailVertex*>(shadowVerts_);
+    const int written = render::buildShadows(*shadowWorld_, scene, itemEyeX_, itemEyeY_,
+                                             itemEyeZ_, eyeBlockX, eyeBlockY, eyeBlockZ,
+                                             itemPartial_, verts, kMaxShadowVertices,
+                                             &view);
+    if (written < 4) {
+        return;
+    }
+    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(written));
+
+    bindPipeline(detailPipeline_);
+    const float tx = float(eyeBlockX - double(originChunkX) * 16.0);
+    const float ty = float(eyeBlockY);
+    const float tz = float(eyeBlockZ - double(originChunkZ) * 16.0);
+    const C3D_Mtx mvp = translatedMatrix(viewProjection, tx, ty, tz);
+    setDetailMvp(mvp);
+
+    atlas_.bindShadow(0);
+    C3D_TexEnv* env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_TEXTURE0, GPU_TEXTURE0);
+    C3D_TexEnvFunc(env, C3D_RGB, GPU_REPLACE);
+    C3D_TexEnvSrc(env, C3D_Alpha, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+    C3D_TexEnvOpAlpha(env, GPU_TEVOP_A_SRC_ALPHA, GPU_TEVOP_A_SRC_R, GPU_TEVOP_A_SRC_ALPHA);
+    C3D_TexEnvFunc(env, C3D_Alpha, GPU_MODULATE);
+    for (int i = 1; i < 3; ++i) {
+        C3D_TexEnvInit(C3D_GetTexEnv(i));
+    }
+
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_COLOR);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+
+    C3D_BufInfo bufInfo;
+    BufInfo_Init(&bufInfo);
+    BufInfo_Add(&bufInfo, verts, sizeof(mesh::DetailVertex), 3, 0x210);
+    C3D_SetBufInfo(&bufInfo);
+    const int quads = written / 4;
+    C3D_DrawElements(GPU_TRIANGLES, quads * 6, C3D_UNSIGNED_SHORT, indices_);
+    ++frameStats_.drawCalls;
+    frameStats_.quads += usize(quads);
+
+    // Back to the state the passes after this expect, culling included: the
+    // caller turns it back on for the water.
+    applyWorldState();
+    C3D_CullFace(GPU_CULL_NONE);
+}
+
+// **How far the grid reaches past the fade**, as a share of where it ends.
+// The fade is in the depth, as the fog is, and the depth of a point at a
+// screen corner is about 0.59 of its distance (the top screen's 70-degree
+// view, 53.7 degrees from its axis to a corner). The grid's edge has to be
+// past the fade there too, or it shows.
+constexpr float kCloudReachPerFade = 1.7f;
+
+bool Renderer::buildCloudGrid()
+{
+    const int radius =
+        render::cloudGridRadius(float(config_.meshDistance) * 16.0f * kCloudReachPerFade);
+    if (radius == cloudGridRadius_ && cloudGridVertices_ > 0) {
+        return true;
+    }
+    // Only a render distance change gets here, never an ordinary frame, and
+    // C3D_FrameBegin has already waited out the frame that last read it.
+    const int needed = render::cloudGridVertices(radius);
+    if (needed > cloudGridCapacity_) {
+        if (cloudGridVerts_ != nullptr) {
+            linearFree(cloudGridVerts_);
+        }
+        cloudGridVertices_ = 0;
+        cloudGridRadius_ = 0;
+        cloudGridCapacity_ = 0;
+        cloudGridVerts_ = linearAlloc(sizeof(mesh::DetailVertex) * usize(needed));
+        if (cloudGridVerts_ == nullptr) {
+            return false;
+        }
+        cloudGridCapacity_ = needed;
+    }
+    auto* verts = static_cast<mesh::DetailVertex*>(cloudGridVerts_);
+    cloudGridVertices_ = render::buildCloudGrid(verts, cloudGridCapacity_, radius);
+    cloudGridRadius_ = cloudGridVertices_ > 0 ? radius : 0;
+    if (cloudGridVertices_ > 0) {
+        GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(cloudGridVertices_));
+    }
+    return cloudGridVertices_ > 0;
+}
+
+// **`RenderGlobal.renderClouds`, the fancy path**: the grid of 8 x 8 texel
+// slabs about the eye, scrolled and lifted by uniforms -- see
+// shaders/cloud.v.pica and core/render/cloud_mesh.hpp. Twice, as the jar
+// draws it: depth only, then colour where the depth is equal, so a slab's
+// hidden faces never blend over its near ones.
+//
+// **Fog and fade per pixel** through the ramp on unit 1: stage 1 mixes the
+// fog colour in by the ramp's red and multiplies the alpha by its alpha. The
+// fade is the Switch port's, not the jar's, and is in the depth here rather
+// than the horizontal distance, because the depth is what a texture
+// coordinate can carry exactly.
+//
+// **Not under water or in lava.** The fog there is exponential, which the ramp
+// is not, and it has the layer 99% fogged at the nearest it can be.
+void Renderer::drawClouds(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ)
+{
+    if (!cloudsEnabled_ || weatherWorld_ == nullptr || cloudPipeline_.dvlb == nullptr
+        || !atlas_.hasClouds() || !atlas_.hasCloudRamp() || fogExp2_ > 0.0f
+        || !buildCloudGrid()) {
+        return;
+    }
+    const render::CloudFrame frame =
+        render::cloudFrame(itemEyeX_, itemEyeY_, itemEyeZ_, cloudTicks_, itemPartial_);
+
+    bindPipeline(cloudPipeline_);
+    const C3D_Mtx mvp = translatedMatrix(viewProjection,
+                                         float(itemEyeX_ - double(originChunkX) * 16.0),
+                                         float(itemEyeY_),
+                                         float(itemEyeZ_ - double(originChunkZ) * 16.0));
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, cloudPipeline_.uLocMvp, &mvp);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uLocCloudOrigin_, frame.offsetX, frame.height,
+                  frame.offsetZ, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uLocCloudUv_, frame.u0, frame.v0,
+                  frame.drawBottom ? 0.0f : 1.0f, frame.drawTop ? 0.0f : 1.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uLocCloudColour_, cloudColour_[0], cloudColour_[1],
+                  cloudColour_[2], 1.0f);
+    const render::CloudFade fade = render::cloudFade(fogEndBlocks(), cloudGridRadius_);
+    const float span = fade.end - fade.start > 0.0f ? fade.end - fade.start : 1.0f;
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uLocCloudFade_, -1.0f / span, fade.end / span, 0.0f, 0.0f);
+    constexpr float kRampTexels = float(Atlas::kCloudRampEdge);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uLocCloudRamp_, (kRampTexels - 1.0f) / kRampTexels,
+                  0.5f / kRampTexels, 0.0f, 0.0f);
+
+    atlas_.bindClouds(0);
+    atlas_.bindCloudRamp(1);
+    C3D_TexEnv* env0 = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env0);
+    C3D_TexEnvSrc(env0, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc(env0, C3D_Both, GPU_MODULATE);
+    C3D_TexEnv* env1 = C3D_GetTexEnv(1);
+    C3D_TexEnvInit(env1);
+    C3D_TexEnvSrc(env1, C3D_RGB, GPU_CONSTANT, GPU_PREVIOUS, GPU_TEXTURE1);
+    C3D_TexEnvOpRgb(env1, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR,
+                    GPU_TEVOP_RGB_SRC_R);
+    C3D_TexEnvFunc(env1, C3D_RGB, GPU_INTERPOLATE);
+    C3D_TexEnvColor(env1, fogColour_);
+    C3D_TexEnvSrc(env1, C3D_Alpha, GPU_PREVIOUS, GPU_TEXTURE1, GPU_PREVIOUS);
+    C3D_TexEnvFunc(env1, C3D_Alpha, GPU_MODULATE);
+    C3D_TexEnvInit(C3D_GetTexEnv(2));
+
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE,
+                   GPU_ONE_MINUS_SRC_ALPHA);
+
+    // In runs the shared index buffer covers; one run at any 3DS distance.
+    const int quads = cloudGridVertices_ / 4;
+    for (int pass = 0; pass < 2; ++pass) {
+        C3D_DepthTest(true, GPU_GEQUAL, pass == 0 ? GPU_WRITE_DEPTH : GPU_WRITE_ALL);
+        for (int first = 0; first < quads; first += mesh::kMaxQuadsPerSection) {
+            const int run = std::min(quads - first, mesh::kMaxQuadsPerSection);
+            C3D_BufInfo bufInfo;
+            BufInfo_Init(&bufInfo);
+            BufInfo_Add(&bufInfo,
+                        static_cast<mesh::DetailVertex*>(cloudGridVerts_) + usize(first) * 4,
+                        sizeof(mesh::DetailVertex), 3, 0x210);
+            C3D_SetBufInfo(&bufInfo);
+            C3D_DrawElements(GPU_TRIANGLES, run * 6, C3D_UNSIGNED_SHORT, indices_);
+            ++frameStats_.drawCalls;
+            frameStats_.quads += usize(run);
+        }
+    }
+    applyWorldState();
+}
+
+// **`EntityRenderer.renderSnow`**: crossed quads in the columns round the eye
+// of a snow-covered world, blended, alpha-tested, unfogged, writing depth as
+// the jar leaves it. Built once a frame, in the left eye; the right eye's
+// draw reads the same vertices, and both run after both are recorded.
+void Renderer::drawSnow(int eye, const C3D_Mtx& viewProjection, i32 originChunkX,
+                        i32 originChunkZ)
+{
+    if (weatherWorld_ == nullptr || snowPipeline_.dvlb == nullptr || snowVerts_ == nullptr
+        || !atlas_.hasSnow()) {
+        return;
+    }
+    const double ox = std::floor(itemEyeX_);
+    const double oy = std::floor(itemEyeY_);
+    const double oz = std::floor(itemEyeZ_);
+    auto* verts = static_cast<mesh::DetailVertex*>(snowVerts_);
+    if (eye == 0) {
+        render::SnowView view;
+        view.posX = view.camX = itemEyeX_;
+        view.posY = view.camY = itemEyeY_;
+        view.posZ = view.camZ = itemEyeZ_;
+        view.originX = ox;
+        view.originY = oy;
+        view.originZ = oz;
+        view.ticks = cloudTicks_;
+        view.partial = itemPartial_;
+        snowVertices_ = render::buildSnow(*weatherWorld_, view, verts, render::kSnowMaxVertices);
+        if (snowVertices_ >= 4) {
+            GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(snowVertices_));
+        }
+    }
+    if (snowVertices_ < 4) {
+        return;
+    }
+
+    bindPipeline(snowPipeline_);
+    const C3D_Mtx mvp =
+        translatedMatrix(viewProjection, float(ox - double(originChunkX) * 16.0), float(oy),
+                         float(oz - double(originChunkZ) * 16.0));
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, snowPipeline_.uLocMvp, &mvp);
+
+    atlas_.bindSnow(0);
+    C3D_TexEnv* env0 = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env0);
+    C3D_TexEnvSrc(env0, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc(env0, C3D_Both, GPU_MODULATE);
+    for (int i = 1; i < 3; ++i) {
+        C3D_TexEnvInit(C3D_GetTexEnv(i));
+    }
+
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE,
+                   GPU_ONE_MINUS_SRC_ALPHA);
+
+    C3D_BufInfo bufInfo;
+    BufInfo_Init(&bufInfo);
+    BufInfo_Add(&bufInfo, verts, sizeof(mesh::DetailVertex), 3, 0x210);
+    C3D_SetBufInfo(&bufInfo);
+    const int quads = snowVertices_ / 4;
+    C3D_DrawElements(GPU_TRIANGLES, quads * 6, C3D_UNSIGNED_SHORT, indices_);
+    ++frameStats_.drawCalls;
+    frameStats_.quads += usize(quads);
+    applyWorldState();
 }
 
 void Renderer::drawMinecarts(const C3D_Mtx& viewProjection, i32 originChunkX,
@@ -1619,9 +1954,8 @@ void Renderer::drawMinecarts(const C3D_Mtx& viewProjection, i32 originChunkX,
     const float ty = float(eyeBlockY);
     const float tz = float(eyeBlockZ - double(originChunkZ) * 16.0);
 
-    // Scaled back from render::kEntityUnitsPerBlock; see `entityMatrix`.
-    const C3D_Mtx mvp = entityMatrix(viewProjection, tx, ty, tz);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    // In the entity encoding; see `setDetailMvp`.
+    setDetailMvp(translatedMatrix(viewProjection, tx, ty, tz), true);
 
     C3D_BufInfo bufInfo;
     BufInfo_Init(&bufInfo);
@@ -1670,9 +2004,8 @@ void Renderer::drawMinecartBlocks(const C3D_Mtx& viewProjection, i32 originChunk
     const float ty = float(eyeBlockY);
     const float tz = float(eyeBlockZ - double(originChunkZ) * 16.0);
 
-    // Scaled back from render::kEntityUnitsPerBlock; see `entityMatrix`.
-    const C3D_Mtx mvp = entityMatrix(viewProjection, tx, ty, tz);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    // In the entity encoding; see `setDetailMvp`.
+    setDetailMvp(translatedMatrix(viewProjection, tx, ty, tz), true);
 
     C3D_BufInfo bufInfo;
     BufInfo_Init(&bufInfo);
@@ -1739,20 +2072,9 @@ void Renderer::drawSigns(const C3D_Mtx& viewProjection, i32 originChunkX, i32 or
     const float tx = float(eyeBlockX - double(originChunkX) * 16.0);
     const float ty = float(eyeBlockY);
     const float tz = float(eyeBlockZ - double(originChunkZ) * 16.0);
-    // The same translation every entity pass makes, and then **a scale**: the
-    // sign builders write 1/512 of a block where the shader divides by 1024, so
-    // that a sign reaches the 64 blocks a1.1.2 draws one at. See
-    // render::kSignUnitsPerBlock. Translation first, from the unscaled columns,
-    // because the scale belongs inside it.
-    C3D_Mtx mvp = viewProjection;
-    for (int row = 0; row < 4; ++row) {
-        const float* r = viewProjection.r[row].c;
-        mvp.r[row].c[0] = r[3] * tx + r[2] * ty + r[1] * tz + r[0];
-        mvp.r[row].c[1] = r[1] * render::kSignUnitScale;
-        mvp.r[row].c[2] = r[2] * render::kSignUnitScale;
-        mvp.r[row].c[3] = r[3] * render::kSignUnitScale;
-    }
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    // The same translation and encoding every entity pass uses, which reaches
+    // the 64 blocks a1.1.2 draws a sign at.
+    setDetailMvp(translatedMatrix(viewProjection, tx, ty, tz), true);
 
     // Boards off the entity sheet, text off the font -- two textures, so two
     // draws with two base pointers into one buffer.
@@ -1868,7 +2190,10 @@ void Renderer::drawSelection(const C3D_Mtx& viewProjection, i32 originChunkX, i3
 void Renderer::drawCrosshair(const C3D_Mtx& viewProjection, const Camera& camera,
                              i32 originChunkX, i32 originChunkZ)
 {
-    if (crosshairVerts_ == nullptr) {
+    // **None in third person**: the camera is not the player's eye there, and a
+    // cross at the screen's middle aims at nothing. `selfPlayer_` is set exactly
+    // while one of the third-person views is.
+    if (crosshairVerts_ == nullptr || selfPlayer_ != nullptr) {
         return;
     }
 
@@ -1998,9 +2323,16 @@ void Renderer::drawHeldItem(float iod)
     GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(built.vertices));
 
     C3D_Mtx projection;
-    Mtx_PerspStereoTilt(&projection, C3D_AngleFromDegrees(config_.fovDegrees), 400.0f / 240.0f,
+    Mtx_PerspStereoTilt(&projection, C3D_AngleFromDegrees(fovDegrees_), 400.0f / 240.0f,
                         kHeldItemNearPlane, farPlane(), iod * kHeldItemStereoScale,
                         kHeldItemFocalBlocks, false);
+    // `EntityRenderer.renderHand` calls `setupViewBobbing` before the hand and
+    // not before `renderOverlays`, so the hand sways and the overlays do not.
+    if (hasBob_) {
+        C3D_Mtx swayed;
+        Mtx_Multiply(&swayed, &projection, &bob_);
+        projection = swayed;
+    }
 
     // **The world's fragment state, restated -- and this is what made the hand
     // invisible.**
@@ -2023,7 +2355,7 @@ void Renderer::drawHeldItem(float iod)
 
     bindPipeline(detailPipeline_);
     clearFogParam(detailPipeline_);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &projection);
+    setDetailMvp(projection);
 
     if (fromItems) {
         atlas_.bindItems(0);
@@ -2088,7 +2420,7 @@ void Renderer::drawFireOverlay(float iod)
     }
 
     C3D_Mtx projection;
-    Mtx_PerspStereoTilt(&projection, C3D_AngleFromDegrees(config_.fovDegrees), 400.0f / 240.0f,
+    Mtx_PerspStereoTilt(&projection, C3D_AngleFromDegrees(fovDegrees_), 400.0f / 240.0f,
                         kHeldItemNearPlane, farPlane(), iod * kHeldItemStereoScale,
                         kHeldItemFocalBlocks, false);
 
@@ -2098,7 +2430,7 @@ void Renderer::drawFireOverlay(float iod)
 
     bindPipeline(detailPipeline_);
     clearFogParam(detailPipeline_);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &projection);
+    setDetailMvp(projection);
 
     // The texture's alpha times 0.9, on the stage that already carries the fog
     // colour as its constant -- so the colour stays and only its alpha byte is
@@ -2133,7 +2465,113 @@ void Renderer::drawFireOverlay(float iod)
     applyAtlasTexEnv();
 }
 
-// **The water over a submerged player's view** -- `ItemRenderer`'s method, run by
+// **The vignette** -- `GuiIngame.renderVignette`, under fancy graphics. The
+// screen is multiplied by one minus the sheet times the level:
+// `glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_COLOR)` with the colour the eased
+// darkness. So a bright place shows none of it, and a dark one darkens the edges
+// further. The level is in the combiner's constant, the sheet is the texture,
+// and the vertex colour is not read.
+void Renderer::drawVignette()
+{
+    if (vignetteLevel_ <= 0.0f || vignetteVerts_ == nullptr || !atlas_.hasVignette()) {
+        return;
+    }
+
+    C3D_Mtx screen;
+    Mtx_OrthoTilt(&screen, 0.0f, 400.0f, 240.0f, 0.0f, 1.0f, -1.0f, true);
+    Mtx_Scale(&screen, float(mesh::kDetailUnitsPerBlock / render::kChatUnitsPerPixel),
+              float(mesh::kDetailUnitsPerBlock / render::kChatUnitsPerPixel), 1.0f);
+
+    bindPipeline(detailPipeline_);
+    clearFogParam(detailPipeline_);
+    setDetailMvp(screen);
+    atlas_.bindVignette(0);
+
+    const u32 level = u32(vignetteLevel_ * 255.0f + 0.5f);
+    C3D_TexEnv* env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_CONSTANT, GPU_CONSTANT);
+    C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+    C3D_TexEnvSrc(env, C3D_Alpha, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
+    C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
+    C3D_TexEnvColor(env, 0xFF000000u | (level << 16) | (level << 8) | level);
+    for (int i = 1; i < 3; ++i) {
+        C3D_TexEnvInit(C3D_GetTexEnv(i));
+    }
+
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ZERO, GPU_ONE_MINUS_SRC_COLOR, GPU_ZERO,
+                   GPU_ONE);
+
+    C3D_BufInfo bufInfo;
+    BufInfo_Init(&bufInfo);
+    BufInfo_Add(&bufInfo, vignetteVerts_, sizeof(mesh::DetailVertex), 3, 0x210);
+    C3D_SetBufInfo(&bufInfo);
+    C3D_DrawElements(GPU_TRIANGLES, 6, C3D_UNSIGNED_SHORT, indices_);
+    ++frameStats_.drawCalls;
+    ++frameStats_.quads;
+
+    C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    applyAtlasTexEnv();
+    atlas_.bind(0, wireframe_);
+}
+
+void Renderer::setInsideBlock(int tile)
+{
+    insideBlockTile_ = tile;
+    if (tile < 0 || tile == insideBlockBuilt_ || insideBlockVerts_ == nullptr) {
+        return;
+    }
+    auto* verts = static_cast<mesh::DetailVertex*>(insideBlockVerts_);
+    if (render::buildInsideBlockOverlay(tile, verts, render::kInsideBlockOverlayVertices)
+        == render::kInsideBlockOverlayVertices) {
+        GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex)
+                                         * u32(render::kInsideBlockOverlayVertices));
+        insideBlockBuilt_ = tile;
+    } else {
+        insideBlockBuilt_ = -1;
+    }
+}
+
+// **The block over the view** while the eye is inside an opaque one -- the
+// quad `ItemRenderer` draws with the colour 0.1 and blending off, after the
+// flames and before the water. The flames' pass otherwise: the hand's
+// projection, no depth test, nothing written but colour. The 0.1 is in the
+// vertex colour, and the vertex's light is full so the lightmap leaves it be.
+void Renderer::drawInsideBlockOverlay(float iod)
+{
+    if (insideBlockTile_ < 0 || insideBlockBuilt_ != insideBlockTile_) {
+        return;
+    }
+
+    C3D_Mtx projection;
+    Mtx_PerspStereoTilt(&projection, C3D_AngleFromDegrees(fovDegrees_), 400.0f / 240.0f,
+                        kHeldItemNearPlane, farPlane(), iod * kHeldItemStereoScale,
+                        kHeldItemFocalBlocks, false);
+
+    applyWorldState();
+    bindPipeline(detailPipeline_);
+    clearFogParam(detailPipeline_);
+    setDetailMvp(projection);
+
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+
+    C3D_BufInfo bufInfo;
+    BufInfo_Init(&bufInfo);
+    BufInfo_Add(&bufInfo, insideBlockVerts_, sizeof(mesh::DetailVertex), 3, 0x210);
+    C3D_SetBufInfo(&bufInfo);
+    C3D_DrawElements(GPU_TRIANGLES, 6, C3D_UNSIGNED_SHORT, indices_);
+    ++frameStats_.drawCalls;
+    ++frameStats_.quads;
+
+    C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
+    applyWorldState();
+}
+
+// **The water over a submerged player's view** -- `ItemRenderer.renderWarpedTextureOverlay`, run by
 // `renderOverlays` after the flames. The fire overlay's pass with three
 // differences, and core/render/water_overlay.cpp holds the geometry.
 //
@@ -2161,7 +2599,7 @@ void Renderer::drawWaterOverlay(float iod)
     GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(count));
 
     C3D_Mtx projection;
-    Mtx_PerspStereoTilt(&projection, C3D_AngleFromDegrees(config_.fovDegrees), 400.0f / 240.0f,
+    Mtx_PerspStereoTilt(&projection, C3D_AngleFromDegrees(fovDegrees_), 400.0f / 240.0f,
                         kHeldItemNearPlane, farPlane(), iod * kHeldItemStereoScale,
                         kHeldItemFocalBlocks, false);
 
@@ -2170,7 +2608,7 @@ void Renderer::drawWaterOverlay(float iod)
 
     bindPipeline(detailPipeline_);
     clearFogParam(detailPipeline_);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &projection);
+    setDetailMvp(projection);
     atlas_.bindWaterOverlay(0);
 
     // The texture's alpha times 0.5, on the fog stage's constant, as the
@@ -2210,15 +2648,56 @@ void Renderer::drawWaterOverlay(float iod)
 void Renderer::buildChat()
 {
     chatSpanCount_ = 0;
-    if (chat_ == nullptr || chat_->count() == 0 || chatFont_ == nullptr
-        || chatFont_->empty() || !atlas_.hasFont() || chatVerts_ == nullptr
-        || chatStrips_ == nullptr) {
+    for (render::ChatSpan& span : plainSpans_) {
+        span = render::ChatSpan{};
+    }
+    if (chatFont_ == nullptr || chatFont_->empty() || !atlas_.hasFont()
+        || chatVerts_ == nullptr || chatStrips_ == nullptr) {
         return;
     }
     auto* verts = static_cast<mesh::DetailVertex*>(chatVerts_);
-    chatSpanCount_ = render::buildChatText(*chat_, *chatFont_, 240, verts,
-                                           render::kChatMaxVertices, chatSpans_,
-                                           mc::gui::kChatShownLines);
+
+    // **The record line first, at the front of the buffer**, so a full chat
+    // cannot crowd it out; the chat's lines follow it. Its colour cycles in the
+    // vertices and its fade is the span's alpha, as a chat line's is.
+    int recordVertices = 0;
+    u32 recordRgb = 0;
+    int recordAlpha = 0;
+    if (recordMessage_ != nullptr
+        && mc::gui::recordMessageColour(*recordMessage_, recordPartial_, &recordRgb,
+                                        &recordAlpha)) {
+        recordVertices = render::buildCentredText(
+            *chatFont_, recordMessage_->text, 200, 240 - 48 - 4, recordRgb, verts,
+            render::kChatMaxVertices);
+        plainSpans_[0].y = 240 - 48 - 4;
+        plainSpans_[0].alpha = recordAlpha;
+        plainSpans_[0].firstVertex = 0;
+        plainSpans_[0].vertices = recordVertices;
+    }
+    // The version line after it, fully opaque.
+    if (versionText_ != nullptr) {
+        const int written = render::buildShadowedText(
+            *chatFont_, versionText_, 2, 2, 0xFFFFFFu, verts + recordVertices,
+            render::kChatMaxVertices - recordVertices);
+        plainSpans_[1].y = 2;
+        plainSpans_[1].alpha = 255;
+        plainSpans_[1].firstVertex = recordVertices;
+        plainSpans_[1].vertices = written;
+        recordVertices += written;
+    }
+    if (recordVertices > 0) {
+        GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(recordVertices));
+    }
+
+    if (chat_ == nullptr || chat_->count() == 0) {
+        return;
+    }
+    chatSpanCount_ = render::buildChatText(*chat_, *chatFont_, 240, verts + recordVertices,
+                                           render::kChatMaxVertices - recordVertices,
+                                           chatSpans_, mc::gui::kChatShownLines);
+    for (int i = 0; i < chatSpanCount_; ++i) {
+        chatSpans_[i].firstVertex += recordVertices;
+    }
     if (chatSpanCount_ == 0) {
         return;
     }
@@ -2266,7 +2745,7 @@ void Renderer::buildChat()
 // restored -- `applyWorldState` restates all of it before the next eye.
 void Renderer::drawChat()
 {
-    if (chatSpanCount_ == 0) {
+    if (chatSpanCount_ == 0 && plainSpans_[0].vertices < 4 && plainSpans_[1].vertices < 4) {
         return;
     }
 
@@ -2309,7 +2788,7 @@ void Renderer::drawChat()
     // sixteen units a pixel, so a vertex arrives as pixels / 64.
     Mtx_Scale(&glyphs, float(mesh::kDetailUnitsPerBlock / render::kChatUnitsPerPixel),
               float(mesh::kDetailUnitsPerBlock / render::kChatUnitsPerPixel), 1.0f);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &glyphs);
+    setDetailMvp(glyphs);
     atlas_.bindFont(0);
     env = C3D_GetTexEnv(0);
     C3D_TexEnvInit(env);
@@ -2319,8 +2798,10 @@ void Renderer::drawChat()
     C3D_TexEnvFunc(env, C3D_Alpha, GPU_MODULATE);
     C3D_BufInfo text;
     auto* base = static_cast<mesh::DetailVertex*>(chatVerts_);
-    for (int i = 0; i < chatSpanCount_; ++i) {
-        const render::ChatSpan& span = chatSpans_[i];
+    // The chat's lines, then the record and version lines, which have no strip.
+    for (int i = 0; i < chatSpanCount_ + kPlainLines; ++i) {
+        const render::ChatSpan& span =
+            i < chatSpanCount_ ? chatSpans_[i] : plainSpans_[i - chatSpanCount_];
         if (span.vertices < 4) {
             continue;
         }
@@ -2418,7 +2899,7 @@ void Renderer::drawBreakOverlay(const C3D_Mtx& viewProjection, i32 originChunkX,
         const float* r = viewProjection.r[row].c;
         mvp.r[row].c[0] = r[3] * tx + r[2] * ty + r[1] * tz + r[0];
     }
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    setDetailMvp(mvp);
 
     // terrain.png, never the wireframe atlas: the crack tiles are the texture.
     atlas_.bind(0, false);
@@ -2485,7 +2966,7 @@ void Renderer::drawHud()
 
     bindPipeline(detailPipeline_);
     clearFogParam(detailPipeline_);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &screen);
+    setDetailMvp(screen);
     atlas_.bindIcons(0);
 
     // **Unlit, and the alpha straight off the texture.** Stage 0 alone: the
@@ -2601,7 +3082,7 @@ void Renderer::bindPipeline(const Pipeline& pipeline)
         constexpr float kSeamPixels = 0.125f;
         constexpr float kSeamFloorBlocks = 1.0f / 1024.0f;
         const float focalPixels =
-            120.0f / std::tan(C3D_AngleFromDegrees(config_.fovDegrees) * 0.5f);
+            120.0f / std::tan(C3D_AngleFromDegrees(fovDegrees_) * 0.5f);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, pipeline.uLocSeam, kSeamPixels / focalPixels,
                       kSeamFloorBlocks, 0.0f, 0.0f);
     }
@@ -2624,7 +3105,17 @@ void Renderer::bindPipeline(const Pipeline& pipeline)
     }
 }
 
-// **`EntityRenderer`'s method's two modes, as one uniform.** `GL_LINEAR` is a line in the
+void Renderer::setDetailMvp(const C3D_Mtx& mvp, bool entityUnits)
+{
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
+    // citro3d keeps its own copy of the bool uniforms and sends it again after
+    // every program bind, so this holds until the next call says otherwise.
+    if (detailPipeline_.uBoolEntityUnits >= 0) {
+        C3D_BoolUnifSet(GPU_VERTEX_SHADER, detailPipeline_.uBoolEntityUnits, entityUnits);
+    }
+}
+
+// **`EntityRenderer.setupFog`'s two modes, as one uniform.** `GL_LINEAR` is a line in the
 // view distance, amount = d * x + y; `GL_EXP` -- the head in water or lava --
 // replaces it with `1 - e^(-density * d)`, which the shaders compute as
 // `1 - 2^(-d * z)` with z = density * log2(e). Both terms are always
@@ -2701,9 +3192,22 @@ bool Renderer::init(const Config& config, bool isNew3DS)
         || !buildOutlinePipeline(outline_shader_shbin, outline_shader_shbin_size)
         || !buildPipeline(&detailPipeline_, detail_shader_shbin, detail_shader_shbin_size,
                           true)
+        || detailPipeline_.uBoolEntityUnits < 0
         || !buildQuadPipeline(quad_shader_shbin, quad_shader_shbin_size)) {
         return false;
     }
+    // **Not fatal**, unlike the four above: without them the sky simply has no
+    // clouds and the snow does not fall.
+    if (buildPipeline(&cloudPipeline_, cloud_shader_shbin, cloud_shader_shbin_size, true)) {
+        shaderInstance_s* vs = cloudPipeline_.program.vertexShader;
+        uLocCloudOrigin_ = shaderInstanceGetUniformLocation(vs, "origin");
+        uLocCloudUv_ = shaderInstanceGetUniformLocation(vs, "clouduv");
+        uLocCloudColour_ = shaderInstanceGetUniformLocation(vs, "colour");
+        uLocCloudFade_ = shaderInstanceGetUniformLocation(vs, "fade");
+        uLocCloudRamp_ = shaderInstanceGetUniformLocation(vs, "ramp");
+    }
+    buildPipeline(&snowPipeline_, snow_shader_shbin, snow_shader_shbin_size, true);
+    atlas_.initCloudRamp();
 
     // The index buffer covers the largest single draw there can ever be: a
     // checkerboard section, 12288 quads. 144 KB, once, for the whole process.
@@ -3020,13 +3524,19 @@ void Renderer::shutdown()
                           &playerHeldVerts_[0], &playerHeldVerts_[1], &playerArmourVerts_,
                           &entityFireVerts_, &signVerts_,
                           &heldVerts_, &fireOverlayVerts_, &waterOverlayVerts_,
+                          &insideBlockVerts_, &vignetteVerts_, &shadowVerts_, &snowVerts_,
+                          &cloudGridVerts_,
                           &chatVerts_, &chatStrips_, &skyVerts_}) {
         if (*buffer != nullptr) {
             linearFree(*buffer);
             *buffer = nullptr;
         }
     }
-    for (Pipeline* pipeline : {&cubePipeline_, &detailPipeline_, &quadPipeline_}) {
+    cloudGridCapacity_ = 0;
+    cloudGridVertices_ = 0;
+    cloudGridRadius_ = 0;
+    for (Pipeline* pipeline :
+         {&cubePipeline_, &detailPipeline_, &quadPipeline_, &cloudPipeline_, &snowPipeline_}) {
         if (pipeline->dvlb != nullptr) {
             shaderProgramFree(&pipeline->program);
             DVLB_Free(pipeline->dvlb);
@@ -3066,6 +3576,11 @@ void Renderer::setWorldTime(i64 dayTicks, float partialTicks, world::FogMedium m
     skyPlaneColour_ = packAbgr(sky.r, sky.g, sky.b);
     voidPlaneColour_ = packAbgr(below.r, below.g, below.b);
 
+    const world::SkyColour cloud = world::cloudColour(dayTicks, partialTicks);
+    cloudColour_[0] = cloud.r;
+    cloudColour_[1] = cloud.g;
+    cloudColour_[2] = cloud.b;
+
     starBrightness_ = world::starBrightness(dayTicks, partialTicks);
     celestialAngle_ = world::celestialAngle(dayTicks, partialTicks);
 }
@@ -3083,8 +3598,13 @@ void Renderer::setWorldTime(i64 dayTicks, float partialTicks, world::FogMedium m
 C3D_Mtx Renderer::skyViewProjection(const Camera& camera, float iod) const
 {
     C3D_Mtx projection;
-    Mtx_PerspStereoTilt(&projection, C3D_AngleFromDegrees(config_.fovDegrees), 400.0f / 240.0f,
+    Mtx_PerspStereoTilt(&projection, C3D_AngleFromDegrees(fovDegrees_), 400.0f / 240.0f,
                         kNearPlane, kSkyFarPlane, iod, focalBlocks_, false);
+    if (hasBob_) {
+        C3D_Mtx swayed;
+        Mtx_Multiply(&swayed, &projection, &bob_);
+        projection = swayed;
+    }
 
     float dx, dy, dz;
     camera.look(&dx, &dy, &dz);
@@ -3167,8 +3687,12 @@ void Renderer::drawSky(const Camera& camera, float iod)
     C3D_Mtx celestial = turning;
     Mtx_Scale(&celestial, kSkyScale, kSkyScale, kSkyScale);
 
+    // Tested, never written: every fragment sits at `kSkyDepth`, so the ground
+    // already drawn hides it and nothing in the pass hides anything else -- the
+    // order inside it is still the whole of its own occlusion.
     C3D_CullFace(GPU_CULL_NONE);
-    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_COLOR);
+    C3D_DepthMap(true, 0.0f, kSkyDepth);
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
 
@@ -3227,7 +3751,7 @@ void Renderer::drawSky(const Camera& camera, float iod)
         C3D_TexEnvSrc(env1, C3D_Alpha, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
         C3D_TexEnvFunc(env1, C3D_Alpha, GPU_REPLACE);
         C3D_TexEnvInit(C3D_GetTexEnv(2));
-        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &planes);
+        setDetailMvp(planes);
     };
 
     planeState(skyPlaneColour_);
@@ -3235,7 +3759,7 @@ void Renderer::drawSky(const Camera& camera, float iod)
 
     // **The three that turn, added rather than blended and with no fog.**
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE, GPU_ONE, GPU_ONE);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &celestial);
+    setDetailMvp(celestial);
 
     // The sun and the moon are two quads off the entity sheet, at full
     // brightness: `glColor4f(1, 1, 1, 1)` with the texture straight through.
@@ -3273,18 +3797,29 @@ void Renderer::drawSky(const Camera& camera, float iod)
     planeState(voidPlaneColour_);
     drawRange(render::kVoidPlaneFirst, render::kVoidPlaneVertices);
 
-    // **Everything this pass changed, stated back.** It runs before the world
-    // rather than after it, so unlike the selection box and the crosshair it
-    // cannot leave the state where it likes -- and `applyWorldState` is the one
-    // description of what the world's passes need.
+    // **Everything this pass changed, stated back.** The entity passes after
+    // it expect the world's state, `applyWorldState` is the one description of
+    // it, and the depth map and the world's fog line are the two things it
+    // does not cover.
+    C3D_DepthMap(true, kDepthMapScale, kDepthMapOffset);
+    bindPipeline(detailPipeline_);
     applyWorldState();
 }
 
-C3D_Mtx Renderer::viewProjection(const Camera& camera, float iod, float fovRadians) const
+C3D_Mtx Renderer::viewProjection(const Camera& camera, float iod, float fovRadians,
+                                 bool sway) const
 {
     C3D_Mtx projection;
     Mtx_PerspStereoTilt(&projection, fovRadians, 400.0f / 240.0f, kNearPlane, farPlane(),
                         iod, focalBlocks_, false);
+    // The walk's sway sits between the projection and the look, where GL put
+    // it. Not for culling: the sway is a few hundredths of a block and a few
+    // degrees, and the cull frustum is already drawn generously.
+    if (sway && hasBob_) {
+        C3D_Mtx swayed;
+        Mtx_Multiply(&swayed, &projection, &bob_);
+        projection = swayed;
+    }
 
     float dx, dy, dz;
     camera.look(&dx, &dy, &dz);
@@ -3358,7 +3893,7 @@ Frustum Renderer::cullFrustum(const Camera& camera) const
     // 1.08 is no longer enough. That failure looks exactly like the symptom
     // above and gets worse the harder you turn the 3D up, which is the wrong
     // way round for a knob a player is meant to explore.
-    const float fovRadians = C3D_AngleFromDegrees(config_.fovDegrees);
+    const float fovRadians = C3D_AngleFromDegrees(fovFor(camera));
     const float aspect = 400.0f / 240.0f;
     const float maxIod =
         0.5f * interocularForDisparity(disparityPixels_, focalBlocks_, fovRadians, aspect);
@@ -3762,18 +4297,60 @@ void Renderer::drawPass(const C3D_Mtx& vp, Pass pass, i32 originChunkX, i32 orig
         }
         C3D_SetBufInfo(&bufInfo);
 
+        // **Cutout cubes are drawn two-sided.** Leaves hide the faces between
+        // two leaf blocks (side_rule.hpp), so a canopy is only its outer skin,
+        // and with back faces culled you look through the holes of the near
+        // skin at nothing. The mesher writes every face with holes in its tile
+        // after the solid ones (`MeshRanges::cutoutCubeBytes`), so that tail is
+        // drawn again with culling off: the far side of the skin shows its
+        // inner face instead, and the canopy reads as solid for no extra quads
+        // -- only the fragments of faces that were already there. Glass and the
+        // spawner cage share the tail and are unharmed: their back faces sit
+        // behind their own front ones. A section with no such faces is one
+        // draw, as before.
+        int solidQuads = quads;
+        if (pass == Pass::Cube && ranges.cutoutCubeBytes > 0) {
+            const int solid =
+                int(ranges.solidCubeBytes() / mesh::cubeBytesPerQuad(ranges.cubeFormat));
+            solidQuads = solid < quads ? solid : quads;
+        }
+        const int cutoutQuads = quads - solidQuads;
+
         if (geoQuads) {
             // No index buffer at all: one input vertex per quad, and the
             // geometry shader emits the two triangles. GPU_GEOMETRY_PRIM is
             // what hands primitive assembly to it.
-            C3D_DrawArrays(GPU_GEOMETRY_PRIM, 0, quads);
+            if (solidQuads > 0) {
+                C3D_DrawArrays(GPU_GEOMETRY_PRIM, 0, solidQuads);
+            }
+            if (cutoutQuads > 0) {
+                C3D_CullFace(GPU_CULL_NONE);
+                C3D_DrawArrays(GPU_GEOMETRY_PRIM, solidQuads, cutoutQuads);
+                C3D_CullFace(GPU_CULL_BACK_CCW);
+                ++frameStats_.drawCalls;
+            }
 
             // **The one place a geoshader draw enters the queue**, so the one
             // place the latch that guards every wait on that queue can be set
             // honestly. See beginFrameOrGiveUp.
             geoWorkInFlight_ = true;
         } else {
-            C3D_DrawElements(GPU_TRIANGLES, quads * 6, C3D_UNSIGNED_SHORT, indices_);
+            if (solidQuads > 0) {
+                C3D_DrawElements(GPU_TRIANGLES, solidQuads * 6, C3D_UNSIGNED_SHORT, indices_);
+            }
+            if (cutoutQuads > 0) {
+                // A base of its own rather than an offset into the indices,
+                // the way every other range is drawn: the shared index buffer
+                // counts from the buffer's start. 48 bytes a quad keeps it
+                // 16-aligned.
+                BufInfo_Init(&bufInfo);
+                BufInfo_Add(&bufInfo, base + usize(solidQuads) * 4 * stride, stride, 3, 0x210);
+                C3D_SetBufInfo(&bufInfo);
+                C3D_CullFace(GPU_CULL_NONE);
+                C3D_DrawElements(GPU_TRIANGLES, cutoutQuads * 6, C3D_UNSIGNED_SHORT, indices_);
+                C3D_CullFace(GPU_CULL_BACK_CCW);
+                ++frameStats_.drawCalls;
+            }
         }
 
         ++frameStats_.drawCalls;
@@ -3794,13 +4371,8 @@ void Renderer::drawEye(int eye, const Camera& camera, float iod)
     C3D_RenderTargetClear(eye_[eye], C3D_CLEAR_ALL, clearColour_, 0);
     C3D_FrameDrawOn(eye_[eye]);
 
-    // **Before everything, which is where renderSky runs.** It writes no depth
-    // and its own far plane is past the world's, so the order is the only thing
-    // keeping it behind the terrain -- exactly as in the original, where
-    // `glDepthMask(false)` is the whole of the argument.
-    drawSky(camera, iod);
-
-    const C3D_Mtx vp = viewProjection(camera, iod, C3D_AngleFromDegrees(config_.fovDegrees));
+    const C3D_Mtx vp =
+        viewProjection(camera, iod, C3D_AngleFromDegrees(fovDegrees_), /*sway=*/true);
 
     // The same origin viewProjection used. Recomputed rather than passed
     // around, because the two must not be able to disagree -- a mismatch of
@@ -3818,12 +4390,11 @@ void Renderer::drawEye(int eye, const Camera& camera, float iod)
     // the second eye that bind follows the first eye's detail draws. Same
     // hazard as the one on the way out, so the same drain: end the list first,
     // and the repartition happens with nothing of the previous pass in flight.
-    // **On the first eye this used to cost nothing** -- `C3Di_SplitFrame`
-    // returns early when nothing has been recorded -- and now it does, because
-    // the sky pass above records five draws through the detail program before
-    // this one. That is the same hazard rather than a new cost: something has
-    // to drain between a detail draw and the bind that turns the geometry stage
-    // on, and this is where it happens.
+    // **On the first eye this costs nothing** -- `C3Di_SplitFrame` returns
+    // early when nothing has been recorded, and with the sky moved after the
+    // opaque terrain nothing is recorded before this pass any more. While the
+    // sky ran first it recorded five detail draws here, and this split was
+    // where they drained.
     const bool splitAroundGeo =
         cubeFormat_ == mesh::CubeFormat::Quads && geoSplitPasses();
     if (splitAroundGeo) {
@@ -3883,6 +4454,15 @@ void Renderer::drawEye(int eye, const Camera& camera, float iod)
     C3D_CullFace(GPU_CULL_BACK_CCW);
     drawPass(vp, Pass::Detail, originChunkX, originChunkZ);
 
+    // **The sky, after the opaque terrain rather than before it**, which is the
+    // Switch port's order and not the original's. a1.1.2 draws `renderSky`
+    // first with no depth writes and lets the ground paint over it; here it is
+    // depth-tested at `kSkyDepth`, behind everything, so it fills only what the
+    // ground left showing and the ground's pixels skip it -- the same picture
+    // for less fill. Before the entities and the water, which blend over it or
+    // write no depth of their own.
+    drawSky(camera, iod);
+
     // **Between the two terrain passes**, which is where
     // `EntityRenderer.renderWorld` runs `renderParticles`: after the opaque
     // pass so a fleck is occluded by the ground it is bouncing on, before the
@@ -3906,6 +4486,11 @@ void Renderer::drawEye(int eye, const Camera& camera, float iod)
     drawMobs(vp, originChunkX, originChunkZ);
     drawEntityFire(vp, originChunkX, originChunkZ);
     drawSigns(vp, originChunkX, originChunkZ);
+    // **After every model**, blended and writing no depth: a shadow lies on
+    // the ground and darkens what is there, the entity above it included
+    // only where the two overlap on screen -- as `doRenderShadowAndFire`
+    // after each model does.
+    drawShadows(vp, originChunkX, originChunkZ);
 
     C3D_CullFace(GPU_CULL_BACK_CCW);
 
@@ -3930,7 +4515,22 @@ void Renderer::drawEye(int eye, const Camera& camera, float iod)
     // visible on the block the crosshair is on.
     drawSelection(vp, originChunkX, originChunkZ);
     drawBreakOverlay(vp, originChunkX, originChunkZ);
-    drawCrosshair(vp, camera, originChunkX, originChunkZ);
+    // **After the water and before the hand**, where `EntityRenderer.renderWorld`
+    // puts `renderClouds` and then `renderSnow`.
+    drawClouds(vp, originChunkX, originChunkZ);
+    drawSnow(eye, vp, originChunkX, originChunkZ);
+    // **Without the walk's sway.** a1.1.2's crosshair is GUI, drawn after
+    // `setupViewBobbing`'s matrix is gone, so it holds still at the middle of
+    // the screen while the world and the hand sway. This port draws it as
+    // geometry in front of the eye, so the sway would carry it along unless
+    // it is projected through the matrix without it.
+    if (hasBob_) {
+        const C3D_Mtx steady =
+            viewProjection(camera, iod, C3D_AngleFromDegrees(fovDegrees_), /*sway=*/false);
+        drawCrosshair(steady, camera, originChunkX, originChunkZ);
+    } else {
+        drawCrosshair(vp, camera, originChunkX, originChunkZ);
+    }
 
     // **Last, which is where `renderHand` runs.** After the crosshair rather
     // than before it because the original draws the hand before the whole GUI,
@@ -3940,7 +4540,11 @@ void Renderer::drawEye(int eye, const Camera& camera, float iod)
     // intent rather than something a player can see.
     drawHeldItem(iod);
     drawFireOverlay(iod);
+    drawInsideBlockOverlay(iod);
     drawWaterOverlay(iod);
+    // **First of the GUI**, which is where `GuiIngame` draws it: under the
+    // chat and the hearts, over everything in the world.
+    drawVignette();
     drawChat();
     drawHud();
     // **After the hearts**, because it is over the world and over the HUD both:
@@ -4211,7 +4815,17 @@ void Renderer::drawFrame(const Camera& camera, void* overlayContext, Overlay2D o
     // frame -- see applyWorldState. Between two eyes there may now be a 2D
     // pass, and citro2d leaves the depth test, the culling and two combiner
     // stages set to its own taste.
-    const float fovRadians = C3D_AngleFromDegrees(config_.fovDegrees);
+    // **The frame's angle and sway**, which every pass below reads rather than
+    // the configured angle: the world, the sky, the hand and the overlays all
+    // narrow underwater together, as the jar's do, and all but the overlays
+    // sway with the walk (`renderOverlays` runs after the hand's matrix is
+    // popped).
+    fovDegrees_ = fovFor(camera);
+    hasBob_ = camera.bobAmplitude != 0.0f || camera.bobTilt != 0.0f;
+    if (hasBob_) {
+        bob_ = bobMatrix(camera.bobWalk, camera.bobAmplitude, camera.bobTilt);
+    }
+    const float fovRadians = C3D_AngleFromDegrees(fovDegrees_);
     const float interocular =
         interocularForDisparity(disparityPixels_, focalBlocks_, fovRadians, 400.0f / 240.0f);
 

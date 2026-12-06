@@ -139,8 +139,7 @@ bool generateTree(PopulationView& view, JavaRandom& random, i32 x, i32 y, i32 z)
                     continue;
                 }
 
-                // the original's per-id opaque-cube table, not the live
-                // isOpaqueCube -- see
+                // `Block.opaqueCubeLookup`, not the live isOpaqueCube -- see
                 // core/block/block_def.hpp. Leaves do not overwrite anything
                 // solid, so a tree growing into a hillside is clipped by it.
                 if (!block::def(view.blockAt(px, yy, pz)).opaqueCube) {

@@ -71,8 +71,7 @@ public:
     void update() { prevProgress_ = progress_; }
 
     // The crack drawn over the block this frame -- `RenderGlobal`'s
-    // the damage partial time times 10, truncated, where the partial time is
-    // a method of another original class's
+    // `(int)(damagePartialTime * 10)`, where the partial time is `PlayerControllerMP.setPartialTime`'s
     // interpolation -- or -1 for none.
     int crackStage(float partial) const;
 
@@ -104,12 +103,6 @@ bool harvestBlock(BreakContext& ctx, i32 x, int y, i32 z);
 // block through `b(III)` (which is a field of another original class -- particles, sound,
 // `onBlockDestroyedByPlayer`), then drop it if `canHarvestBlock` accepts what
 // the digger is holding.
-//
-//     boolean removed = this.b(i, j, k);
-//     ItemStack held = player.getCurrentEquippedItem();
-//     if (held != null) { held.hitBlock(id, i, j, k); ... }
-//     if (removed && player.canHarvestBlock(Block.blocksList[id]))
-//         Block.blocksList[id].harvestBlock(world, i, j, k, meta);
 //
 // **The wear is the one step left out, and deliberately.** The server owns the
 // player's pack in 0.2.1 and this port does not: a guest carries its own

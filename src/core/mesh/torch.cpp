@@ -41,16 +41,9 @@ i16 uvAt(int originTexels, int texels)
 
 }  // namespace
 
-// `RenderBlocks`'s method, whose whole body after the brightness setup is:
-//
-//     double d  = 0.4;              // kTorchTilt
-//     double d1 = 0.5 - d;          // kTorchOffset
-//     double d2 = 0.2;              // kTorchRise
-//     if      (meta == 1) renderTorchAtAngle(block, x - d1, y + d2, z,  -d, 0.0);
-//     else if (meta == 2) renderTorchAtAngle(block, x + d1, y + d2, z,   d, 0.0);
-//     else if (meta == 3) renderTorchAtAngle(block, x, y + d2, z - d1, 0.0,  -d);
-//     else if (meta == 4) renderTorchAtAngle(block, x, y + d2, z + d1, 0.0,   d);
-//     else                renderTorchAtAngle(block, x, y, z, 0.0, 0.0);
+// `RenderBlocks.renderBlockTorch`. After the brightness setup it picks one of five placements from the
+// metadata: four wall-mounted tilts, or upright. The constants are `kTorchTilt` 0.4,
+// `kTorchOffset` 0.5 - 0.4 and `kTorchRise` 0.2.
 //
 // Note which way the pair goes: metadata 1 shifts the base toward -X *and*
 // leans it further -X, which reads backwards until you see that the tilt moves

@@ -31,6 +31,15 @@ void PreservedTags::writeTo(Writer& writer) const
     }
 }
 
+void PreservedTags::writeTo(Writer& writer, std::string_view skip) const
+{
+    for (const PreservedTag& tag : tags_) {
+        if (tag.name != skip) {
+            writer.writeRaw(tag.name, tag.type, tag.payload);
+        }
+    }
+}
+
 const PreservedTag* PreservedTags::find(std::string_view name) const
 {
     for (const PreservedTag& tag : tags_) {

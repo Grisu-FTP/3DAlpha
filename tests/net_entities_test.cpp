@@ -15,7 +15,7 @@
 #include "core/entity/primed_tnt.hpp"
 #include "core/net/entities.hpp"
 #include "core/net/player_sync.hpp"
-#include "core/render/entity_range.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/render/mob_mesh.hpp"
 #include "core/render/remote_player_mesh.hpp"
 #include "scene_world.hpp"
@@ -408,7 +408,7 @@ TEST(a_drawn_player_stands_on_their_own_feet_the_right_way_up)
     double lowest = 1e9;
     double highest = -1e9;
     for (int i = 0; i < written; ++i) {
-        const double y = kGround + double(verts[i].y) / double(render::kEntityUnitsPerBlock);
+        const double y = kGround + mc::render::entityBlocks(verts[i].y);
         lowest = y < lowest ? y : lowest;
         highest = y > highest ? y : highest;
     }
@@ -765,7 +765,7 @@ TEST(another_player_crouches_when_the_server_says_so)
         *lowest = 1e9;
         *highest = -1e9;
         for (int i = 0; i < written; ++i) {
-            const double y = kGround + double(verts[i].y) / double(render::kEntityUnitsPerBlock);
+            const double y = kGround + mc::render::entityBlocks(verts[i].y);
             *lowest = y < *lowest ? y : *lowest;
             *highest = y > *highest ? y : *highest;
         }
@@ -831,7 +831,7 @@ TEST(another_player_falls_over_dies_and_comes_back_when_they_respawn)
     CHECK_EQ(written, render::kRemotePlayerVerticesEach);
     double highest = -1e9;
     for (int i = 0; i < written; ++i) {
-        const double y = kGround + double(verts[i].y) / double(render::kEntityUnitsPerBlock);
+        const double y = kGround + mc::render::entityBlocks(verts[i].y);
         highest = y > highest ? y : highest;
         CHECK_EQ(int(verts[i].g), int(render::kHurtChannel));
     }
@@ -963,9 +963,9 @@ TEST(a_player_holding_a_sword_draws_it_in_the_hand)
     CHECK_EQ(passes.heldCount[0], 0);
 }
 
-// **Armour goes as far as the body it is on.** Detail units are 1/1024 of a
-// block, which is fine on this console's own body and out of range on somebody
-// 31 blocks away: `buildBox` writes nothing and their armour would vanish.
+// **Armour goes as far as the body it is on**, in the same entity encoding: in
+// 1/1024 of a block it would be out of range on somebody 31 blocks away, and
+// their armour would vanish.
 TEST(a_dressed_player_far_from_the_camera_still_has_the_armour_on_them)
 {
     RemoteEntities entities;
@@ -989,11 +989,11 @@ TEST(a_dressed_player_far_from_the_camera_still_has_the_armour_on_them)
                            i16 mesh::DetailVertex::*axis) {
         double sum = 0.0;
         for (int v = 0; v < count; ++v) {
-            sum += double(vertices[usize(v)].*axis);
+            sum += mc::render::entityBlocks(vertices[usize(v)].*axis);
         }
         return sum / double(count);
     };
-    const double reach = double(render::kEntityUnitsPerBlock);
+    const double reach = 1.0;  // a block
     CHECK(std::fabs(middle(armour, passes.armourCount, &mesh::DetailVertex::x)
                     - middle(body, passes.bodyCount, &mesh::DetailVertex::x))
           < reach);
@@ -1295,6 +1295,32 @@ TEST(another_player_sits_in_the_vehicle_the_host_says)
     CHECK(!entities.apply(makeUseEntity(7, 5, true), &scene.w()));
 }
 
+TEST(a_snowball_from_a_host_is_drawn_where_the_host_says_and_goes_when_destroyed)
+{
+    test::SceneWorld scene(0, 0);
+    entity::SnowballSystem balls(5);
+    RemoteEntities entities;
+    entities.bindSnowballs(&balls);
+
+    CHECK(entities.apply(vehicleSpawn(77, kObjectSnowball, 2.5, 70.0, -6.5), &scene.w()));
+    CHECK_EQ(balls.count(), 1);
+    CHECK(balls[0].remote);
+    CHECK_EQ(balls[0].entityId, i32(77));
+
+    // Moved: applied on the next tick, drawn from where it was.
+    CHECK(entities.apply(teleportTo(77, 4.0, 69.5, -6.5, 0, 0), &scene.w()));
+    CHECK(near(balls[0].x, 2.5));
+    balls.tick(scene.w(), entity::ArrowTargets{});
+    CHECK(near(balls[0].x, 4.0));
+    CHECK(near(balls[0].prevX, 2.5));
+    // A remote one never simulates: no ticks of gravity.
+    balls.tick(scene.w(), entity::ArrowTargets{});
+    CHECK(near(balls[0].y, 69.5));
+
+    CHECK(entities.apply(destroy(77), &scene.w()));
+    CHECK_EQ(balls.count(), 0);
+}
+
 TEST(an_arrow_from_a_3dalpha_host_is_drawn_where_the_host_says)
 {
     // Type 60 is ours between two consoles -- a1.1.2's a method of another original class knows boats
@@ -1497,5 +1523,32 @@ TEST(a_blow_named_to_this_player_is_priced_by_whoever_the_attacker_is)
 
     // Somebody this console was never told about is no hit at all.
     CHECK(!entities.hitFrom(999, &hit));
+    CHECK(!hit.present);
+}
+
+TEST(a_shot_is_pushed_from_the_shooter_and_priced_by_what_the_shooter_is)
+{
+    // `kUseShot`: the first field is who shot, and `attackEntityFrom(shooter, 4)`
+    // measures the push from them -- scaled by difficulty only for an `EntityMob`.
+    test::SceneWorld scene(0, 0);
+    entity::MobSystem herd(99);
+    RemoteEntities entities;
+    entities.bindMobs(&herd);
+    CHECK(entities.apply(namedSpawn(3, "Other", 1.5, 64.0, 0.5, 0, 0, 276), &scene.w()));
+    CHECK(entities.apply(mobSpawn(77, 51), &scene.w()));  // a skeleton
+
+    IncomingHit hit;
+    CHECK(entities.shotFrom(3, &hit));
+    CHECK(hit.arrow && hit.shot && !hit.monster && !hit.noAttacker);
+    CHECK(near(hit.fromX, 1.5));
+
+    CHECK(entities.shotFrom(77, &hit));
+    CHECK(hit.shot && hit.monster);
+
+    // Nobody fired it: neither scaled nor a push.
+    CHECK(entities.shotFrom(0, &hit));
+    CHECK(hit.shot && hit.noAttacker);
+
+    CHECK(!entities.shotFrom(999, &hit));
     CHECK(!hit.present);
 }

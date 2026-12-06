@@ -20,6 +20,7 @@
 // the mesher dispatches on RenderType and the ticker on TickBehaviour. See
 // CONTRIBUTING.md.
 
+#include "blocks.hpp"  // generated; see tools/configure.py
 #include "core/block/block_def.hpp"
 #include "core/util/aabb.hpp"
 #include "placement.hpp"  // generated; see tools/configure.py
@@ -31,6 +32,11 @@ namespace mc::block {
 // they answer with two. The generator asserts this when it builds the fixture,
 // so a version that grows a three-box block fails there rather than here.
 inline constexpr int kMaxCollisionBoxes = 2;
+
+// Metadata bit of a single slab standing in the upper half of its cell. Only
+// the Extra Setting `improvedSlabPlacement` writes it; a1.1.2's slab ignores
+// metadata entirely, and nothing reads the bit back except the shape.
+inline constexpr u8 kSlabTopBit = 8;
 
 // Boxes in **block-local** coordinates: 0,0,0 is the block's own corner, so a
 // full cube is 0,0,0 -> 1,1,1 and a fence rises to 1.5. Add the block position
@@ -98,6 +104,9 @@ constexpr bool selectionIsAlwaysUnitCube(BlockId id)
 
 inline AABB selectionBox(BlockId id, u8 metadata)
 {
+    if ((metadata & kSlabTopBit) && id == BlockId(mcver::Block::Slab)) {
+        return AABB{0.0, 0.5, 0.0, 1.0, 1.0, 1.0};
+    }
     const int shape = id < mcver::kSelectionIndexSize
                           ? int(mcver::kSelectionIndex[id][metadata & 15])
                           : 0;

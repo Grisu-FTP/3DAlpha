@@ -272,27 +272,28 @@ int containerScrollAt(const ContainerLayout& layout, int x, int y)
     return 0;
 }
 
-int containerSlotAt(const ContainerLayout& layout, int x, int y)
+int slotAtRects(const SlotRect* rect, int count, int x, int y, int margin)
 {
-    for (int i = 0; i < layout.slots; ++i) {
-        const SlotRect& r = layout.rect[i];
+    for (int i = 0; i < count; ++i) {
+        const SlotRect& r = rect[i];
         if (r.w <= 0) {
             continue;  // scrolled out of the window
         }
-        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) {
+        if (x >= r.x - margin && x < r.x + r.w + margin && y >= r.y - margin
+            && y < r.y + r.h + margin) {
             return i;
         }
     }
     return -1;
 }
 
-int containerStep(const ContainerLayout& layout, int from, int dx, int dy)
+int stepRects(const SlotRect* rect, int count, int from, int dx, int dy)
 {
-    if (from < 0 || from >= layout.slots || (dx == 0 && dy == 0)) {
+    if (from < 0 || from >= count || (dx == 0 && dy == 0)) {
         return from;
     }
     // Centres doubled, so a 17-pixel slot's middle is still a whole number.
-    const SlotRect& here = layout.rect[from];
+    const SlotRect& here = rect[from];
     const int cx = 2 * here.x + here.w;
     const int cy = 2 * here.y + here.h;
 
@@ -302,11 +303,11 @@ int containerStep(const ContainerLayout& layout, int from, int dx, int dy)
 
     int best = from;
     int bestScore = 0;
-    for (int i = 0; i < layout.slots; ++i) {
+    for (int i = 0; i < count; ++i) {
         if (i == from) {
             continue;
         }
-        const SlotRect& r = layout.rect[i];
+        const SlotRect& r = rect[i];
         if (r.w <= 0) {
             continue;  // scrolled out of the window
         }
@@ -331,6 +332,16 @@ int containerStep(const ContainerLayout& layout, int from, int dx, int dy)
         }
     }
     return best;
+}
+
+int containerSlotAt(const ContainerLayout& layout, int x, int y)
+{
+    return slotAtRects(layout.rect, layout.slots, x, y);
+}
+
+int containerStep(const ContainerLayout& layout, int from, int dx, int dy)
+{
+    return stepRects(layout.rect, layout.slots, from, dx, dy);
 }
 
 }  // namespace mc::gui

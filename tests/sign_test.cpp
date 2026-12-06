@@ -15,6 +15,7 @@
 #include "core/block/registry.hpp"
 #include "core/item/registry.hpp"
 #include "core/item/use.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/render/sign_mesh.hpp"
 #include "core/texture/font.hpp"
 #include "core/tick/behaviour.hpp"
@@ -341,9 +342,9 @@ TEST(the_board_sits_at_the_block_it_belongs_to)
     double lo[3] = {1e30, 1e30, 1e30};
     double hi[3] = {-1e30, -1e30, -1e30};
     for (int i = 0; i < written; ++i) {
-        const double p[3] = {double(verts[i].x) / double(render::kSignUnitsPerBlock),
-                             double(verts[i].y) / double(render::kSignUnitsPerBlock) + 64.0,
-                             double(verts[i].z) / double(render::kSignUnitsPerBlock)};
+        const double p[3] = {mc::render::entityBlocks(verts[i].x),
+                             mc::render::entityBlocks(verts[i].y) + 64.0,
+                             mc::render::entityBlocks(verts[i].z)};
         for (int a = 0; a < 3; ++a) {
             lo[a] = p[a] < lo[a] ? p[a] : lo[a];
             hi[a] = p[a] > hi[a] ? p[a] : hi[a];
@@ -428,7 +429,7 @@ TEST(text_is_upright_on_the_front_of_the_board)
     double boardLo = 1e30;
     double boardHi = -1e30;
     for (int i = 0; i < render::kSignVerticesEach / render::kSignParts; ++i) {
-        const double y = double(board[i].y) / double(render::kSignUnitsPerBlock) + 64.0;
+        const double y = mc::render::entityBlocks(board[i].y) + 64.0;
         boardLo = y < boardLo ? y : boardLo;
         boardHi = y > boardHi ? y : boardHi;
     }
@@ -436,10 +437,10 @@ TEST(text_is_upright_on_the_front_of_the_board)
     mesh::DetailVertex text[4096];
     CHECK_EQ(render::buildSignText(post.signs, font, 0.0, 64.0, 0.0, text, 4096), 2 * 4);
     const auto y = [&](int i) {
-        return double(text[i].y) / double(render::kSignUnitsPerBlock) + 64.0;
+        return mc::render::entityBlocks(text[i].y) + 64.0;
     };
     const auto z = [&](int i) {
-        return double(text[i].z) / double(render::kSignUnitsPerBlock);
+        return mc::render::entityBlocks(text[i].z);
     };
 
     // On the board, not under it.
@@ -464,8 +465,8 @@ TEST(text_is_upright_on_the_front_of_the_board)
 // a method of another original class gates every tile entity on a squared distance under
 // `4096.0D`. Reported from play as "signs turn invisible when you go far away":
 // the detail format's 1/1024 of a block ran out at 31.25, so a sign disappeared
-// at half the game's distance. The builders write 1/512 now -- see
-// render::kSignUnitsPerBlock.
+// at half the game's distance. The builders write the entity encoding now --
+// see core/render/entity_units.hpp.
 TEST(a_sign_is_drawn_out_to_sixty_four_blocks_and_not_past_them)
 {
     // Room for one whole sign as the budget charges it -- the board *and* four
@@ -480,7 +481,7 @@ TEST(a_sign_is_drawn_out_to_sixty_four_blocks_and_not_past_them)
     CHECK_EQ(drawn, render::kSignVerticesEach);
     // Fifty blocks out, in the units the draw scales back up.
     for (int i = 0; i < drawn; ++i) {
-        const double x = double(verts[i].x) / double(render::kSignUnitsPerBlock);
+        const double x = mc::render::entityBlocks(verts[i].x);
         CHECK(x > 49.0 && x < 52.0);
     }
 

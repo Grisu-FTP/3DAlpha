@@ -30,6 +30,9 @@ struct WorldEntry {
     std::string path;  // savesDir + "/" + name
     i64 lastPlayed = 0;
     i64 seed = 0;
+    // Minecraft version that last saved the world ("a1.1.2"); empty when it has
+    // none, which is every world no build of ours has saved yet.
+    std::string savedIn;
     // Which shape the folder is in. Read off the disk with the rest of the
     // listing, because it is free there -- the same `exists` calls that decide
     // whether this is a world at all decide which kind it is.

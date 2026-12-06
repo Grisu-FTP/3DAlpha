@@ -92,6 +92,9 @@ TEST(a_packed_world_round_trips_chunks_at_negative_coordinates)
     format::PackedStorage reopened(fs);
     CHECK(reopened.open(world, 3000) == OpenResult::Ok);
     CHECK_EQ(reopened.level().randomSeed, i64(987654321LL));
+    // An empty creation is dated by the version that made it, on both sides.
+    CHECK(reopened.level().createdIn == mcver::kId);
+    CHECK(reopened.level().savedIn == mcver::kId);
 
     CHECK(reopened.hasChunk(-1, -1));
     CHECK(!reopened.hasChunk(5, 5));

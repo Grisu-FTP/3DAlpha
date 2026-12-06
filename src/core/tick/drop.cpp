@@ -106,6 +106,27 @@ void dropBlockAsItem(TickWorld& world, i32 x, int y, i32 z, block::BlockId self,
     }
 }
 
+void harvestBlockDrop(TickWorld& world, i32 x, int y, i32 z, block::BlockId self, u8 metadata)
+{
+    if (block::def(self).tick != block::TickBehaviour::SnowLayer) {
+        dropBlockAsItem(world, x, y, z, self, metadata);
+        return;
+    }
+
+    // `BlockSnow`'s override: one snowball, offsets from the world's random in
+    // dropBlockAsItem's order, then the cell is cleared (already air when a
+    // player broke it, which makes the write a no-op).
+    JavaRandom& rand = world.random();
+    constexpr float kSpread = 0.7f;
+    constexpr double kEdge = double(1.0f - kSpread) * 0.5;
+    const double dx = double(rand.nextFloat() * kSpread) + kEdge;
+    const double dy = double(rand.nextFloat() * kSpread) + kEdge;
+    const double dz = double(rand.nextFloat() * kSpread) + kEdge;
+    world.spawnItem(double(x) + dx, double(y) + dy, double(z) + dz,
+                    u16(mcver::Item::Snowball), 1);
+    world.setBlockWithNotify(x, y, z, block::kAir);
+}
+
 void blockDestroyedByPlayer(TickWorld& world, i32 x, int y, i32 z, block::BlockId self,
                             u8 metadata)
 {
@@ -120,9 +141,8 @@ void blockDestroyedByPlayer(TickWorld& world, i32 x, int y, i32 z, block::BlockI
         return;
     }
 
-    // `BlockCrops`'s method:
-    //
-    // Three seed attempts per break. Each is skipped when a draw below 15 exceeds the level value; otherwise a seed item appears at a random point in the middle 70% of the cell, with a pickup delay of 10 ticks.
+    // `BlockCrops.onBlockDestroyedByPlayer`: three passes, each succeeding on `nextInt(15) <= metadata`, each
+    // spawning one seed item at a random offset inside the cell with a pickup delay of 10.
     //
     // **The roll is `nextInt(15) <= metadata`**, so each of the three passes
     // succeeds (stage + 1) times in fifteen: one in fifteen for a crop planted

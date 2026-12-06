@@ -7,7 +7,9 @@
 // passes through while the air is clear -- plus the one holding the first block
 // it hits, which is what the player sees -- must be in the walk's draw list.
 // Two kinds of world: caves, where the masks and the directional rule do the
-// work, and rolling hills, where a walk can double back over a crest.
+// work, and rolling hills, where the horizon test has something to hide behind.
+// Each is run with and without the horizon test. The rules are only worth having
+// if they prune something, so the tests also require that they do.
 
 #include "framework.hpp"
 
@@ -224,6 +226,7 @@ struct Outcome {
     int missed = 0;
     int missedWorlds = 0;
     long long drawn = 0;
+    long long rejectedByHorizon = 0;
 };
 
 Frustum openFrustum()
@@ -233,8 +236,8 @@ Frustum openFrustum()
     return f;
 }
 
-// hills: rolling ground, not caves.
-Outcome run(bool hills, int worlds)
+// useEye: also run the horizon test. hills: rolling ground, not caves.
+Outcome run(bool useEye, bool hills, int worlds)
 {
     Outcome out;
     for (int w = 0; w < worlds; ++w) {
@@ -271,9 +274,13 @@ Outcome run(bool hills, int worlds)
         publish(g, &field);
 
         VisibleSet set;
-        render::buildVisibleSet(field, openFrustum(), 0, cameraLayer, 0, &set);
+        const Vec3 eye{float(ex - kRadius * kSize) + 0.5f, float(ey) + 0.5f,
+                       float(ez - kRadius * kSize) + 0.5f};
+        render::buildVisibleSet(field, openFrustum(), 0, cameraLayer, 0, &set,
+                                useEye ? &eye : nullptr);
 
         out.drawn += (long long)set.draw.size();
+        out.rejectedByHorizon += set.rejectedByHorizon;
         std::set<SectionKey> drawn;
         for (const render::VisibleSection& s : set.draw) {
             drawn.insert({int(s.chunkX), int(s.sectionY), int(s.chunkZ)});
@@ -306,18 +313,24 @@ Outcome run(bool hills, int worlds)
 
 TEST(the_walk_keeps_every_section_a_line_of_sight_reaches_in_caves)
 {
-    const Outcome walk = run(false, 4);
+    const Outcome walk = run(false, false, 4);
+    const Outcome horizon = run(true, false, 4);
 
     CHECK(walk.worlds > 0);
     CHECK(walk.seenTotal > 0);
     CHECK_EQ(walk.missed, 0);
+    CHECK_EQ(horizon.missed, 0);
 }
 
 TEST(the_walk_keeps_every_section_a_line_of_sight_reaches_over_hills)
 {
-    const Outcome walk = run(true, 6);
+    const Outcome walk = run(false, true, 6);
+    const Outcome horizon = run(true, true, 6);
 
     CHECK(walk.worlds > 0);
     CHECK(walk.seenTotal > 0);
     CHECK_EQ(walk.missed, 0);
+    CHECK_EQ(horizon.missed, 0);
+    std::printf("  hills: %lld drawn without the horizon test, %lld with, %lld rejected\n",
+                walk.drawn, horizon.drawn, horizon.rejectedByHorizon);
 }

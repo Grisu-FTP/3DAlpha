@@ -23,12 +23,11 @@ constexpr int kSpacing = 8;
 // **Everything below is in vertex units, not pixels**, which is the whole of
 // what lets the row be scaled by a fraction without anything rounding: a texel
 // is 30 units, a cell 270 and a step 240, and none of those is a division.
-constexpr int kCellUnits = kCell * kHudTexelUnits;
-constexpr int kStepUnits = kSpacing * kHudTexelUnits;
 
 struct Writer {
     mesh::DetailVertex* out;
     int max;
+    int texel;  // vertex units per sheet texel
     int written = 0;
 
     // One 9 x 9 cell of the sheet, drawn kHudTexelUnits per texel with its top
@@ -41,8 +40,8 @@ struct Writer {
         constexpr int corner[4][2] = {{0, 0}, {kCell, 0}, {kCell, kCell}, {0, kCell}};
         for (int c = 0; c < 4; ++c) {
             mesh::DetailVertex& v = out[written++];
-            v.x = i16(x + corner[c][0] * kHudTexelUnits);
-            v.y = i16(y + corner[c][1] * kHudTexelUnits);
+            v.x = i16(x + corner[c][0] * texel);
+            v.y = i16(y + corner[c][1] * texel);
             v.z = 0;
             v.face = 0;
             v.u = i16((int(cell.u) + corner[c][0]) * mesh::kUvUnitsPerAtlas
@@ -61,23 +60,32 @@ struct Writer {
 
 int buildHud(const HudInput& in, mesh::DetailVertex* out, int maxVertices)
 {
-    Writer w{out, maxVertices};
+    // One texel is a GUI pixel in the original's placement, and the handheld's
+    // enlarged size otherwise.
+    const int texel = in.originalPlacement ? kHudUnitsPerPixel : kHudTexelUnits;
+    const int kCellUnits = kCell * texel;
+    const int kStepUnits = kSpacing * texel;
+    Writer w{out, maxVertices, texel};
 
-    // The two corners the rows hang from. See the header for why these are the
-    // corners and not the original's bottom centre.
-    const int rowY = hudPixels(kHudMargin);
-    const int heartsX = hudPixels(kHudMargin);
-    const int armourX = hudPixels(in.screenWidth - kHudMargin) - kCellUnits;
+    // Where the rows hang from. The handheld's two corners -- see the header
+    // for why -- or the original's bottom centre: `width / 2 - 91` (Java int
+    // division) and `height - 32`, with the armour running right to left from
+    // `width / 2 + 91 - 9`.
+    const int centre = in.screenWidth / 2;
+    const int rowY = in.originalPlacement ? hudPixels(in.screenHeight - 32)
+                                          : hudPixels(kHudMargin);
+    const int heartsX = in.originalPlacement ? hudPixels(centre - 91) : hudPixels(kHudMargin);
+    const int armourX = in.originalPlacement
+                            ? hudPixels(centre + 91) - kCellUnits
+                            : hudPixels(in.screenWidth - kHudMargin) - kCellUnits;
 
-    // the heart-flash test (the hearts-life counter divided by 3 is odd, and never while
-    // it is below 10)
+    // `boolean flag = player.heartsLife / 3 % 2 == 1; if (heartsLife < 10) flag = false;`
     bool flash = (in.hurtResistant / 3) % 2 == 1;
     if (in.hurtResistant < 10) {
         flash = false;
     }
 
-    // seeding the random with the update counter times 312871 (an int product
-    // that wraps) -- an int product, wrapped,
+    // `rand.setSeed((long)(updateCounter * 312871))` -- an int product, wrapped,
     // then widened.
     JavaRandom rand(i64(i32(in.updateCounter * 312871u)));
 
@@ -104,7 +112,7 @@ int buildHud(const HudInput& in, mesh::DetailVertex* out, int maxVertices)
         if (in.health <= 4) {
             // One *source* pixel of shake, so it stays the same fraction of a
             // heart however large the row is drawn.
-            y += rand.nextInt(2) * kHudTexelUnits;
+            y += rand.nextInt(2) * texel;
         }
         w.quad(x, y, flash ? texture::kIconHeartContainerFlash : texture::kIconHeartContainer);
         const int step = k * 2 + 1;
@@ -132,7 +140,9 @@ int buildHud(const HudInput& in, mesh::DetailVertex* out, int maxVertices)
         // **Below the hearts**, not above them: above is the top of the screen
         // here. The gap is the original's one pixel between the two rows,
         // scaled with everything else.
-        const int bubbleY = rowY + kCellUnits + kHudTexelUnits;
+        // The original's own row is *above* the hearts, `height - 32 - 9`.
+        const int bubbleY = in.originalPlacement ? rowY - kCellUnits
+                                                 : rowY + kCellUnits + texel;
         for (int k = 0; k < whole + popping; ++k) {
             const int x = heartsX + k * kStepUnits;
             w.quad(x, bubbleY, k < whole ? texture::kIconBubble : texture::kIconBubblePopping);

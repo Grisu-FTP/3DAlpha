@@ -1,6 +1,7 @@
 #include "core/world/format/packed_storage.hpp"
 
 #include "core/util/compress.hpp"
+#include "core/util/game_version.hpp"
 
 #include "version_slots.hpp"
 
@@ -110,6 +111,7 @@ OpenResult PackedStorage::create(std::string_view worldDir, i64 seed, i64 nowMil
     level_ = LevelData();
     level_.randomSeed = seed;
     level_.lastPlayed = nowMillis;
+    stampNewWorld(&level_);
 
     open_ = true;
     if (!saveLevel() || !writeLock(nowMillis)) {
@@ -138,6 +140,7 @@ bool PackedStorage::peekLevel(std::string_view worldDir, LevelData* out)
     *out = LevelData();
     out->lastPlayed = summary.lastPlayed;
     out->randomSeed = summary.randomSeed;
+    out->savedIn = formatGameVersion(decodeGameVersion(summary.savedVersion));
     return true;
 }
 
@@ -179,6 +182,7 @@ bool PackedStorage::saveLevel()
     if (!open_) {
         return false;
     }
+    stampSave(&level_);
     scratch_.clear();
     if (!mcver::LevelCodec::encode(level_, &scratch_)) {
         return false;
@@ -210,6 +214,7 @@ bool PackedStorage::saveLevel()
     }
     manifest_.summary.lastPlayed = level_.lastPlayed;
     manifest_.summary.randomSeed = level_.randomSeed;
+    manifest_.summary.savedVersion = encodeGameVersion(parseGameVersion(level_.savedIn));
 
     return manifest_.save(fs_, pathFor(kManifestName).c_str());
 }
@@ -326,21 +331,36 @@ bool PackedStorage::loadChunk(i32 x, i32 z, ChunkColumn* out)
 bool PackedStorage::saveChunk(const ChunkColumn& chunk)
 {
     if (!open_) {
+        lastSaveDetail_ = 100;
         return false;
     }
     scratch_.clear();
     if (!mcver::ChunkCodec::encode(chunk, &scratch_)) {
+        lastSaveDetail_ = 200;
         return false;
     }
     payload_.clear();
     if (!zip::compress(scratch_, payload_, mcver::ChunkCodec::kWrapper)) {
+        lastSaveDetail_ = 300;
         return false;
     }
     RegionFile* region = regionFor(chunk.x, chunk.z, true);
     if (region == nullptr) {
+        // The slot that failed to open holds the reason.
+        int why = 0;
+        for (const Slot& slot : regions_) {
+            if (slot.region != nullptr && !slot.region->isOpen() && slot.region->lastFailure()) {
+                why = slot.region->lastFailure();
+            }
+        }
+        lastSaveDetail_ = 400 + why;
         return false;
     }
-    return region->write(chunk.x, chunk.z, payload_);
+    if (!region->write(chunk.x, chunk.z, payload_)) {
+        lastSaveDetail_ = 500 + region->lastFailure();
+        return false;
+    }
+    return true;
 }
 
 bool PackedStorage::removeChunk(i32 x, i32 z)

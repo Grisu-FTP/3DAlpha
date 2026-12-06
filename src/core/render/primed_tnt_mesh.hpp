@@ -93,9 +93,9 @@ inline bool primedTntFlashing(int fuse) { return (fuse / kPrimedTntFlashPeriod) 
 // cannot hold them all -- and returns how many vertices it wrote. `partial` is
 // the fraction of a tick elapsed.
 //
-// Written in `kEntityUnitsPerBlock` and drawn out to the 63 blocks `Entity`'s method
-// gives a 0.98 box -- see core/render/entity_range.hpp. Past that it is
-// **skipped rather than clamped**, exactly as an item and a particle are.
+// An entity further from the origin than the entity units reach is **skipped
+// rather than clamped**, exactly as an item and a particle are, and one past
+// a1.1.2's own draw distance when `view` carries the eye (entity_view.hpp).
 int buildPrimedTnt(const entity::PrimedTntSystem& system, double originX, double originY,
                    double originZ, float partial, mesh::DetailVertex* out, int max,
                    const EntityView* view = nullptr);
@@ -104,7 +104,12 @@ int buildPrimedTnt(const entity::PrimedTntSystem& system, double originX, double
 // the vertices written, which is `kPrimedTntFlashVerticesEach` or nothing.
 // **The caller draws these one entity at a time** and sets the tint from
 // `primedTntFlashAlpha` between draws; see the header.
+//
+// Given the same `view`, it flashes exactly the blocks `buildPrimedTnt` would
+// draw at all -- the reach, a1.1.2's 62.7-block range and the frustum -- and
+// at the corners that pass wrote, rounded the same way.
 int buildPrimedTntFlash(const entity::PrimedTnt& entity, double originX, double originY,
-                        double originZ, float partial, OutlineVertex* out, int max);
+                        double originZ, float partial, OutlineVertex* out, int max,
+                        const EntityView* view = nullptr);
 
 }  // namespace mc::render

@@ -16,8 +16,8 @@
 // **It is rasterised here rather than rendered.** The bottom screen has no GPU
 // behind it (core/gui/paint.hpp says why), so the cube is three parallelograms
 // filled by inverse-mapping each destination pixel back into its face's tile.
-// The cube is as wide as the original's matrix makes it, and `kHalfWidth` in the
-// .cpp says why that matters at the size this console draws.
+// How wide the cube is drawn is the one thing a port chooses here: see
+// `setIconCubeHalfWidth` below.
 //
 // The shades **are** the original's, and are the same table the world mesher
 // uses -- `mesh::kFaceShadeFloat`. A slot lit differently from the world would
@@ -66,6 +66,27 @@ struct IconSheets {
     int animatedItemsTile = -1;
 };
 
+// **How far one unit of x + z moves a block icon's corner sideways**, as a
+// fraction of the icon: half the cube's width. Two widths are right, and which
+// one depends on the pixels a port draws an icon at, so each port picks:
+//
+//   kIconCubeIsometric    0.866 / 2, the horizontal edge of a unit cube at
+//                         (cos 30, sin 30) * 0.5 -- the original's matrix. The
+//                         default, and what the Switch draws.
+//   kIconCubeEvenColumns  `RenderItem` scales a block by 10 and turns it 45
+//                         degrees in a 16-unit slot: 10 * sqrt(2) = 14.14 of 16,
+//                         0.884, halved. A cube centred on a pixel boundary can
+//                         only cover an even number of columns, and at the 24
+//                         pixels the 3DS draws an icon 0.866 is 20.8 of them,
+//                         which comes out as 20 and looks pinched; 0.884 is 22.
+//                         At 16, 32, 48 and 64 pixels the two agree.
+//
+// Set once at start-up, before the first icon is drawn; not thread-safe.
+inline constexpr float kIconCubeIsometric = 0.4330127f;
+inline constexpr float kIconCubeEvenColumns = 0.44194174f;
+void setIconCubeHalfWidth(float halfWidth);
+float iconCubeHalfWidth();
+
 // Draws item `id` as a `size` x `size` icon with its top-left at (x, y).
 // Clips against the surface. Id 0 -- an empty slot -- draws nothing.
 void drawItemIcon(const Surface& surface, int x, int y, int size, const IconSheets& sheets,
@@ -87,5 +108,30 @@ bool itemDrawsAsCube(item::ItemId id);
 // negative tile, or a non-positive size, the last of which is `visible <= 0`.
 void drawTerrainTileBottom(const Surface& surface, int x, int y, int width, int height,
                            const u8* sheet, int tile, int visible);
+
+// **The wear bar under a damaged item** -- `RenderItem`'s method,
+// RenderItem.renderItemOverlayIntoGUI, and the one part of that method no
+// screen in this port had ever drawn. A tool that has been used was otherwise
+// indistinguishable from a new one until it broke in the player's hand.
+//
+// The jar's arithmetic exactly, and it is integer arithmetic rather than the
+// `Math.round` of later versions: the bar's lit width is `13 - damage * 13 / maxDamage`
+// and its green channel is `255 - damage * 255 / maxDamage`,
+//
+// then three quads over a 16-texel icon, all at (x + 2, y + 13): a black one 13
+// wide and 2 tall, a dark one 12 wide and 1 tall in `(255 - k) / 4 << 16 |
+// 16128`, and the bar itself `j` wide and 1 tall in `(255 - k) << 16 | k << 8`.
+// So the empty part is a quarter-bright dark green and the full part runs green
+// to red as the tool wears -- and the black quad's second row is what gives the
+// whole thing an edge underneath.
+//
+// Icons here are drawn larger than sixteen pixels (the hotbar rasterises at the
+// television's own scale), so every number above is scaled by the icon's own
+// size. A bar row can round to nothing on a small cell, which is why each row
+// floors at one pixel. `damage` 0 or a `maxDamage` of 0 -- anything that does
+// not wear -- draws nothing, which is what makes this safe to call for every
+// slot.
+void drawWearBar(const Surface& surface, int iconX, int iconY, int iconSize, int damage,
+                 int maxDamage);
 
 }  // namespace mc::gui

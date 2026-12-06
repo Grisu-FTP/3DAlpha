@@ -41,6 +41,7 @@
 // steers it, wherever they are -- see `driveReport`.
 
 #include "core/entity/arrow.hpp"
+#include "core/entity/snowball.hpp"
 #include "core/entity/boat.hpp"
 #include "core/entity/falling_block.hpp"
 #include "core/entity/item_entity.hpp"
@@ -172,6 +173,8 @@ struct RemotePlayer {
     int ticksExisted = 0;
     u8 light = 0;
     bool used = false;
+    // Alight (`fire > 0`). Only this console's own third-person body sets it.
+    bool burning = false;
 
     // **The arm swing**, which an Arm Animation starts -- a method of another original class calls
     // `EntityPlayer`'s method on whoever it names -- and `EntityPlayer`'s field's counter then runs in eighths
@@ -228,6 +231,13 @@ struct IncomingHit {
     // **An arrow, not a hand**: `kArrowDamage` as `DamageSource::Arrow`. The
     // host names the arrow as the attacker -- see `WorldServer::arrowStruck`.
     bool arrow = false;
+    // **Shot by a named shooter** (`kUseShot`): `arrow` is also set, and who they
+    // are decides the rest as the jar's does -- `monster` means a skeleton (scaled
+    // by difficulty), `noAttacker` an arrow nobody fired (neither scaled nor a
+    // push), and anything else is a player's (a push, not scaled). `fromX/Z` is
+    // the shooter's place.
+    bool shot = false;
+    bool noAttacker = false;
     // What the attacker was holding, for `ItemDef::damageVsEntity`.
     int item = 0;
     // **One of the host's mobs**, and what its blow costs, worked out from the
@@ -296,6 +306,8 @@ public:
     // and decided by nobody here -- 3DAlpha's arrangement and its bytes.
     void bindArrows(entity::ArrowSystem* arrows) { arrows_ = arrows; }
     entity::ArrowSystem* arrows() const { return arrows_; }
+    // **And its snowballs** (`kObjectSnowball`), the same way.
+    void bindSnowballs(entity::SnowballSystem* snowballs) { snowballs_ = snowballs; }
     entity::MinecartSystem* minecarts() const { return minecarts_; }
 
     // **This console's own entity id**, which is how a "they are in it" that
@@ -331,6 +343,9 @@ public:
     // (`WorldServer::arrowStruck`) or one of its mobs (`mobStruck`). False for
     // an id this console was never told about, which is then no hit at all.
     bool hitFrom(i32 attackerId, IncomingHit* out);
+    // `kUseShot`: the first field names whoever shot, or 0 for nobody. False for a
+    // shooter this console was never told about.
+    bool shotFrom(i32 shooterId, IncomingHit* out);
 
     // **Whether the host shares its vehicles at all**: true once it has said
     // anything about who rides what, which a host that does says to every
@@ -387,7 +402,7 @@ public:
     // ---- this console's own throws -------------------------------------
     //
     // **A thrown stack is shown at once and confirmed later.** a1.1.2's
-    // client sends the throw and lets go (a method of another original class), so the stack appeared
+    // client sends the throw and lets go (`EntityClientPlayerMP.joinEntityItemWithWorld`), so the stack appeared
     // only when the server's Pickup Spawn came back -- a round trip after the
     // button, and over the internet that is a visible pause. Here the stack
     // stays in the pool under a provisional id (negative, which no server
@@ -416,10 +431,6 @@ public:
     // with their Destroy Entity. See core/net/player_skin.hpp.
     const PlayerSkins& skins() const { return skins_; }
     const RemotePlayer& player(int index) const { return players_[index]; }
-
-    // **The skins the other people are wearing**, from `packet::PlayerSkin`. A
-    // player's entry survives their respawn (which is a new spawn) and goes
-    // with their Destroy Entity. See core/net/player_skin.hpp.
 
     // Where this console's own player stands (feet), so a Collect that names
     // them can fly the stack to them. Without it the stack just vanishes.
@@ -452,7 +463,7 @@ private:
     bool adoptDrop(i32 serverId, item::ItemId id, int count, double x, double y, double z);
     void tickDrops();
 
-    // `EntityLiving`'s method -- the puff a dead body goes in, around its feet.
+    // `EntityLiving.spawnExplosionParticle` -- the puff a dead body goes in, around its feet.
     void puff(const RemotePlayer& player, const tick::TickWorld& world);
 
     RemotePlayer players_[kMaxPlayers];
@@ -484,6 +495,7 @@ private:
     entity::FallingBlockSystem* falling_ = nullptr;
     entity::PrimedTntSystem* tnt_ = nullptr;
     entity::ArrowSystem* arrows_ = nullptr;
+    entity::SnowballSystem* snowballs_ = nullptr;
     u32 unhandledSpawns_ = 0;
 
     // Oldest first, so two identical throws are confirmed in the order made.

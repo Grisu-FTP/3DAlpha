@@ -193,6 +193,10 @@ public:
     void setMusicGain(float gain) override;
     mc::audio::SampleId addSample(const mc::audio::Sample& sample) override;
     void playSample(mc::audio::SampleId id, float gain, float pitch) override;
+    void playSamplePanned(mc::audio::SampleId id, float gain, float pitch, float pan) override;
+    void playSampleAt(mc::audio::SampleId id, float pitch, float volume, float soundVolume,
+                      double x, double y, double z, float gain0, float pan0) override;
+    void setListener(double x, double y, double z, float yawDegrees) override;
     void update() override;
 
     // For the debug overlay. Underruns are the number that says whether the
@@ -276,6 +280,25 @@ private:
     int sampleCount_ = 0;
     ndspWaveBuf voices_[kEffectVoices]{};
     int nextVoice_ = 0;
+
+    // What each effect voice is playing, for choosing which to take and for
+    // following a positional one. Main thread only, as `voices_` is.
+    struct VoiceState {
+        mc::u32 frames = 0;
+        bool positional = false;
+        float volume = 0.0f;       // the sound's own, before distance
+        float soundVolume = 0.0f;  // the player's option
+        double x = 0.0, y = 0.0, z = 0.0;
+    };
+    VoiceState voiceState_[kEffectVoices]{};
+    double listenerX_ = 0.0, listenerY_ = 0.0, listenerZ_ = 0.0;
+    float listenerYaw_ = 0.0f;
+
+    // Starts `id` on a voice and returns it, or -1 when nothing was started.
+    int startVoice(mc::audio::SampleId id, float gain, float pitch, float pan);
+    // Whether the voice's wave buffer is queued or playing.
+    bool voiceBusy(int voice) const;
+    void mixVoice(int voice, float gain, float pan);
 
     // Owned by the decode thread once `generation_` has been published. The
     // main thread only ever swaps it under `lock_`.

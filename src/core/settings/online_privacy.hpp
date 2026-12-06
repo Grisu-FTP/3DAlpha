@@ -50,7 +50,7 @@ bool onlinePrivacyNeedsFriendList(OnlinePrivacy privacy);
 // `locked` flag and the reason it is what it is belongs next to the answer.
 bool onlinePrivacyLocked(OnlinePrivacy privacy);
 
-// The word written to `3ds.ini`. A word rather than an ordinal, the choice
+// The word written to the settings file. A word rather than an ordinal, the choice
 // `controlSchemeToken` makes and for the same reason: a file written by a
 // later build that adds an answer is readable here instead of being a number
 // that silently means a different one.

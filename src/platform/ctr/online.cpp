@@ -192,6 +192,9 @@ bool Online::openSocket(u32 nowMs)
     // The friend-list name, which is what the server calls this console until
     // it is linked to an account. Absent is ordinary and the server has its own
     // answer for it, so nothing is invented here.
+    // Protocol 6: which build this is, for the server's playtime rows. The
+    // `3ds:` namespace has one port, but saying so costs nothing.
+    login.port = net::ac::kPort3DAlpha;
     login.platformName = friendScreenName();
     login.hasPlatformName = !login.platformName.empty();
 

@@ -155,6 +155,36 @@ const char* packErrorText(PackError error)
     return "unknown";
 }
 
+void blitTile(u8* sheetRgba, int tile, const u8* texels)
+{
+    if (sheetRgba == nullptr || texels == nullptr || tile < 0
+        || tile >= kAtlasTilesPerEdge * kAtlasTilesPerEdge) {
+        return;
+    }
+    const int tileX = (tile % kAtlasTilesPerEdge) * kAtlasTilePixels;
+    const int tileY = (tile / kAtlasTilesPerEdge) * kAtlasTilePixels;
+    constexpr usize rowBytes = usize(kAtlasTilePixels) * 4;
+    for (int row = 0; row < kAtlasTilePixels; ++row) {
+        std::memcpy(sheetRgba + (usize(tileY + row) * kAtlasEdge + usize(tileX)) * 4,
+                    texels + usize(row) * rowBytes, rowBytes);
+    }
+}
+
+void readTile(const u8* sheetRgba, int tile, u8* texels)
+{
+    if (sheetRgba == nullptr || texels == nullptr || tile < 0
+        || tile >= kAtlasTilesPerEdge * kAtlasTilesPerEdge) {
+        return;
+    }
+    const int tileX = (tile % kAtlasTilesPerEdge) * kAtlasTilePixels;
+    const int tileY = (tile / kAtlasTilesPerEdge) * kAtlasTilePixels;
+    constexpr usize rowBytes = usize(kAtlasTilePixels) * 4;
+    for (int row = 0; row < kAtlasTilePixels; ++row) {
+        std::memcpy(texels + usize(row) * rowBytes,
+                    sheetRgba + (usize(tileY + row) * kAtlasEdge + usize(tileX)) * 4, rowBytes);
+    }
+}
+
 void scaleSquare(const Image& source, int edge, std::vector<u8>* out)
 {
     const usize bytes = usize(edge) * usize(edge) * 4;

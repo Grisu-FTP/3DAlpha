@@ -62,7 +62,7 @@ enum class Stick : u8 {
 Stick moveStick(ControlScheme scheme);
 Stick lookStick(ControlScheme scheme);
 
-// The word written to `3ds.ini`. Stable across builds -- a word rather than an
+// The word written to the settings file. Stable across builds -- a word rather than an
 // ordinal, the same choice `gamemodeToken` makes, so a file written by a later
 // build that adds a scheme is readable here instead of being a number that
 // silently means something else.

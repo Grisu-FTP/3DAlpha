@@ -3,6 +3,7 @@
 #include "core/render/visible_set.hpp"
 
 #include <set>
+#include <tuple>
 
 using namespace mc;
 using mesh::SectionVisibility;
@@ -518,6 +519,39 @@ TEST(a_camera_outside_the_world_height_is_clamped_not_rejected)
     VisibleSet low;
     render::buildVisibleSet(field, openFrustum(), 0, -5, 0, &low);
     CHECK(low.draw.size() > usize(0));
+}
+
+TEST(a_camera_above_the_world_starts_a_walk_in_every_column_and_visits_each_section_once)
+{
+    // The walk only goes on through sections the frustum accepts. From above
+    // the build limit the clamped start is far below the eye, its neighbours
+    // fall outside the view cone and the whole world was culled at once. Each
+    // column's top section is therefore a start of its own.
+    SectionField field;
+    field.reset(3);
+    field.setCentre(0, 0);
+    fillAll(field, mesh::kVisibilityAll, true);
+
+    VisibleSet high;
+    render::buildVisibleSet(field, openFrustum(), 0, 99, 0, &high);
+    const int r = field.radius();
+    for (i32 dz = -r; dz <= r; ++dz) {
+        for (i32 dx = -r; dx <= r; ++dx) {
+            CHECK(contains(high.draw, dx, kSectionsY - 1, dz));
+        }
+    }
+    std::set<std::tuple<i32, int, i32>> seen;
+    for (const VisibleSection& s : high.draw) {
+        CHECK(seen.insert({s.chunkX, int(s.sectionY), s.chunkZ}).second);
+    }
+
+    VisibleSet low;
+    render::buildVisibleSet(field, openFrustum(), 0, -5, 0, &low);
+    for (i32 dz = -r; dz <= r; ++dz) {
+        for (i32 dx = -r; dx <= r; ++dx) {
+            CHECK(contains(low.draw, dx, 0, dz));
+        }
+    }
 }
 
 TEST(a_field_that_was_never_sized_produces_nothing_rather_than_reading_memory)

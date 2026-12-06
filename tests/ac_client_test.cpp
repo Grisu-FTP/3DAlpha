@@ -94,6 +94,7 @@ Login vectorLogin()
     std::memset(login.publicKey, 0x2a, sizeof(login.publicKey));
     login.hasPlatformName = true;
     login.platformName = "Grisu";
+    login.port = kPort3DAlpha;
     return login;
 }
 
@@ -116,6 +117,28 @@ std::vector<u8> unfiltered(const u8* vector, usize size)
 
 #define CHECK_SENT_BYTES(transport, bytes) \
     CHECK(same((transport).last(), (bytes).data(), (bytes).size()))
+
+// **One of the server's vectors that carries the game label, with this port's
+// tag in it.** The server prints its vectors with the label `3ds`; a port files
+// its sessions under its own `kGameTag` (so a player browsing sessions sees
+// what they are joining), and that is the only byte range that differs.
+// Everything else is still the server's own bytes. On a 3DS it is the vector.
+std::vector<u8> asThisPort(const u8* vector, usize size)
+{
+    std::vector<u8> out(vector, vector + size);
+    const u8 from[] = {0x00, 0x03, '3', 'd', 's'};
+    const usize tagLength = std::strlen(kGameTag);
+    std::vector<u8> to = {u8(tagLength >> 8), u8(tagLength & 0xFF)};
+    to.insert(to.end(), kGameTag, kGameTag + tagLength);
+    for (usize i = 0; i + sizeof(from) <= out.size(); ++i) {
+        if (std::memcmp(&out[i], from, sizeof(from)) == 0) {
+            out.erase(out.begin() + long(i), out.begin() + long(i + sizeof(from)));
+            out.insert(out.begin() + long(i), to.begin(), to.end());
+            break;
+        }
+    }
+    return out;
+}
 
 const Endpoint kServer = v4(203, 0, 113, 1, kDefaultPort);
 
@@ -207,6 +230,44 @@ TEST(a_login_is_a_hello_then_the_challenge_signed_with_the_consoles_key)
     CHECK(client.accountHandle().empty());
     CHECK(client.firstClaim());
     CHECK(client.takeEvent() == Event::LoggedIn);
+}
+
+// **A build that does not know its own port still logs in.** An empty port is
+// sent as "other", which the server files under its catch-all rather than
+// refusing -- and an `other:` identity is how a console AlphaComputer has no
+// namespace for gets in at all.
+TEST(a_login_that_names_no_port_logs_in_as_other)
+{
+    // The server's vector spells the identity out; this build has no reason to
+    // mint `other:` identities itself.
+    Login login = vectorLogin();
+    login.identity = "other:u-3f9a1c0e8b7d4a2f6c5e0d1b7a8f2e40";
+    login.port.clear();
+
+    FakeTransport transport;
+    Client client;
+    client.begin(kServer, login, &transport, 0);
+    CHECK_SENT(transport, test::kAcHelloOther);
+}
+
+// Both Switch builds send a `switch:` identity, so the port is the one field
+// that says which build -- and which console -- logged in.
+TEST(alphaswitch_and_alphaswitch2_each_send_their_own_port)
+{
+    Login login = vectorLogin();
+    login.identity = "switch:u-3f9a1c0e8b7d4a2f6c5e0d1b7a8f2e40";
+
+    FakeTransport s1;
+    Client one;
+    login.port = kPortAlphaSwitch;
+    one.begin(kServer, login, &s1, 0);
+    CHECK_SENT(s1, test::kAcHelloSwitch);
+
+    FakeTransport s2;
+    Client two;
+    login.port = kPortAlphaSwitch2;
+    two.begin(kServer, login, &s2, 0);
+    CHECK_SENT(s2, test::kAcHelloSwitch2);
 }
 
 TEST(an_unanswered_hello_is_repeated_and_then_given_up_on)
@@ -732,7 +793,7 @@ TEST(hosting_listing_and_joining_are_the_servers_own_bytes)
     // characters its host reads out, not walked into off a public list.
     client.hostSession("New World", 4, true);
     client.pump(10);
-    CHECK_SENT(transport, test::kAcHostSession);
+    CHECK_SENT_BYTES(transport, asThisPort(test::kAcHostSession, sizeof(test::kAcHostSession)));
 
     client.onDatagram(test::kAcSessionOpened, sizeof(test::kAcSessionOpened), 20);
     CHECK(client.takeEvent() == Event::SessionOpened);

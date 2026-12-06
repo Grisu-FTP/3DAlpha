@@ -2,6 +2,8 @@
 
 #include "core/render/particle_mesh.hpp"
 
+#include "core/render/entity_units.hpp"
+
 namespace mc::render {
 namespace {
 
@@ -9,15 +11,11 @@ using entity::Particle;
 using entity::ParticleKind;
 using entity::ParticleLight;
 
-// The detail position is a signed short of 1/1024 blocks, so a little under 32
-// blocks either way of the origin.
-constexpr double kUnits = double(mesh::kDetailUnitsPerBlock);
-constexpr double kLimit = 32000.0 / kUnits;
-
+// The entity encoding (entity_units.hpp): 1/1024 of a block near the origin and
+// coarser out to `kEntityReach`.
 i16 toUnits(double blocks)
 {
-    const double units = blocks * kUnits;
-    return i16(units >= 0.0 ? units + 0.5 : units - 0.5);
+    return entityUnits(blocks);
 }
 
 i16 uvOf(float sheetFraction)
@@ -129,8 +127,7 @@ int buildParticles(const entity::ParticleSystem& system, const Billboard& camera
         *px = p.prevX + (p.x - p.prevX) * double(partial) - originX;
         *py = p.prevY + (p.y - p.prevY) * double(partial) - originY;
         *pz = p.prevZ + (p.z - p.prevZ) * double(partial) - originZ;
-        return *px >= -kLimit && *px <= kLimit && *py >= -kLimit && *py <= kLimit
-               && *pz >= -kLimit && *pz <= kLimit
+        return withinEntityReach(*px, *py, *pz)
                && canSee(view, *px, *py, *pz, 1.0);
     };
 

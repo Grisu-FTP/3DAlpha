@@ -257,9 +257,9 @@ public:
     // something else for the other two. See the header.
     bool mount(int index);
 
-    // **`EntityMinecart`'s method -- interact**, and it is one method with three bodies:
-    //
-    // Using a minecart: a rideable cart mounts the player; a chest cart opens its inventory; a powered cart takes one coal if the player holds one (adding 1200 to its fuel) and in any case records a push direction from the player towards the cart. The click counts as used.
+    // **`EntityMinecart.interact`**, and it is one method with three bodies: type 0 mounts,
+    // type 1 opens the chest, and type 2 (furnace) consumes one coal for 1200 ticks of fuel
+    // and records a push away from the player.
     //
     // **The aim is taken whether or not the coal was.** Clicking a furnace cart
     // with an empty hand still points it away from you, which is how one is
@@ -400,6 +400,7 @@ private:
     // id counter past every cart it restores; the chest store is the one thing
     // about a cart that is not in the cart. See core/entity/persistence.hpp.
     friend struct PersistentEntities;
+    friend struct ChunkEntities;
     void removeAt(int index);
 
     // `EntityMinecart`'s method's spill: every stack in a chest cart, thrown the way a broken

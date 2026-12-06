@@ -24,6 +24,7 @@ namespace {
 struct Pools {
     entity::PaintingSystem paintings{1};
     entity::ArrowSystem arrows{2};
+    entity::SnowballSystem snowballs{8};
     entity::BoatSystem boats{3};
     entity::MinecartSystem minecarts{4};
     entity::ItemEntitySystem items{5};
@@ -32,7 +33,7 @@ struct Pools {
     entity::MobSystem mobs{6};
     entity::EntityPools bindings()
     {
-        return {&paintings, &arrows, &boats, &minecarts, &items, &falling, &tnt, &mobs};
+        return {&paintings, &arrows, &boats, &minecarts, &items, &falling, &tnt, &mobs, &snowballs};
     }
 };
 std::shared_ptr<entity::PersistentEntities> sample()
@@ -52,6 +53,10 @@ std::shared_ptr<entity::PersistentEntities> sample()
     flying.setPosition(10, 70, -20); flying.alive = true;
     flying.motionX = 0.4; flying.motionY = -0.2; flying.yaw = 23; flying.pitch = -10;
     s->arrows.push(flying);
+    entity::Snowball sb{};
+    sb.setPosition(3.5, 70, -4.5); sb.alive = true;
+    sb.motionX = 0.7; sb.motionY = 0.1; sb.motionZ = -1.2; sb.ticksInAir = 9;
+    s->snowballs.push(sb);
     entity::Boat b{};
     b.setPosition(-5, 63, 8); b.alive = true; b.ridden = true; b.motionZ = 0.2;
     s->boats.push(b);
@@ -124,7 +129,7 @@ std::shared_ptr<entity::PersistentEntities> sample()
     entity::Mob creeper{};
     creeper.alive = true; creeper.type = entity::MobType::Creeper; creeper.health = 13;
     creeper.body.setSize(0.6f, 1.8f, 0.0f); creeper.body.setFeet(20.5, 40.0, -11.5);
-    creeper.fuse = 17; creeper.creeperState = 1; creeper.targetingPlayer = true;
+    creeper.fuse = 17; creeper.creeperState = 1; creeper.target = entity::kTargetPlayer;
     s->mobs.push(creeper);
     entity::Mob slime{};
     slime.alive = true; slime.type = entity::MobType::Slime; slime.health = 16;
@@ -161,6 +166,11 @@ TEST(entity_persistence_restores_all_pools_and_simulation_state)
     CHECK_EQ(pools.paintings[0].art, 2);
     CHECK_EQ(pools.paintings[0].direction, 3);
     CHECK_EQ(pools.paintings[0].box.minX, level.entities->paintings[0].box.minX);
+    CHECK_EQ(pools.snowballs.count(), 1);
+    CHECK_EQ(pools.snowballs[0].motionZ, -1.2);
+    CHECK_EQ(pools.snowballs[0].ticksInAir, 9);
+    CHECK_EQ(pools.snowballs[0].prevX, pools.snowballs[0].x);
+    CHECK(!pools.snowballs[0].remote);
     CHECK_EQ(pools.arrows.count(), 2);
     CHECK(pools.arrows[0].inGround);
     CHECK_EQ(pools.arrows[0].ticksInGround, 48);
@@ -224,7 +234,7 @@ TEST(entity_persistence_restores_all_pools_and_simulation_state)
     CHECK_EQ(int(pools.mobs[4].fuse), 17);
     CHECK_EQ(int(pools.mobs[4].prevFuse), 17);
     CHECK_EQ(int(pools.mobs[4].creeperState), 1);
-    CHECK(pools.mobs[4].targetingPlayer);
+    CHECK(pools.mobs[4].targetsPlayer());
 
     // **A slime's box is its size, not the table's**, so this is the one row
     // whose dimensions cannot be rebuilt from `MobDef`.
@@ -422,4 +432,18 @@ TEST(entity_persistence_autosave_close_and_deletion_in_both_world_formats)
         CHECK_EQ(pools.items.count(), 0);
         streamer.close(6000);
     }
+}
+
+TEST(a_guests_copies_of_the_hosts_snowballs_are_not_captured)
+{
+    test::SceneWorld scene{0, 0};
+    Pools live;
+    CHECK(live.snowballs.throwFrom(scene.w(), 0.0, 70.0, 0.0, 0.0f, 0.0f));
+    CHECK(live.snowballs.spawnRemote(scene.w(), 70, 4.0, 70.0, 4.0));
+    CHECK_EQ(live.snowballs.count(), 2);
+
+    entity::PersistentEntities state;
+    CHECK(state.capture(live.bindings()));
+    CHECK_EQ(state.snowballs.count(), 1);
+    CHECK(!state.snowballs[0].remote);
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-// `<world>/alpha.ini` -- the settings that belong to one world and that the
+// `<world>/3dalpha.ini` -- the settings that belong to one world and that the
 // Alpha level format has nowhere to put.
 //
 // **Why a file of our own, beside a world rather than inside it.** A setting
@@ -11,8 +11,9 @@
 //     without meaning it. Round-tripping other people's tags verbatim is a
 //     promise this project makes (see core/nbt/preserved.hpp); inventing tags
 //     of our own is the other side of that promise.
-//   * Not `3ds.ini`. That file is the console's, and a per-world setting kept
-//     there would be one value shared by every world on the card.
+//   * Not the console's settings file (`settings::kSettingsPath`). That one is
+//     the console's, and a per-world setting kept there would be one value
+//     shared by every world on the card.
 //
 // So it is a plain file in the world folder, which a real Minecraft client
 // never reads: the Alpha loader looks for `level.dat` and the base36 chunk
@@ -25,8 +26,8 @@
 // means defaults, and the file is written when something changes rather than
 // on sight, so merely listing worlds never writes to the card.
 //
-// The format is the `key=value` shape `3ds.ini` uses, sharing its parser --
-// see core/settings/ini.hpp. Saving rewrites the file from the keys below, so
+// The format is the `key=value` shape the console's settings file uses, sharing
+// its parser -- see core/settings/ini.hpp. Saving rewrites the file from the keys below, so
 // **a key this build does not know is dropped**.
 //
 // **The file was called `3dalpha.ini` until the card's folder became `alpha/`.**
@@ -141,8 +142,8 @@ struct WorldSettings {
     // Everything below this line is **deliberately not a1.1.2**. The rest of
     // this port exists to reproduce the version, bugs included, and the rows
     // on the Extra Settings screen are the one place a player is offered a
-    // choice the original never had. They live here rather than in `3ds.ini`
-    // for the reason everything else here does: a fix that changes what a
+    // choice the original never had. They live here rather than in the console's
+    // settings file for the reason everything else here does: a fix that changes what a
     // chunk generates is a property of the world it generated, not of the
     // console that happened to generate it. Carry the card to another console
     // and the world keeps generating the way its first chunks did.
@@ -158,8 +159,7 @@ struct WorldSettings {
     // See docs/worldgen-a1.1.2.md.
     bool fixOreGeneration = false;
 
-    // `ChunkProviderGenerate`'s field's bedrock test is the floor test (a height at most a draw below
-    // 6, minus 1), so y = 0 is left
+    // `ChunkProviderGenerate`'s bedrock test is `y <= random.nextInt(6) - 1`, so y = 0 is left
     // as stone on the one draw in six that comes back 0 -- a hole through the
     // bottom of the world. True lays bedrock at y = 0 unconditionally, and
     // **still makes the draw**, because the draw is what every column after
@@ -175,6 +175,31 @@ struct WorldSettings {
     // Placement only, and applied the moment it changes: a fence has no
     // `canBlockStay`, so nothing already standing is affected either way.
     bool improvedFencePlacement = false;
+
+    // a1.1.2 only has bottom slabs: `oi` writes metadata 0 whichever face or
+    // half was clicked, and a slab put on top of another one is merged by
+    // `onBlockAdded` looking down a cell. True places the way later versions
+    // do -- the underside of a block or the upper half of a wall gives a top
+    // slab (metadata bit 8), and the top of a bottom slab or the underside of a
+    // top slab joins it into a double slab in the same cell.
+    //
+    // Placement only, and applied the moment it changes: a top slab already
+    // standing keeps its shape whichever way this is set, because the shape
+    // lives in the block's metadata. A guest's click carries no height inside
+    // the block, so a side click from one always gives a bottom slab.
+    bool improvedSlabPlacement = false;
+
+    // a1.1.2 can only place a block against the face of another one, so
+    // bridging out over a gap means sneaking to the edge and clicking the side
+    // of the last block. True places the way Bedrock Edition does: with
+    // the crosshair on nothing, a click puts the block in the cell below the
+    // player's feet that the look direction points at, provided it touches a
+    // block there. See `entity::bridgeTarget`.
+    //
+    // Placement only, and applied the moment it changes. It lives in the
+    // *client's* click, so a guest uses the setting of its own world copy
+    // (off, in a joined world) and the host sees an ordinary click.
+    bool bedrockBridging = false;
 
     // The pack this world is drawn with, overriding the console's choice.
     // Empty -- the ordinary state -- means "follow the console", which is what

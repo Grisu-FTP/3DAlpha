@@ -43,6 +43,14 @@
 //     thread until its ring is full and drops straight back.
 //     See platform/ctr/audio.hpp.
 //
+// **That is the 3DS's arrangement; cores are each platform's business.** On the
+// Switch (platform/switch/worker.cpp) the main thread keeps core 0, Generation
+// has core 1, and Audio, Io, Net and Mesh share core 2, with Audio at the
+// highest priority because a decoder that misses its buffer is audible. Naming
+// the cores matters there too: `cpuid -2` means "the process's default core",
+// the scheduler seldom migrates, and every worker used to queue behind the
+// main thread.
+//
 // `spawn` returns an opaque handle, or null if the thread could not be started
 // -- in which case the caller falls back to doing the work inline, which is slow
 // but not broken. `join` is handed that handle back, once, and must not return

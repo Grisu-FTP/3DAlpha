@@ -189,6 +189,12 @@ bool decodeData(nbt::Reader& r, LevelData* level)
         } else if (name == "SpawnZ") {
             if (!nbt::expectType(r, type, nbt::TagType::Int)) return false;
             level->spawnZ = r.intValue();
+        } else if (name == "3DAlphaCreatedIn") {
+            if (!nbt::expectType(r, type, nbt::TagType::String)) return false;
+            level->createdIn = std::string(r.string());
+        } else if (name == "3DAlphaSavedIn") {
+            if (!nbt::expectType(r, type, nbt::TagType::String)) return false;
+            level->savedIn = std::string(r.string());
         } else if (name == "3DAlphaEntities") {
             if (!nbt::expectType(r, type, nbt::TagType::Compound) || level->entities) return false;
             auto entities = std::make_shared<entity::PersistentEntities>();
@@ -308,6 +314,8 @@ bool encodeLevelDat(const LevelData& level, std::vector<u8>* out)
     w.writeInt("SpawnZ", level.spawnZ);
     w.writeLong("Time", level.time);
     w.writeByte("SnowCovered", level.snowCovered ? 1 : 0);
+    if (!level.createdIn.empty()) w.writeString("3DAlphaCreatedIn", level.createdIn);
+    if (!level.savedIn.empty()) w.writeString("3DAlphaSavedIn", level.savedIn);
     if (level.player.present) {
         encodePlayer(w, level.player);
     }

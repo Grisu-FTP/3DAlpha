@@ -263,3 +263,24 @@ TEST(a_refusal_is_found_by_the_count_that_rose)
     }
     CHECK(item::refusedSince(pools, mark) == item::LimitedEntity::Sign);
 }
+
+// `FontRenderer.drawStringWithShadow(String, x, y, colour)`, which `GuiIngame` draws the version line with:
+// the shadow a pixel right and down in a quarter of the colour, then the text.
+TEST(shadowed_text_is_the_shadow_then_the_text_from_its_corner)
+{
+    const texture::FontImage font = standInFont();
+    mesh::DetailVertex verts[64];
+    const int written = render::buildShadowedText(font, "a1", 2, 2, 0xFFFFFFu, verts, 64);
+    CHECK_EQ(written, 2 * 2 * 4);
+    CHECK_EQ(int(verts[0].x), 3 * render::kChatUnitsPerPixel);
+    CHECK_EQ(int(verts[0].y), 3 * render::kChatUnitsPerPixel);
+    CHECK_EQ(int(verts[0].r), 0x3F);
+    CHECK_EQ(int(verts[8].x), 2 * render::kChatUnitsPerPixel);
+    CHECK_EQ(int(verts[8].y), 2 * render::kChatUnitsPerPixel);
+    CHECK_EQ(int(verts[8].r), 0xFF);
+
+    // Stops short rather than writing past the buffer, and needs a font.
+    CHECK_EQ(render::buildShadowedText(font, "a1", 2, 2, 0xFFFFFFu, verts, 6), 4);
+    CHECK_EQ(render::buildShadowedText(texture::FontImage{}, "a1", 2, 2, 0xFFFFFFu, verts, 64),
+             0);
+}

@@ -1,18 +1,11 @@
 #include "core/net/ac_client.hpp"
 
+#include "core/net/ac_identity.hpp"
 #include "core/util/ed25519.hpp"
 
 #include <cstring>
 
 namespace mc::net::ac {
-
-namespace {
-
-// The game tag a session is filed under ("3ds", "wiiu" or "switch"). Cross-play
-// is allowed, and a player should still be able to see what they are joining.
-constexpr char kGame[] = "3ds";
-
-}  // namespace
 
 Client::Client()
 {
@@ -130,6 +123,7 @@ void Client::sendPending(u32 nowMs)
         msg.protocol = kProtocol;
         msg.identity = login_.identity;
         std::memcpy(msg.publicKey, login_.publicKey, kPublicKeySize);
+        msg.port = login_.port.empty() ? std::string(kPortOther) : login_.port;
         break;
     case Pending::Auth: {
         ++authSends_;
@@ -151,7 +145,7 @@ void Client::sendPending(u32 nowMs)
     case Pending::Host:
         msg.kind = ClientKind::HostSession;
         msg.worldName = hostWorldName_;
-        msg.game = kGame;
+        msg.game = kGameTag;
         msg.maxPlayers = hostMaxPlayers_;
         msg.locked = hostLocked_;
         if (transport_ != nullptr) {

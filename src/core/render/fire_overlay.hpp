@@ -7,13 +7,8 @@
 // port burned the player, dealt the damage and drew nothing.
 //
 // **Two sheets off the two fire tiles, in camera space**, and the whole of it
-// is this, run for i = 0 and 1 with the modelview at identity:
-//
-//     glColor4f(1, 1, 1, 0.9F);                   // blended, alpha test off
-//     int tile = Block.fire.blockIndexInTexture + i * 16;
-//     glTranslatef(-(i * 2 - 1) * 0.24F, -0.3F, 0);
-//     glRotatef((i * 2 - 1) * 10.0F, 0, 1, 0);
-//     quad x in [-0.5, 0.5], y in [-0.5, 0.5], z = -0.5
+// is this, run for i = 0 and 1 with the modelview at identity: a blended 0.9-alpha quad
+// of the fire tile (+16 x i), shifted +-0.24 sideways and 0.3 down, turned +-10 degrees.
 //
 // Sheet 0 is the right-hand one, turned 10 degrees so its outer edge comes
 // toward the eye; sheet 1 mirrors it on the left, off the *second* fire tile --

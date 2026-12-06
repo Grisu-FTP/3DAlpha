@@ -126,6 +126,9 @@ public:
         // gets the fixed cap, which is what the tests and the host harnesses
         // run on.
         usize dirtyCapMaxBytes = 0;
+        // How many saves share one question to the heap's free-space query. It
+        // can cost milliseconds on a fragmented console heap; 1 asks every time.
+        u32 heapAskEvery = 64;
 
         // Off means every operation happens on the calling thread, which is
         // what the tests and the `--mesh` harness want: no thread, no timing,
@@ -189,6 +192,14 @@ public:
         // The last column that would not write, for the screen to name.
         i32 lastFailedX = 0;
         i32 lastFailedZ = 0;
+        // **Why**, for the message: the stage `saveChunk` stopped at (1 not
+        // open, 2 path, 3 encode, 4 directory, 5 compress, 6 write) and the
+        // file system's own code for the write, `step * 1000 + errno`. See
+        // `AlphaChunkFileStorage::lastSaveStage` and `FileSystem::lastWriteError`.
+        int lastFailStage = 0;
+        int lastFailError = 0;
+        // A packed world's finer reason, `stage * 100 + region reason`.
+        int lastFailDetail = 0;
 
         // **Must read zero on the console.** Microseconds the main thread spent
         // inside a storage call -- which after this class exists means the
@@ -688,6 +699,8 @@ private:
     // A member rather than a call on the stats path because the call reaches
     // into the allocator; see the note there.
     usize dirtyCap_ = 0;
+    usize lastHeapCap_ = 0;  // the cap the last heap query gave; 0 until one has
+    u32 capQueries_ = 0;  // dirtyCapLocked calls since the heap was last asked
 
     std::thread worker_;
     void* platformWorker_ = nullptr;

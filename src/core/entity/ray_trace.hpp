@@ -74,8 +74,7 @@ struct RayHit {
 // aiming at it.
 // **`hitLiquids` is the third argument of `World.rayTraceBlocks_do`**, and one
 // caller in a1.1.2 passes it true: `ItemBucket`, looking for something to
-// scoop. It reaches the block's can-collide check, where the only class that
-// reads it
+// scoop. It reaches `Block.canCollideCheck`, where the only class that reads it
 // is BlockFluid -- so a true here makes the ray stop on a *source* block of
 // water or lava, and still not on a flowing one, and changes nothing else.
 // The crosshair passes false and is the default.
@@ -83,14 +82,29 @@ RayHit rayTrace(const tick::TickWorld& world, double eyeX, double eyeY, double e
                 double dirX, double dirY, double dirZ, double reach = kBlockReach,
                 bool hitLiquids = false);
 
+// The Extra Setting `bedrockBridging`: when the crosshair is on nothing, the
+// cell **under the player's feet** that the look direction points at, as a
+// click on whichever solid neighbour of that cell is nearest the player.
+//
+// The cell is the one level with the block being stood on: the ray is
+// followed down to the middle of that layer, and the cell it lands in has to
+// be air, within `reach` of the eye, and touch a full cube at its side or
+// beneath it. Returns `hit == false` when any of that fails -- looking up or
+// level, aiming at a cell that is occupied or floating, or reaching too far.
+//
+// The result is for **placing only**. It names a real block as the target,
+// so it must never be used for breaking or for the selection outline.
+RayHit bridgeTarget(const tick::TickWorld& world, double eyeX, double eyeY, double eyeZ,
+                    double dirX, double dirY, double dirZ, double feetX, double feetY,
+                    double feetZ, double reach = kBlockReach);
+
 // ---------------------------------------------------------------------------
 // The entity half of the crosshair -- `EntityRenderer`'s method, EntityRenderer.getMouseOver
 // ---------------------------------------------------------------------------
 //
 // After the block ray, `getMouseOver` casts a second, shorter segment for
-// entities, and an entity it finds *replaces* the block as `objectMouseOver`:
-//
-// Targeting: the distance is that to the block hit, or the reach (4.0) if none, and is capped at 3.0 for entity picking. The ray runs that far from the eye. Each entity that can be collided with has its box grown by 0.1 and intercepted with the ray; the nearest hit wins, and a best distance of exactly zero counts as unset.
+// entities, and an entity it finds *replaces* the block as `objectMouseOver`. Each
+// candidate's box is grown by 0.1, tested against the eye-to-end segment, and the nearest hit wins.
 //
 // So an entity is only under the crosshair when it is **within three blocks
 // and nearer than the block** -- one behind a wall, or at the end of a
@@ -115,5 +129,14 @@ double entityPickReach(double eyeX, double eyeY, double eyeZ, const RayHit& bloc
 // surface. A segment that starts inside the box meets it where it leaves.
 bool interceptDistance(const AABB& box, double fromX, double fromY, double fromZ, double toX,
                        double toY, double toZ, double* distance);
+
+// `AxisAlignedBB.calculateIntercept`, reduced to the distance along a segment:
+// the first t in [0, maxT] at which the ray `origin + t * direction` is inside
+// `box`. Keeping the nearest t lets a projectile prefer an entity in front of a
+// block, exactly as `EntityArrow` and `EntitySnowball` do after shortening
+// their segment to the block hit. `direction` need not be normalised, but the
+// callers' maxT is in the same units.
+bool segmentBoxHit(const AABB& box, double ox, double oy, double oz, double dx, double dy,
+                   double dz, double maxT, double* hitT);
 
 }  // namespace mc::entity

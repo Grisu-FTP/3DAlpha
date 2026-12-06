@@ -5,8 +5,9 @@
 // See core/render/entity_fire_mesh.hpp for the eight numbers this pins.
 
 #include "core/render/entity_fire_mesh.hpp"
-#include "core/render/mob_mesh.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/texture/texture_fx.hpp"
+#include "core/util/frustum.hpp"
 #include "framework.hpp"
 #include "scene_world.hpp"
 
@@ -35,11 +36,8 @@ constexpr float kTallHeight = 1.8f;
 // The tile the flame lives in, asked the way the builder asks for it.
 int flame() { return texture::flameTile(0); }
 
-// The mob pass's units, which is what a flame vertex holds: 1/256 of a block.
-float blocks(i16 units) { return float(units) / float(mc::render::kEntityUnitsPerBlock); }
-
-// How far a sheet's corner may be from the origin: 125 blocks.
-constexpr float kReach = 32000.0f / float(mc::render::kEntityUnitsPerBlock);
+// What a vertex holds is the entity encoding (core/render/entity_units.hpp).
+float blocks(i16 units) { return float(mc::render::entityBlocks(units)); }
 
 bool near(float a, float b, float tolerance = 0.002f)
 {
@@ -192,26 +190,24 @@ TEST(a_sheet_that_does_not_fit_the_position_is_dropped)
     }
     std::vector<mesh::DetailVertex> verts(size_t(mc::render::kEntityFireMaxVertices));
 
-    // A flame position reaches 125 blocks and a zombie's stack is nearly
-    // three tall, so a mob at the top of that window has sheets that cannot be
-    // written. They are dropped one at a time; the ones that fit are still
-    // drawn, and nothing wraps round to the far side of the world.
-    const int high = buildEntityFire(0.0, double(kReach) - 1.25, 0.0, kTallWidth, kTallHeight,
-                                     flame(), fireFacing(0.0f), verts.data(),
-                                     int(verts.size()));
-    CHECK_EQ(high, 4);  // the first sheet clears the top; the two above it do not
+    // The entity units reach 164 blocks (`kEntityReach`) and a zombie's stack
+    // is nearly three tall, so a mob at the top of that window has sheets that
+    // cannot be written. They are dropped one at a time; the ones that fit are
+    // still drawn, and nothing wraps round to the far side of the world.
+    const int high = buildEntityFire(0.0, 162.8, 0.0, kTallWidth, kTallHeight, flame(),
+                                     fireFacing(0.0f), verts.data(), int(verts.size()));
+    CHECK_EQ(high, 4);  // the first sheet clears 164; the two above it do not
     for (int v = 0; v < high; ++v) {
-        CHECK(blocks(verts[v].y) >= kReach - 1.35f && blocks(verts[v].y) <= kReach);
+        CHECK(blocks(verts[v].y) >= 162.7f && blocks(verts[v].y) <= 164.0f);
     }
 
     // The same mob at the bottom of the window keeps its *upper* sheets, which
     // is why the builder drops a sheet rather than stopping the stack.
-    const int low = buildEntityFire(0.0, -double(kReach) - 0.25, 0.0, kTallWidth, kTallHeight,
-                                    flame(), fireFacing(0.0f), verts.data(),
-                                    int(verts.size()));
+    const int low = buildEntityFire(0.0, -164.25, 0.0, kTallWidth, kTallHeight, flame(),
+                                    fireFacing(0.0f), verts.data(), int(verts.size()));
     CHECK_EQ(low, 2 * 4);
     for (int v = 0; v < low; ++v) {
-        CHECK(blocks(verts[v].y) >= -kReach);
+        CHECK(blocks(verts[v].y) >= -164.0f);
     }
 }
 
@@ -245,4 +241,67 @@ TEST(only_a_burning_mob_gets_flames)
     CHECK_EQ(buildEntityFires(scene, 0.0f, 0.0, 64.0, 0.0, 1.0f, verts.data(),
                               int(verts.size())),
              0);
+}
+
+// **Nearest first across every pool**, when more is alight than the buffer
+// holds. The flames used to be taken in pool order until the buffer ran out,
+// which lit whichever mobs sat early in the pool.
+TEST(more_fire_than_room_lights_the_nearest)
+{
+    if (flame() < 0) {
+        return;
+    }
+    Field field;
+    // Furthest first, so pool order would pick the wrong ones. A pig is one sheet.
+    for (int k = 5; k >= 0; --k) {
+        const int pig = field.add(MobType::Pig, 0.5, 1.5 + 3.0 * double(k));
+        CHECK(pig >= 0);
+        field.mobs.at(pig).fire = 40;
+    }
+    FireScene scene;
+    scene.mobs = &field.mobs;
+
+    std::vector<mesh::DetailVertex> verts(12);
+    const int written = buildEntityFires(scene, 0.0f, 0.0, 64.0, 0.0, 1.0f, verts.data(), 12);
+    CHECK_EQ(written, 12);
+    // The pigs at 1.5, 4.5 and 7.5; the next is at 10.5.
+    bool nearest = false;
+    for (int v = 0; v < written; ++v) {
+        CHECK(blocks(verts[usize(v)].z) < 9.0f);
+        nearest = nearest || blocks(verts[usize(v)].z) < 2.5f;
+    }
+    CHECK(nearest);
+}
+
+// A mob's flames go where the mob goes: not past a1.1.2's distance for it.
+TEST(flames_follow_their_mobs_draw_distance)
+{
+    if (flame() < 0) {
+        return;
+    }
+    Field field;
+    const int near = field.add(MobType::Chicken, 0.5, 15.5);
+    const int far = field.add(MobType::Chicken, 0.5, 30.5);  // a chicken is drawn to 21.3
+    field.mobs.at(near).fire = 40;
+    field.mobs.at(far).fire = 40;
+    FireScene scene;
+    scene.mobs = &field.mobs;
+
+    Frustum frustum;
+    for (int i = 0; i < Frustum::kPlaneCount; ++i) {
+        frustum.setPlane(i, Plane{0.0f, 0.0f, 0.0f, 1.0f});  // sees everything
+    }
+    mc::render::EntityView view(frustum, 0.0, 64.0, 0.0);
+    view.setEye(0.5, 1.62, 0.5);
+
+    std::vector<mesh::DetailVertex> verts(size_t(mc::render::kEntityFireMaxVertices));
+    const int all = buildEntityFires(scene, 0.0f, 0.0, 64.0, 0.0, 1.0f, verts.data(),
+                                     int(verts.size()));
+    const int ranged = buildEntityFires(scene, 0.0f, 0.0, 64.0, 0.0, 1.0f, verts.data(),
+                                        int(verts.size()), &view);
+    CHECK(all > 0);
+    CHECK_EQ(ranged * 2, all);
+    for (int v = 0; v < ranged; ++v) {
+        CHECK(blocks(verts[usize(v)].z) < 17.0f);
+    }
 }

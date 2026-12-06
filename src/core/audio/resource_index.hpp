@@ -1,6 +1,6 @@
 #pragma once
 
-// What the player dropped in `sdmc:/alpha/resources/`, sorted into the three
+// What the player dropped in `alpha/resources/`, sorted into the three
 // pools a1.1.2 keeps.
 //
 // a1.1.2 never shipped its sounds. It downloaded them at runtime from

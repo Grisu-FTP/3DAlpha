@@ -115,6 +115,20 @@ public:
     // with no tile entity.
     SlotClick click(tick::TickWorld* world, Inventory& inventory, int index, int button);
 
+    // **Whether a right-click of the cursor would put one item into slot
+    // `index`** -- the slot takes the cursor's item, is empty or holds the same
+    // item, and has room. Drag-placing uses it so it never swaps or crafts.
+    bool takesOne(Inventory& inventory, int index);
+
+    // **Live drag-splitting.** Whether slot `index` could hold `proto` (empty,
+    // or the same item with room), regardless of what the cursor holds now.
+    bool accepts(Inventory& inventory, int index, const ItemStack& proto);
+    // Moves up to `delta` items of `proto` from the cursor into the slot
+    // (`delta` > 0) or back from the slot onto the cursor (< 0). Returns the
+    // signed amount actually moved. The cursor may be empty or hold `proto`.
+    int adjustDrag(tick::TickWorld* world, Inventory& inventory, int index,
+                   const ItemStack& proto, int delta);
+
     // A click outside the screen: see `item::clickOutside`.
     bool throwCursor(int button, ItemStack* thrown);
 

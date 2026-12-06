@@ -14,7 +14,9 @@
 #include "core/tick/tick_timer.hpp"
 #include "core/tick/tick_world.hpp"
 #include "framework.hpp"
+#include "sound_catcher.hpp"
 
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -60,11 +62,16 @@ public:
         access.ctx = this;
         access.column = &TestWorld::columnAt;
         access.changed = &TestWorld::onChanged;
+        access.demand = &TestWorld::onDemand;
         world_ = std::make_unique<TickWorld>(access, 12345LL);
     }
 
     TickWorld& w() { return *world_; }
     int changes() const { return changes_; }
+    int demands() const { return demands_; }
+    // Pretends only the columns within `radius` are resident until something
+    // demands the rest, which then arrive at once.
+    void restrictTo(i32 radius) { resident_ = radius; }
 
     void set(i32 x, int y, i32 z, mcver::Block b) { world_->setBlockRaw(x, y, z, bid(b)); }
     void set(i32 x, int y, i32 z, mcver::Block b, u8 metadata)
@@ -119,8 +126,19 @@ private:
     {
         auto* self = static_cast<TestWorld*>(ctx);
         if (cx < -kRadius || cx > kRadius || cz < -kRadius || cz > kRadius) return nullptr;
+        if (cx < -self->resident_ || cx > self->resident_ || cz < -self->resident_ ||
+            cz > self->resident_) {
+            return nullptr;
+        }
         const usize i = usize((cz + kRadius) * (kRadius * 2 + 1) + (cx + kRadius));
         return self->columns_[i].get();
+    }
+
+    static void onDemand(void* ctx, i32, i32, int)
+    {
+        auto* self = static_cast<TestWorld*>(ctx);
+        ++self->demands_;
+        self->resident_ = kRadius;
     }
 
     static void onChanged(void* ctx, i32, int, i32)
@@ -131,6 +149,8 @@ private:
     std::vector<std::unique_ptr<world::ChunkColumn>> columns_;
     std::unique_ptr<TickWorld> world_;
     int changes_ = 0;
+    int demands_ = 0;
+    i32 resident_ = kRadius;
 };
 
 }  // namespace
@@ -423,7 +443,9 @@ TEST(ice_melts_into_water_under_a_light_source)
 
     t.setBlockLight(0, 61, 0, 9);
     tick::updateTick(t.w(), 0, 61, 0, bid(mcver::Block::Ice), t.w().random());
-    CHECK_EQ((long long) t.get(0, 61, 0), (long long) bid(mcver::Block::Water));
+    // `BlockIce.onBlockRemoval` runs as the ice is written over and turns the
+    // cell into *flowing* water when the floor is solid, so the melt ends there.
+    CHECK_EQ((long long) t.get(0, 61, 0), (long long) bid(mcver::Block::FlowingWater));
 }
 
 // **The regression that made a winter world thaw and refreeze forever.** Ice
@@ -696,8 +718,7 @@ TEST(a_scheduled_update_is_dropped_at_the_edge_of_what_is_loaded)
 namespace {
 
 // **A source is placed as the *flowing* form.** That is not a quirk of the
-// test: a1.1.2's bucket places the flowing-water block with metadata 0, and
-// the
+// test: a1.1.2's bucket places `Block.waterMoving` with metadata 0, and the
 // still block is what a flowing one becomes once it has settled. Placing the
 // still form and scheduling it does nothing at all -- correctly, because a
 // still block does not tick, which is the whole reason a lake is free.
@@ -1059,8 +1080,7 @@ TEST(fire_spreads_through_a_wooden_structure_and_consumes_it)
 
 TEST(a_fully_aged_fire_stops_scheduling_itself)
 {
-    // `BlockFire`'s field only writes the metadata and re-schedules the age check below
-    // 15, so a
+    // `BlockFire.updateTick` only writes the metadata and re-schedules `if (age < 15)`, so a
     // fire that has reached 15 and is still being fed drops out of the
     // scheduled list entirely and is revisited only by a **random** tick --
     // fire is one of the 25 blocks that get those. It looks like a leak and is
@@ -1132,8 +1152,7 @@ namespace {
 
 // **With notification**, which is what actually placing a block does --
 // `setBlockAndMetadataWithNotify`. The raw setter runs `onBlockAdded` but not
-// the neighbour fan-out, and the added-to-world hook for a torch notifies the
-// six
+// the neighbour fan-out, and `Block.onBlockAdded` for a torch notifies the six
 // cells *around* it rather than the six cells *of* it, so a wire laid beside a
 // torch placed raw never hears about it. That is faithful; the test just has
 // to place blocks the way the game does.
@@ -1769,4 +1788,172 @@ TEST(what_placement_allows_the_next_tick_does_not_delete)
             CHECK_EQ(int(t.get(0, kPlaceY, 0)), int(plant));
         }
     }
+}
+
+// ---- the ambient cave sound -------------------------------------------
+
+namespace {
+
+// Chunk 0,0 with no light of either kind anywhere, so every air cell is a
+// candidate and the only gates left are the player's distance and the counter.
+void darkenChunkZero(TestWorld& t)
+{
+    for (i32 x = 0; x < 16; ++x) {
+        for (i32 z = 0; z < 16; ++z) {
+            for (int y = 0; y < world::ChunkColumn::kHeight; ++y) t.setSkyLight(x, y, z, 0);
+        }
+    }
+}
+
+}  // namespace
+
+TEST(a_dark_cave_cell_near_a_player_plays_the_ambient_sound_once_per_counter)
+{
+    test::SoundCatcher catcher;
+    TestWorld t;
+    catcher.watch(t.w());
+    darkenChunkZero(t);
+    t.w().setListener(8.0, 64.0, 8.0);
+
+    const TickWorld::Centre centre{0, 0};
+    int firstAt = -1;
+    int ticks = 0;
+    // The counter starts under 12000 and every sample is one position of
+    // 32768, about one in seventeen of them inside the 4..8 ring.
+    for (; ticks < 20000 && catcher.countOf("ambient.cave.cave") == 0; ++ticks) {
+        t.w().tick(&centre, 1, 0);
+    }
+    firstAt = ticks;
+    CHECK(firstAt < 20000);
+    const test::Sound* s = catcher.first("ambient.cave.cave");
+    CHECK(s != nullptr);
+    if (s == nullptr) return;
+    CHECK_EQ(s->volume, 0.7f);
+    CHECK(s->pitch >= 0.8f && s->pitch < 1.0f);
+    const double dx = s->x - 8.0, dy = s->y - 64.0, dz = s->z - 8.0;
+    const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
+    CHECK(d > 4.0 && d < 8.0);
+    // Centred on a cell, as `x + 0.5`.
+    CHECK_EQ(s->x - std::floor(s->x), 0.5);
+
+    // **A play resets the counter to 6000..17999**, so nothing more for 6000.
+    for (int i = 0; i < 5990; ++i) t.w().tick(&centre, 1, 0);
+    CHECK_EQ(catcher.countOf("ambient.cave.cave"), 1);
+}
+
+TEST(the_ambient_sound_needs_darkness_and_a_listener)
+{
+    {
+        test::SoundCatcher catcher;
+        TestWorld t;  // full sky light: open air, not a cave
+        catcher.watch(t.w());
+        t.w().setListener(8.0, 64.0, 8.0);
+        const TickWorld::Centre centre{0, 0};
+        for (int i = 0; i < 20000; ++i) t.w().tick(&centre, 1, 0);
+        CHECK_EQ(catcher.countOf("ambient.cave.cave"), 0);
+    }
+    {
+        test::SoundCatcher catcher;
+        TestWorld t;  // dark, but nobody in earshot
+        catcher.watch(t.w());
+        darkenChunkZero(t);
+        const TickWorld::Centre centre{0, 0};
+        for (int i = 0; i < 20000; ++i) t.w().tick(&centre, 1, 0);
+        CHECK_EQ(catcher.countOf("ambient.cave.cave"), 0);
+    }
+}
+
+// ---- removal of a powered switch --------------------------------------
+//
+// `BlockLever`, `BlockButton` and `BlockPressurePlate` each have an
+// `onBlockRemoval` that tells the cell the switch hung from. Without it, wire
+// or a door on the far side of the support block stayed powered for ever.
+
+TEST(breaking_a_lit_lever_unpowers_the_wire_behind_its_wall)
+{
+    TestWorld t;
+    t.floorOf(mcver::Block::Stone, 60);
+    t.set(1, 61, 0, mcver::Block::Stone);  // the wall the lever hangs on
+    t.w().setBlockAndDataWithNotify(0, 61, 0, bid(mcver::Block::Lever), 2 | 8);
+    placeWire(t, 2, 61, 0);
+    CHECK(t.dataAt(2, 61, 0) > 0);
+
+    t.w().setBlockWithNotify(0, 61, 0, bid(mcver::Block::Air));
+    CHECK_EQ(int(t.dataAt(2, 61, 0)), 0);
+}
+
+TEST(breaking_a_pressed_button_unpowers_the_wire_behind_its_wall)
+{
+    TestWorld t;
+    t.floorOf(mcver::Block::Stone, 60);
+    t.set(1, 61, 0, mcver::Block::Stone);
+    t.w().setBlockAndDataWithNotify(0, 61, 0, bid(mcver::Block::StoneButton), 2 | 8);
+    placeWire(t, 2, 61, 0);
+    CHECK(t.dataAt(2, 61, 0) > 0);
+
+    t.w().setBlockWithNotify(0, 61, 0, bid(mcver::Block::Air));
+    CHECK_EQ(int(t.dataAt(2, 61, 0)), 0);
+}
+
+TEST(breaking_a_pressed_plate_unpowers_the_wire_beside_the_block_under_it)
+{
+    TestWorld t;
+    t.floorOf(mcver::Block::Stone, 59);
+    t.floorOf(mcver::Block::Stone, 60);
+    t.set(1, 60, 0, mcver::Block::Air);
+    t.w().setBlockAndDataWithNotify(0, 61, 0, bid(mcver::Block::StonePressurePlate), 1);
+    placeWire(t, 1, 60, 0);
+    CHECK(t.dataAt(1, 60, 0) > 0);
+
+    t.w().setBlockWithNotify(0, 61, 0, bid(mcver::Block::Air));
+    CHECK_EQ(int(t.dataAt(1, 60, 0)), 0);
+}
+
+// ---- sapling ----------------------------------------------------------
+
+TEST(a_full_grown_sapling_becomes_a_tree)
+{
+    int trees = 0;
+    for (int i = 0; i < 20; ++i) {
+        TestWorld w;
+        w.floorOf(mcver::Block::Grass, 60);
+        w.set(0, 61, 0, mcver::Block::Sapling, 15);
+        for (int n = 0; n < 200 && w.get(0, 61, 0) == bid(mcver::Block::Sapling); ++n) {
+            tick::updateTick(w.w(), 0, 61, 0, bid(mcver::Block::Sapling), w.w().random());
+        }
+        if (w.get(0, 61, 0) == bid(mcver::Block::Log)) ++trees;
+    }
+    CHECK(trees == 20);
+}
+
+TEST(a_sapling_with_no_room_goes_back_to_being_a_sapling)
+{
+    TestWorld t;
+    t.floorOf(mcver::Block::Grass, 60);
+    t.set(0, 61, 0, mcver::Block::Sapling, 15);
+    for (i32 x = -1; x <= 1; ++x) {
+        for (i32 z = -1; z <= 1; ++z) t.set(x, 63, z, mcver::Block::Stone);
+    }
+    for (int n = 0; n < 400; ++n) {
+        tick::updateTick(t.w(), 0, 61, 0, bid(mcver::Block::Sapling), t.w().random());
+    }
+    CHECK_EQ((long long) t.get(0, 61, 0), (long long) bid(mcver::Block::Sapling));
+}
+
+TEST(a_sapling_at_the_edge_of_the_loaded_ground_asks_for_it_and_then_grows)
+{
+    TestWorld t;
+    t.floorOf(mcver::Block::Grass, 60);
+    t.set(30, 61, 0, mcver::Block::Sapling, 15);  // chunk 1, local 14: a tree reaches chunk 2
+    t.restrictTo(1);
+    for (int n = 0; n < 400 && t.demands() == 0; ++n) {
+        tick::updateTick(t.w(), 30, 61, 0, bid(mcver::Block::Sapling), t.w().random());
+    }
+    CHECK(t.demands() > 0);
+    // Nothing was spent: still a sapling, waiting.
+    CHECK_EQ((long long) t.get(30, 61, 0), (long long) bid(mcver::Block::Sapling));
+
+    const TickWorld::Centre centre{0, 0};
+    for (int i = 0; i < 40; ++i) t.w().tick(&centre, 1, 0);
+    CHECK_EQ((long long) t.get(30, 61, 0), (long long) bid(mcver::Block::Log));
 }

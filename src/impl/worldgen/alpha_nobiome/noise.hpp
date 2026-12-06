@@ -115,7 +115,7 @@ public:
 
     const i32* permutation() const { return permutation_; }
 
-    // `NoiseGeneratorPerlin`'s method. Perlin's own gradient selector: the low four bits of the
+    // `NoiseGeneratorPerlin.grad`. Perlin's own gradient selector: the low four bits of the
     // hash pick one of twelve edge vectors, expressed as sign choices over two
     // of the three components. Public so noise_test can hold cornerGradient to
     // it.
@@ -152,7 +152,7 @@ public:
 
 private:
 
-    // `NoiseGeneratorPerlin`'s method. Note the argument order: the interpolant comes first.
+    // `NoiseGeneratorPerlin.lerp`. Note the argument order: the interpolant comes first.
     static double lerp(double t, double a, double b) { return a + t * (b - a); }
 
     // 6t^5 - 15t^4 + 10t^3, in the factored form the original evaluates. The

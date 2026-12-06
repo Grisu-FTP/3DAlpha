@@ -41,6 +41,15 @@ constexpr int kInventoryStackLimit = 64;
 
 }  // namespace
 
+void Inventory::tickAnimations()
+{
+    for (ItemStack& stack : main) {
+        if (!stack.empty() && stack.animationsToGo > 0) {
+            --stack.animationsToGo;
+        }
+    }
+}
+
 int Inventory::addStack(ItemId id, int count, i16 damage)
 {
     if (id == 0 || count <= 0) {
@@ -85,6 +94,7 @@ int Inventory::addStack(ItemId id, int count, i16 damage)
         }
         count -= take;
         set(slot, id, i8(held + take));
+        main[slot].animationsToGo = kPickupAnimationTicks;
         if (count == 0) {
             return 0;
         }
@@ -100,6 +110,7 @@ int Inventory::addStack(ItemId id, int count, i16 damage)
     }
     set(empty, id, i8(count));
     main[empty].damage = damage;
+    main[empty].animationsToGo = kPickupAnimationTicks;
     return 0;
 }
 

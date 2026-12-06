@@ -148,6 +148,15 @@ public:
     bool close();
 
     bool isOpen() const { return file_ != nullptr; }
+
+    // **Why the last `open`, `write` or `commit` that returned false did**, as a
+    // small number a screen can print: open 11 absent, 12 the file would not
+    // open, 13 no size, 14 a new region's header would not write, 15 neither
+    // header readable, 16 a bad directory slot, 17 the directory unreadable;
+    // write 21 closed or empty, 22 too many sectors, 23 no room, 24 the payload
+    // would not write, 25 the automatic commit failed; commit 31 the flush, 32
+    // the directory, 33 the header. Zero when nothing has failed.
+    int lastFailure() const { return lastFailure_; }
     i32 regionX() const { return regionX_; }
     i32 regionZ() const { return regionZ_; }
 
@@ -218,6 +227,7 @@ public:
     u32 usedSectorCount() const;
 
 private:
+    int lastFailure_ = 0;
     struct Entry {
         u32 sectorOffset = 0;  // 0 is never a payload: the header lives there
         u16 sectorCount = 0;

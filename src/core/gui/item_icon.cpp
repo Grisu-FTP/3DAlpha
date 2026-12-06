@@ -76,20 +76,13 @@ struct Screen {
     float x, y;
 };
 
-// How far one unit of x + z moves a corner sideways, as a fraction of the icon.
-// `RenderItem` scales a block by 10 and turns it 45 degrees in a 16-unit slot,
-// so it comes out 10 * sqrt(2) = 14.14 of those 16 wide: 0.884, and this is half
-// of that.
-//
-// **Not the 0.866 of a true isometric cube**, which is what this was. A cube
-// centred on a pixel boundary can only cover an even number of columns, and at
-// the 24 pixels this console draws an icon 0.866 is 20.8 of them, which came out
-// as 20 and looked pinched. 0.884 is 22; at 16, 32, 48 and 64 the two agree.
-constexpr float kHalfWidth = 0.44194174f;
+// See `setIconCubeHalfWidth` in the header for the two values a port picks
+// between.
+float gHalfWidth = kIconCubeIsometric;
 
 Screen project(float bx, float by, float bz)
 {
-    return Screen{0.5f + (bx + bz - 1.0f) * kHalfWidth,
+    return Screen{0.5f + (bx + bz - 1.0f) * gHalfWidth,
                   0.25f + (bz - bx) * 0.25f + (1.0f - by) * 0.5f};
 }
 
@@ -377,6 +370,16 @@ void drawShape(const Surface& surface, int x, int y, int size, const u8* sheet,
 
 }  // namespace
 
+void setIconCubeHalfWidth(float halfWidth)
+{
+    gHalfWidth = halfWidth;
+}
+
+float iconCubeHalfWidth()
+{
+    return gHalfWidth;
+}
+
 bool itemDrawsAsCube(item::ItemId id)
 {
     if (id == 0) {
@@ -484,6 +487,43 @@ void drawItemIcon(const Surface& surface, int x, int y, int size, const IconShee
 void drawSheetTile(const Surface& surface, int x, int y, int size, const u8* sheet, int tile)
 {
     drawFlat(surface, x, y, size, sheet, tile);
+}
+
+// See the header for the jar's arithmetic and what each of the three rows is.
+void drawWearBar(const Surface& surface, int iconX, int iconY, int iconSize, int damage,
+                 int maxDamage)
+{
+    if (damage <= 0 || maxDamage <= 0) {
+        return;
+    }
+    if (damage > maxDamage) {
+        damage = maxDamage;
+    }
+    constexpr int kIconTexels = 16;
+    // **Texel *edges* rather than texel counts**, which is what keeps the three
+    // quads in proportion at a size that is not a whole multiple of 16: the
+    // black quad is two texel rows tall and the coloured one is the first of
+    // them, so scaling each edge and subtracting gives 3 and 2 at a 24-pixel
+    // icon rather than 3 and 1. A row still floors at one pixel, because an
+    // icon small enough to round the bar away should show a thin bar and not
+    // none.
+    const auto edge = [&](int texel) { return texel * iconSize / kIconTexels; };
+    const auto span = [&](int from, int to) {
+        const int pixels = edge(to) - edge(from);
+        return pixels > 0 ? pixels : 1;
+    };
+    const int j = 13 - damage * 13 / maxDamage;
+    const int k = 255 - damage * 255 / maxDamage;
+
+    const int left = iconX + edge(2);
+    const int top = iconY + edge(13);
+    fillRect(surface, left, top, span(2, 15), span(13, 15), rgb565(0x000000));
+    fillRect(surface, left, top, span(2, 14), span(13, 14),
+             rgb565(u32(((255 - k) / 4) << 16) | 0x3F00u));
+    if (j > 0) {
+        fillRect(surface, left, top, span(2, 2 + j), span(13, 14),
+                 rgb565(u32((255 - k) << 16) | u32(k << 8)));
+    }
 }
 
 }  // namespace mc::gui

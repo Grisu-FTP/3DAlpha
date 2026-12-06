@@ -358,6 +358,88 @@ bool slotTakes(SlotRule rule, int armourType, const ItemStack& stack)
 
 }  // namespace
 
+bool ContainerSession::accepts(Inventory& inventory, int index, const ItemStack& proto)
+{
+    if (!isOpen() || proto.empty()) {
+        return false;
+    }
+    Resolved where = resolve(inventory, index);
+    if (where.stack == nullptr || where.result || !slotTakes(where.rule, where.armourType, proto)) {
+        return false;
+    }
+    const ItemStack& there = *where.stack;
+    if (there.empty()) {
+        return true;
+    }
+    return there.id == proto.id && there.damage == proto.damage
+           && int(there.count) < stackCeiling(there);
+}
+
+bool ContainerSession::takesOne(Inventory& inventory, int index)
+{
+    return !cursor_.empty() && accepts(inventory, index, cursor_);
+}
+
+int ContainerSession::adjustDrag(tick::TickWorld* world, Inventory& inventory, int index,
+                                 const ItemStack& proto, int delta)
+{
+    if (!isOpen() || delta == 0 || proto.empty()) {
+        return 0;
+    }
+    if (!cursor_.empty() && (cursor_.id != proto.id || cursor_.damage != proto.damage)) {
+        return 0;
+    }
+    Resolved where = resolve(inventory, index);
+    if (where.stack == nullptr || where.result || !slotTakes(where.rule, where.armourType, proto)) {
+        return 0;
+    }
+    ItemStack& slot = *where.stack;
+    int moved = 0;
+    if (delta > 0) {
+        if (!slot.empty() && (slot.id != proto.id || slot.damage != proto.damage)) {
+            return 0;
+        }
+        const int room = slot.empty() ? stackCeiling(proto) : stackCeiling(proto) - slot.count;
+        moved = delta < room ? delta : room;
+        moved = moved < cursor_.count ? moved : cursor_.count;
+        if (moved <= 0) {
+            return 0;
+        }
+        if (slot.empty()) {
+            slot = proto;
+            slot.count = 0;
+        }
+        slot.count = i8(slot.count + moved);
+        cursor_.count = i8(cursor_.count - moved);
+        if (cursor_.count == 0) {
+            clearStack(cursor_);
+        }
+    } else {
+        if (slot.empty() || slot.id != proto.id || slot.damage != proto.damage) {
+            return 0;
+        }
+        const int take = -delta < slot.count ? -delta : slot.count;
+        if (cursor_.empty()) {
+            cursor_ = proto;
+            cursor_.count = 0;
+        }
+        slot.count = i8(slot.count - take);
+        cursor_.count = i8(cursor_.count + take);
+        if (slot.count == 0) {
+            clearStack(slot);
+        }
+        moved = -take;
+    }
+    changed_ = true;
+    if (where.grid) {
+        refreshResult(grid_);
+    }
+    if (where.tileBacked) {
+        push(world);
+    }
+    return moved;
+}
+
 int ContainerSession::roomFor(Inventory& inventory, const ItemStack& stack, int first, int end)
 {
     const int ceiling = stackCeiling(stack);

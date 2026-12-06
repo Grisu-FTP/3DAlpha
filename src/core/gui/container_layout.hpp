@@ -116,6 +116,20 @@ struct ContainerLayout {
 void buildContainerLayout(const item::ContainerSession& session, int pageTop,
                           ContainerLayout* out, int chestFirstRow = 0);
 
+// **The two questions a slot grid is ever asked, over a bare array of
+// rectangles.** Both layouts of these screens are an array of rectangles
+// underneath -- this one and `container_art.hpp`'s, which is a1.1.2's own --
+// and a hit test a few pixels out of step with the drawing is felt as a bad
+// touch screen on either of them. So the arithmetic lives here once and both
+// call it.
+//
+// `margin` grows every rectangle for the hit test: 0 for a layout whose slots
+// already touch, and the socket's own bevel for one drawn out of a1.1.2's art.
+// A zero-width rectangle is a slot scrolled out of its window and is never the
+// answer to either question.
+int slotAtRects(const SlotRect* rect, int count, int x, int y, int margin = 0);
+int stepRects(const SlotRect* rect, int count, int from, int dx, int dy);
+
 // The scroll control a touch landed on: -1 for the up arrow, 1 for the down
 // one, 0 for neither. Generous by a few pixels in both directions, as every
 // other target on this screen is -- a fingertip on a resistive screen is not

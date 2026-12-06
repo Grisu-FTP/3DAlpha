@@ -1,7 +1,9 @@
 #include "platform/ctr/audio.hpp"
 
+#include "core/audio/sound_engine.hpp"
 #include "core/util/worker.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -135,6 +137,9 @@ void NdspBackend::shutdown()
     }
     sampleCount_ = 0;
     nextVoice_ = 0;
+    for (VoiceState& state : voiceState_) {
+        state = VoiceState{};
+    }
     status_ = AudioStatus::Disabled;
 }
 
@@ -243,21 +248,117 @@ audio::SampleId NdspBackend::addSample(const audio::Sample& sample)
 
 void NdspBackend::playSample(audio::SampleId id, float gain, float pitch)
 {
-    if (status_ != AudioStatus::Ready || id < 0 || id >= audio::SampleId(sampleCount_)) {
+    startVoice(id, gain, pitch, 0.0f);
+}
+
+void NdspBackend::playSamplePanned(audio::SampleId id, float gain, float pitch, float pan)
+{
+    startVoice(id, gain, pitch, pan);
+}
+
+// **A sound that stays where it was put**: started with the gain and pan the
+// engine worked out, then re-mixed against the listener every frame it plays
+// -- paulscode's 3D source, which re-attenuates and re-pans as the player walks
+// and turns. See setListener.
+void NdspBackend::playSampleAt(audio::SampleId id, float pitch, float volume, float soundVolume,
+                               double x, double y, double z, float gain0, float pan0)
+{
+    const int voice = startVoice(id, gain0, pitch, pan0);
+    if (voice < 0) {
         return;
+    }
+    VoiceState& state = voiceState_[voice];
+    state.positional = true;
+    state.volume = volume;
+    state.soundVolume = soundVolume;
+    state.x = x;
+    state.y = y;
+    state.z = z;
+}
+
+void NdspBackend::setListener(double x, double y, double z, float yawDegrees)
+{
+    listenerX_ = x;
+    listenerY_ = y;
+    listenerZ_ = z;
+    listenerYaw_ = yawDegrees;
+    if (status_ != AudioStatus::Ready) {
+        return;
+    }
+    for (int voice = 0; voice < kEffectVoices; ++voice) {
+        VoiceState& state = voiceState_[voice];
+        if (!state.positional) {
+            continue;
+        }
+        if (!voiceBusy(voice)) {
+            state.positional = false;
+            continue;
+        }
+        const double dx = state.x - x;
+        const double dy = state.y - y;
+        const double dz = state.z - z;
+        const float distance = float(std::sqrt(dx * dx + dy * dy + dz * dz));
+        mixVoice(voice, audio::positionalGain(state.volume, distance, state.soundVolume),
+                 audio::positionalPan(dx, dy, dz, yawDegrees));
+    }
+}
+
+bool NdspBackend::voiceBusy(int voice) const
+{
+    // `ndspChnWaveBufAdd` marks the buffer queued before it returns, so a sound
+    // started earlier this same frame already counts -- which the channel's
+    // playing flag, updated by the DSP a frame later, would not.
+    const u8 status = voices_[voice].status;
+    return status == NDSP_WBUF_QUEUED || status == NDSP_WBUF_PLAYING;
+}
+
+void NdspBackend::mixVoice(int voice, float gain, float pan)
+{
+    const float level = gain < 0.0f ? 0.0f : (gain > 1.0f ? 1.0f : gain);
+    float left = 1.0f;
+    float right = 1.0f;
+    audio::panGains(pan, &left, &right);
+    float mix[12] = {};
+    mix[0] = level * left;
+    mix[1] = level * right;
+    ndspChnSetMix(kFirstEffectChannel + voice, mix);
+}
+
+int NdspBackend::startVoice(audio::SampleId id, float gain, float pitch, float pan)
+{
+    if (status_ != AudioStatus::Ready || id < 0 || id >= audio::SampleId(sampleCount_)) {
+        return -1;
     }
     const LoadedSample& sample = samples_[id];
-    if (sample.data == nullptr) {
-        return;
+    if (sample.data == nullptr || sample.frames == 0) {
+        return -1;
     }
 
-    // Round-robin, and it steals. a1.1.2 does the same thing with its 256
-    // rotating source names -- `"sound_" + (id++ % 256)` -- and never looks to
-    // see whether the one it is about to reuse is still playing. Waiting for a
-    // free voice instead would mean a click that sometimes does not happen,
-    // which is worse than one that cuts another off.
-    const int voice = nextVoice_;
-    nextVoice_ = (nextVoice_ + 1) % kEffectVoices;
+    // **A free voice if there is one, otherwise the one nearest its end.**
+    // a1.1.2 rotates through 256 source names and never looks whether the one
+    // it reuses is still playing; with four voices here that cut off whatever
+    // started four sounds ago, however long it had left. Taking the voice
+    // furthest through its sample loses the least -- the Switch port's rule.
+    // Still a steal when all four are busy: waiting would mean a click that
+    // sometimes does not happen, which is worse than one that cuts another off.
+    int voice = -1;
+    float bestProgress = -1.0f;
+    for (int i = 0; i < kEffectVoices; ++i) {
+        const int v = (nextVoice_ + i) % kEffectVoices;
+        if (!voiceBusy(v)) {
+            voice = v;
+            break;
+        }
+        const u32 frames = voiceState_[v].frames;
+        const float progress =
+            frames == 0 ? 1.0f
+                        : float(ndspChnGetSamplePos(kFirstEffectChannel + v)) / float(frames);
+        if (progress > bestProgress) {
+            bestProgress = progress;
+            voice = v;
+        }
+    }
+    nextVoice_ = (voice + 1) % kEffectVoices;
     const int channel = kFirstEffectChannel + voice;
 
     // Detach before touching the wave buffer: the DSP may still be reading the
@@ -275,12 +376,11 @@ void NdspBackend::playSample(audio::SampleId id, float gain, float pitch)
     ndspChnSetRate(channel, rate);
     ndspChnSetFormat(channel, sample.channels == 2 ? NDSP_FORMAT_STEREO_PCM16
                                                    : NDSP_FORMAT_MONO_PCM16);
+    mixVoice(voice, gain, pan);
 
-    const float level = gain < 0.0f ? 0.0f : (gain > 1.0f ? 1.0f : gain);
-    float mix[12] = {};
-    mix[0] = level;
-    mix[1] = level;
-    ndspChnSetMix(channel, mix);
+    VoiceState& state = voiceState_[voice];
+    state = VoiceState{};
+    state.frames = sample.frames;
 
     ndspWaveBuf& buffer = voices_[voice];
     buffer = ndspWaveBuf{};
@@ -289,6 +389,7 @@ void NdspBackend::playSample(audio::SampleId id, float gain, float pitch)
     buffer.looping = false;
     buffer.status = NDSP_WBUF_FREE;
     ndspChnWaveBufAdd(channel, &buffer);
+    return voice;
 }
 
 void NdspBackend::update()

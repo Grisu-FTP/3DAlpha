@@ -85,7 +85,16 @@ struct HudInput {
     int armour = 0;           // `InventoryPlayer`'s method
     int air = 300;            // `aX`
     bool eyeInWater = false;  // `isInsideOfMaterial(water)`
-    u32 updateCounter = 0;    // `GuiIngame`'s field, one a tick
+    u32 updateCounter = 0;    // `GuiIngame.updateCounter`, one a tick
+
+    // **a1.1.2's own placement**, for a port whose hotbar is back at the
+    // bottom of the same screen (the Wii U's TV): hearts from 91 left of
+    // centre and armour from 91 right of it, both 32 above the bottom, the
+    // bubbles one row above the hearts, one texel to one pixel of the scaled
+    // GUI -- `GuiIngame.renderGameOverlay`'s numbers, read off the jar. `screenWidth` and
+    // `screenHeight` are then the *scaled* resolution. Off, the rows take the
+    // handheld placement documented at the top of this file.
+    bool originalPlacement = false;
 };
 
 // Writes the quads into `out` and returns how many vertices were written -- a

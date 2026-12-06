@@ -646,7 +646,7 @@ TEST(a_guests_throw_is_out_of_their_reach_by_the_time_it_can_be_taken)
 {
     // "Dropping an item as a guest picks it straight back up." The host spawns
     // a guest's throw from the packet the guest sent, and the a1.1.2 server
-    // (a method of another original class) gives it ten ticks; the constructor's five left it inside
+    // (`NetServerHandler.handlePickupSpawn`) gives it ten ticks; the constructor's five left it inside
     // the thrower's reach on the tick it became collectable. A guest standing
     // at (0.5, 64, 0.5), eye 65.62, looking 30 degrees down along +z: the
     // throw is 0.3 along the look plus 0.1 up.
@@ -667,4 +667,24 @@ TEST(a_guests_throw_is_out_of_their_reach_by_the_time_it_can_be_taken)
     CHECK_EQ(collectableInReach(entity::kThrownByClientPickupDelay), 0);
     // The old delay, kept as the proof of what the report was.
     CHECK_EQ(collectableInReach(entity::kItemPickupDelay), 1);
+}
+
+// `eu`'s two pickup paths both set the stack's `animationsToGo` to 5 (the
+// hotbar's squash-and-stretch), and `eu.b()` takes one off per player tick.
+TEST(a_pickup_starts_the_hotbar_pop_and_ticks_it_down)
+{
+    Inventory inv;
+    CHECK_EQ(inv.addStack(ItemId(4), 3), 0);  // an empty slot
+    const int slot = 0;
+    CHECK_EQ(int(inv.main[slot].animationsToGo), 5);
+    for (int i = 0; i < 5; ++i) {
+        inv.tickAnimations();
+    }
+    CHECK_EQ(int(inv.main[slot].animationsToGo), 0);
+    inv.tickAnimations();  // does not go negative
+    CHECK_EQ(int(inv.main[slot].animationsToGo), 0);
+
+    CHECK_EQ(inv.addStack(ItemId(4), 2), 0);  // merges into the same slot
+    CHECK_EQ(int(inv.main[slot].count), 5);
+    CHECK_EQ(int(inv.main[slot].animationsToGo), 5);
 }

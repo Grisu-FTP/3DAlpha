@@ -9,7 +9,7 @@
 // launcher, and retyping an address on a touch keyboard every time is the one
 // thing a list exists to spare, so both of these are ours.
 //
-// The list is a plain text file beside 3ds.ini, one `name=` line opening each
+// The list is a plain text file beside the settings file, one `name=` line opening each
 // entry and an `address=` line under it, so a player can write one on a PC.
 // A `port=` line under that is optional and defaults to 25565, and an
 // `address=` that still carries `host:port` -- which is what every list written

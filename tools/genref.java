@@ -6185,7 +6185,7 @@ public class genref {
     }
 
     // The names `spawns` is emitted as, indexed by the code emitItems assigns.
-    private static final String[] SPAWN_NAMES = {"none", "painting", "boat", "minecart", "arrow"};
+    private static final String[] SPAWN_NAMES = {"none", "painting", "boat", "minecart", "arrow", "snowball"};
 
     // ---------------------------------------------------------------------
     // What Survival asks of an item and a block -- `--harvest`
@@ -6561,6 +6561,7 @@ public class genref {
             Class<?> boatItem = loader.loadClass("me");
             Class<?> minecartItem = loader.loadClass("jo");
             Class<?> bowItem = loader.loadClass("jg");
+            Class<?> snowballItem = loader.loadClass("bp");
             // **ItemHoe**, and it is asked as a class for the same reason the
             // four above are: `onItemUse` is the whole of what a hoe does and
             // there is no field, name or measurable placement that gives it
@@ -6773,7 +6774,7 @@ public class genref {
                 // Which entity this item puts into the world, as a name rather
                 // than a class: the obfuscated one means nothing outside this
                 // jar and the next version's would differ. 0 none, 1 painting,
-                // 2 boat, 3 minecart, 4 arrow.
+                // 2 boat, 3 minecart, 4 arrow, 5 snowball.
                 int spawns = 0;
                 int spawnVariant = 0;
                 if (paintingItem.isInstance(items[id])) {
@@ -6785,6 +6786,8 @@ public class genref {
                     spawnVariant = minecartType.getInt(items[id]);
                 } else if (bowItem.isInstance(items[id])) {
                     spawns = 4;
+                } else if (snowballItem.isInstance(items[id])) {
+                    spawns = 5;
                 }
 
                 // 1 when this item's icon is the tile the compass FX owns on
@@ -6885,7 +6888,7 @@ public class genref {
             p("    \"the compass, and nothing else in this version. It is read off the FX\",");
             p("    \"class rather than matched by name; see emitItems.\",");
             p("    \"`spawns` is the entity this item puts into the world instead of a block:\",");
-            p("    \"painting, boat, minecart or arrow, and `none` for everything else. It is\",");
+            p("    \"painting, boat, minecart, arrow or snowball, and `none` for everything else. It is\",");
             p("    \"why four items measure `places` as 0 and still do something. `spawnVariant`\",");
             p("    \"is ItemMinecart's own type field -- 0 cart, 1 chest, 2 furnace.\",");
             p("    \"`record` is ItemRecord's own name field -- the track a music disc\",");

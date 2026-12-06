@@ -91,13 +91,7 @@ inline constexpr double kSneakProbe = 0.05;
 // walk-back `kSneakProbe` feeds are dead -- but the *slowdown* never asks the
 // entity anything. It is the tail of `MovementInputFromOptions`'s method, which is
 // `MovementInputFromOptions.updatePlayerMoveState` reading the sneak key
-// straight out of its own array:
-//
-//     this.e = this.f[5];                            // sneak, from the keys
-//     if (this.e) {
-//         this.a = (float)((double)this.a * 0.3D);   // moveStrafe
-//         this.b = (float)((double)this.b * 0.3D);   // moveForward
-//     }
+// straight out of its own array: when sneaking, both strafe and forward are scaled by 0.3.
 //
 // b1.6.2, b1.8.1 and 1.8.9 all disassemble to that same guarded pair of
 // multiplications, differing only in the obfuscated names, so unlike
@@ -124,11 +118,7 @@ inline constexpr double kSneakMoveScale = 0.3;
 // is, and a sneaking player feeds it the same 1.62.
 //
 // The eye drop is a release-era thing, and **0.08 is 1.8.9's**, read out of
-// `EntityPlayer.getEyeHeight`:
-//
-//     float f = 1.62F;
-//     if (isPlayerSleeping()) f = 0.2F;
-//     if (isSneaking()) f -= 0.08F;
+// `EntityPlayer.getEyeHeight`: 1.62, 0.2 when sleeping, minus 0.08 when sneaking.
 //
 // -- so the sneaking eye is `1.62f - 0.08f`, which is exactly `1.54f`, and the
 // drop is that subtraction done the way the jar does it rather than the 0.08
@@ -440,8 +430,7 @@ struct PlayerBody {
     // world and this is where the world is.
     block::BlockId stepSoundDue = block::kAir;
 
-    // **The cell whose the block's walked-on hook this move earned**, and
-    // whether
+    // **The cell whose `Block.onEntityWalking` this move earned**, and whether
     // there was one. The same footstep `stepSoundDue` came from -- one `if` in
     // `moveEntity` pays out both -- but it is a separate field because the two
     // do not always agree: a liquid underfoot silences the sound and snow on
@@ -541,9 +530,8 @@ struct PlayerBody {
     bool handleWaterMovement(const tick::TickWorld& world);
     bool inLava(const tick::TickWorld& world) const;
 
-    // `EntityLiving`'s method -- **isOnLadder**, and it looks at two cells rather than one:
-    //
-    // On a ladder means the cell at the feet (x and z floored, y the floor of the box bottom) or the cell directly above it is a ladder.
+    // **`EntityLiving.isOnLadder`**, and it looks at two cells rather than one: the cell at the
+    // feet and the one above it.
     //
     // The second half is the one that matters to a player: a body is 1.8 tall
     // and the feet leave a ladder's bottom cell before the chest leaves the one

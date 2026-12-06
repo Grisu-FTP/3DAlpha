@@ -10,6 +10,35 @@
 #include <unistd.h>
 
 namespace mc::io {
+
+namespace {
+
+// **The last I/O failure, as `step * 1000 + errno`**, written wherever a call
+// that matters to a save fails -- including the region files' positional I/O,
+// which has no `PosixFileSystem` to hang it on. See `FileSystem::lastWriteError`.
+// 1 open, 2 write, 3 fsync, 4 close, 5 rename, 6 mkdir, 7 open a region, 8 a
+// region write, 9 a region flush.
+std::atomic<int> gLastIoError{0};
+
+// **The seek path is compiled everywhere** and chosen at run time on a host, so
+// a test can drive the code the console runs. On the consoles it is the only one
+// there is.
+std::atomic<bool> gForceSeekIo{false};
+// ...and, with it, a host that behaves like the Wii U's: `lseek` past the end of
+// the file is refused with EINVAL instead of extending it.
+std::atomic<bool> gStrictSeek{false};
+
+void noteIoError(int code) { gLastIoError.store(code); }
+
+}  // namespace
+
+int PosixFileSystem::lastWriteError() const { return gLastIoError.load(); }
+
+void PosixFileSystem::forceSeekIoForTests(bool force, bool strict)
+{
+    gForceSeekIo.store(force);
+    gStrictSeek.store(force && strict);
+}
 namespace {
 
 // Suffix for the temporary an atomic write goes through. It sits next to the
@@ -55,7 +84,8 @@ bool writeExactly(int fd, const u8* src, usize count)
 
 // Positional reads and writes on one descriptor.
 //
-// **Two implementations, because devkitARM's newlib has no pread/pwrite.**
+// **Two implementations, because devkitPro's newlib has no pread/pwrite** --
+// devkitARM's for the 3DS and devkitPPC's for the Wii U alike.
 // Where they exist they are the right primitive: one call, no seek state, and
 // nothing to get wrong if a handle is ever shared. Where they do not, the
 // fallback is an explicit seek followed by the ordinary loop.
@@ -66,21 +96,12 @@ bool writeExactly(int fd, const u8* src, usize count)
 // `FSFILE_Read`, which takes a u64 offset of its own. So a positional read is
 // one round trip either way; only SEEK_END would cost a second, and nothing
 // here seeks that way. See docs/3ds-performance.md.
-#if defined(__3DS__)
+#if defined(__3DS__) || defined(__WIIU__) || defined(__SWITCH__)
 #define MC_POSITIONAL_IO_VIA_SEEK 1
 #else
 #define MC_POSITIONAL_IO_VIA_SEEK 0
 #endif
 
-namespace {
-// **The seek path is compiled everywhere** and chosen at run time on a host, so a
-// test can drive the code the console runs. On the console it is the only one.
-std::atomic<bool> gForceSeekIo{false};
-// ...and, with it, a host that behaves like the Wii U: `lseek` past the end of the
-// file is refused with EINVAL instead of extending it. A 3DS extends, but the
-// two ports share the region container and the code should not lean on it.
-std::atomic<bool> gStrictSeek{false};
-}  // namespace
 
 class PosixRandomAccessFile final : public RandomAccessFile {
 public:
@@ -133,6 +154,7 @@ public:
                     if (errno == EINTR) {
                         continue;
                     }
+                    noteIoError(8000 + errno);
                     return false;
                 }
                 if (n == 0) {
@@ -145,19 +167,27 @@ public:
 #endif
         // **A file system that will not seek past the end gets the gap written.**
         // The region container writes past the end of its file all the time -- a
-        // new region's directory sits two sectors in, a payload lands beyond a
-        // header that has not been written yet -- and this used to lean on `lseek`
-        // past EOF extending the file with a hole, which FAT fills with zeroes.
-        // libctru does; the Wii U's `lseek` refuses an offset beyond the size with
-        // EINVAL, and AlphaU could not create or fill a single new region on
-        // hardware. Writing the zeroes ourselves is what the hole was going to be.
+        // new region's directory sits two sectors in, a chunk's payload lands
+        // beyond a header that has not been written yet -- and this used to
+        // lean on `lseek` past EOF extending the file with a hole, "which FAT
+        // fills with zeroes". That is true of libctru and not of the Wii U: its
+        // `lseek` refuses an offset beyond the size with EINVAL, so a new region
+        // could not even be created and a payload beyond the end could not be
+        // written -- on the console, every column of every region the player
+        // had not already been in, refused. Writing the zeroes ourselves is what
+        // the hole was going to be anyway.
         if (!extendTo(offset)) {
             return false;
         }
         if (!seekTo(offset)) {
+            noteIoError(8000 + errno);
             return false;
         }
-        return writeExactly(fd_, data.data(), data.size());
+        if (!writeExactly(fd_, data.data(), data.size())) {
+            noteIoError(8000 + errno);
+            return false;
+        }
+        return true;
     }
 
     bool size(u64* out) override
@@ -170,7 +200,20 @@ public:
         return true;
     }
 
-    bool flush() override { return ::fsync(fd_) == 0; }
+    bool flush() override
+    {
+        if (::fsync(fd_) == 0) {
+            return true;
+        }
+        // The same allowance `writeFileAtomic` makes: a driver that does not
+        // implement fsync still wrote the data.
+        const int err = errno;
+        if (err == ENOSYS || err == EINVAL || err == ENOTSUP) {
+            return true;
+        }
+        noteIoError(9000 + err);
+        return false;
+    }
 
 private:
     // Zero-fills from the current end of the file up to `offset`, when it is
@@ -179,12 +222,14 @@ private:
     {
         u64 end = 0;
         if (!size(&end)) {
+            noteIoError(8000 + errno);
             return false;
         }
         if (offset <= end) {
             return true;
         }
         if (!seekTo(end)) {
+            noteIoError(8000 + errno);
             return false;
         }
         static const u8 kZeros[4096] = {};
@@ -192,6 +237,7 @@ private:
         while (left > 0) {
             const usize step = left < sizeof(kZeros) ? usize(left) : sizeof(kZeros);
             if (!writeExactly(fd_, kZeros, step)) {
+                noteIoError(8000 + errno);
                 return false;
             }
             left -= step;
@@ -234,12 +280,6 @@ bool buildTempPath(const char* path, char* out, usize outSize)
 
 }  // namespace
 
-void PosixFileSystem::forceSeekIoForTests(bool force, bool strict)
-{
-    gForceSeekIo.store(force);
-    gStrictSeek.store(force && strict);
-}
-
 bool PosixFileSystem::readFile(const char* path, std::vector<u8>* out, usize maxSize)
 {
     const int fd = ::open(path, O_RDONLY);
@@ -275,17 +315,33 @@ bool PosixFileSystem::writeFileAtomic(const char* path, ConstByteSpan data)
 
     const int fd = ::open(temp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd < 0) {
+        noteIoError(1000 + errno);
         return false;
     }
 
     bool ok = data.empty() || writeExactly(fd, data.data(), data.size());
+    if (!ok) {
+        noteIoError(2000 + errno);
+    }
     // Without this the rename can land before the data does, which on a
     // console that loses power mid-save produces an empty file with a valid
     // name -- worse than either outcome the rename is supposed to guarantee.
     if (ok && ::fsync(fd) != 0) {
-        ok = false;
+        // **A file system that cannot sync is not a file system that cannot
+        // write.** A console's SD driver is free to answer ENOSYS or EINVAL for
+        // a call it does not implement, and treating that as a failed write
+        // refuses every file on the card -- the data is there and closing the
+        // file hands it over. Anything else (EIO, ENOSPC) is a real failure.
+        const int err = errno;
+        if (err != ENOSYS && err != EINVAL && err != ENOTSUP) {
+            noteIoError(3000 + err);
+            ok = false;
+        }
     }
     if (::close(fd) != 0) {
+        if (ok) {
+            noteIoError(4000 + errno);
+        }
         ok = false;
     }
 
@@ -295,6 +351,9 @@ bool PosixFileSystem::writeFileAtomic(const char* path, ConstByteSpan data)
         // remove-then-rename there. The window this opens is real but only on
         // the platform that never had an atomic replace to begin with.
         ok = (::unlink(path) == 0 || errno == ENOENT) && std::rename(temp, path) == 0;
+        if (!ok) {
+            noteIoError(5000 + errno);
+        }
     }
 
     if (!ok) {
@@ -349,6 +408,9 @@ bool PosixFileSystem::makeDirectories(const char* path)
     while (buffer[start] == '/') {
         ++start;
     }
+    if (buffer[start] == '\0') {
+        return true;  // the root itself, which is nobody's to make
+    }
 
     // Walk the components, creating each in turn.
     for (usize i = start + 1; i <= length; ++i) {
@@ -360,12 +422,28 @@ bool PosixFileSystem::makeDirectories(const char* path)
         }
         const char saved = buffer[i];
         buffer[i] = '\0';
-        if (::mkdir(buffer, 0777) != 0 && errno != EEXIST) {
-            return false;
-        }
+        // **A component that will not be made is not a failure; only the last
+        // one is.** EEXIST is all POSIX promises for a directory that is
+        // already there, and a console's mount points answer neither that nor
+        // anything else usefully: wut's devoptab returns EIO for `mkdir` on
+        // `fs:/vol` and, *on hardware*, ENOENT for `stat` on it -- `/vol` is
+        // where volumes are mounted rather than a directory that exists. Cemu
+        // answers stat for it, which is why this only ever failed on a
+        // console, and it failed at the first component of every path on the
+        // card: no world could be created and no pack could be extracted.
+        //
+        // So each component is attempted and its answer ignored; what decides
+        // is whether the whole path is a directory once the walk is done.
+        ::mkdir(buffer, 0777);
         buffer[i] = saved;
     }
-    return true;
+
+    struct stat info;
+    if (::stat(path, &info) == 0 && S_ISDIR(info.st_mode)) {
+        return true;
+    }
+    noteIoError(6000 + errno);
+    return false;
 }
 
 bool PosixFileSystem::removeFile(const char* path)
@@ -433,6 +511,7 @@ std::unique_ptr<RandomAccessFile> PosixFileSystem::openRandomAccess(const char* 
     const int flags = O_RDWR | (create ? O_CREAT : 0);
     const int fd = ::open(path, flags, 0666);
     if (fd < 0) {
+        noteIoError(7000 + errno);
         return nullptr;
     }
     return std::unique_ptr<RandomAccessFile>(new PosixRandomAccessFile(fd));

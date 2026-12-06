@@ -4,6 +4,7 @@
 #include "core/render/mob_mesh.hpp"
 
 #include "core/render/draw_budget.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/render/player_model.hpp"
 #include "core/util/math_helper.hpp"
 
@@ -315,6 +316,7 @@ enum SpiderPart {
     kSpiderLeg0,  // the eight, in `jy`'s own order: d, e, f, g, h, i, j, m
     kSpiderParts = kSpiderLeg0 + 8,
 };
+static_assert(kSpiderParts + 1 == kSpiderModelParts, "mob_mesh.hpp sizes the eye pass from this");
 
 void spiderModel(ModelPart* out)
 {
@@ -390,6 +392,7 @@ enum SlimePart {
     kSlimeShell = kSlimeInnerParts,
     kSlimeParts,
 };
+static_assert(kSlimeParts == kSlimeModelParts, "mob_mesh.hpp sizes the shell pass from this");
 
 void slimeModel(ModelPart* out)
 {
@@ -728,15 +731,12 @@ bool partBelongsTo(entity::MobType type, int part, MobPass pass)
 
 int buildMobRun(const entity::MobSystem& system, double originX, double originY,
                 double originZ, float partial, mesh::DetailVertex* out, int max, MobPass pass,
-                const EntityView* view)
+                const EntityView* view, DrawCutoff* settled, const DrawCutoff* shared)
 {
     if (out == nullptr || max < kBoxVertices) {
         return 0;
     }
 
-    // `Entity`'s method, and the short's reach less the model's own -- see
-    // core/render/entity_range.hpp. Measured from the eye's block, as every
-    // entity pass measures, rather than from the eye.
     const auto place = [&](int index, double* rx, double* ry, double* rz) {
         const entity::Mob& mob = system[index];
         if (!mob.alive) {
@@ -745,22 +745,43 @@ int buildMobRun(const entity::MobSystem& system, double originX, double originY,
         *rx = mob.body.renderX(partial) - originX;
         *ry = mob.body.renderEyeY(partial) - originY;
         *rz = mob.body.renderZ(partial) - originZ;
-        return entityInDrawRange(*rx, *ry, *rz, mob.body.width, mob.body.height)
+        // `kh.a(D)` on the mob's current `posX/Y/Z` -- a mob's `yOffset` is
+        // zero, so its `posY` is its feet.
+        return withinEntityReach(*rx, *ry, *rz)
+               && inRange(view, mob.body.x - originX, mob.body.posY - originY,
+                          mob.body.z - originZ,
+                          entityDrawRange(double(mob.body.width), double(mob.body.height)))
                && canSee(view, *rx, *ry, *rz, double(mob.body.width) + double(mob.body.height) + 1.0);
     };
 
     // Nearest first when the buffer cannot take them all; see draw_budget.hpp.
     // A sheep with a fleece is twice the vertices of a shorn one, so the cost
     // is asked per animal rather than assumed.
-    const auto cost = [&](int index) {
-        ModelPart parts[kMobMaxParts];
-        texture::EntitySkin skins[kMobMaxParts];
-        return poseMob(system[index], partial, parts, skins, kMobMaxParts) * kBoxVertices;
-    };
-
+    //
+    // **Only the solid pass settles it.** The shell and the eyes are handed
+    // the solid pass's cutoff, rewound, and charge every animal its *whole*
+    // model exactly as that pass did -- so the same ones are admitted. They used
+    // to settle their own against their one-box-a-mob buffers while charging
+    // whole models, which admitted a tenth as many: past the nearest dozen
+    // mobs, spiders lost their eyes and slimes their jelly.
     DrawCutoff cutoff;
-    if (system.count() * kMobVerticesEach > max) {
-        cutoff.compute(system.count(), max, place, cost);
+    if (pass == MobPass::Solid) {
+        const auto cost = [&](int index) {
+            ModelPart parts[kMobMaxParts];
+            texture::EntitySkin skins[kMobMaxParts];
+            return poseMob(system[index], partial, parts, skins, kMobMaxParts) * kBoxVertices;
+        };
+        if (system.count() * kMobVerticesEach > max) {
+            cutoff.compute(system.count(), max, place, cost);
+        } else {
+            cutoff.drawAll();
+        }
+        if (settled != nullptr) {
+            *settled = cutoff;
+        }
+    } else if (shared != nullptr) {
+        cutoff = *shared;
+        cutoff.rewind();
     }
 
     int written = 0;
@@ -779,8 +800,17 @@ int buildMobRun(const entity::MobSystem& system, double originX, double originY,
         if (count == 0) {
             continue;
         }
-        const int vertices = count * kBoxVertices;
-        if (!cutoff.admit(rx, ry, rz, vertices) || written + vertices > max) {
+        // Admitted on the whole animal, which is what every pass charges; room
+        // is asked for this pass's own parts, which is all it writes.
+        int mine = 0;
+        for (int part = 0; part < count; ++part) {
+            mine += partBelongsTo(mob.type, part, pass) ? 1 : 0;
+        }
+        if (!cutoff.admit(rx, ry, rz, count * kBoxVertices)
+            || written + mine * kBoxVertices > max) {
+            continue;
+        }
+        if (mine == 0) {
             continue;
         }
 
@@ -788,14 +818,12 @@ int buildMobRun(const entity::MobSystem& system, double originX, double originY,
         const int before = written;
         for (int part = 0; part < count; ++part) {
             // **Admitted on the whole animal and written a pass at a time**, so
-            // the two runs agree about which animals are drawn at all. A shell
-            // whose face was cut for want of room would be a blob of jelly with
-            // nothing inside it.
+            // the three runs agree about which animals are drawn at all.
             if (!partBelongsTo(mob.type, part, pass)) {
                 continue;
             }
             written += buildBox(parts[part], placement, skins[part], mob.light, out + written,
-                                max - written, kEntityUnitsPerBlock);
+                                max - written);
         }
 
         // The hurt flash, and a dying animal keeps flashing while it falls.
@@ -813,23 +841,26 @@ int buildMobRun(const entity::MobSystem& system, double originX, double originY,
 
 int buildMobs(const entity::MobSystem& system, double originX, double originY, double originZ,
               float partial, mesh::DetailVertex* out, int max,
-              const EntityView* view)
+              const EntityView* view, DrawCutoff* admitted)
 {
-    return buildMobRun(system, originX, originY, originZ, partial, out, max, MobPass::Solid, view);
+    return buildMobRun(system, originX, originY, originZ, partial, out, max, MobPass::Solid, view,
+                       admitted, nullptr);
 }
 
 int buildMobShells(const entity::MobSystem& system, double originX, double originY,
                    double originZ, float partial, mesh::DetailVertex* out, int max,
-                   const EntityView* view)
+                   const EntityView* view, const DrawCutoff* admitted)
 {
-    return buildMobRun(system, originX, originY, originZ, partial, out, max, MobPass::Shell, view);
+    return buildMobRun(system, originX, originY, originZ, partial, out, max, MobPass::Shell, view,
+                       nullptr, admitted);
 }
 
 int buildMobEyes(const entity::MobSystem& system, double originX, double originY,
                  double originZ, float partial, mesh::DetailVertex* out, int max,
-                 const EntityView* view)
+                 const EntityView* view, const DrawCutoff* admitted)
 {
-    return buildMobRun(system, originX, originY, originZ, partial, out, max, MobPass::Eyes, view);
+    return buildMobRun(system, originX, originY, originZ, partial, out, max, MobPass::Eyes, view,
+                       nullptr, admitted);
 }
 
 }  // namespace mc::render

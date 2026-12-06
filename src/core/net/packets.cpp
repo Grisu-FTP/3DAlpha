@@ -27,8 +27,10 @@ constexpr Row kRows[] = {
     {packet::SpawnPosition, {"SpawnPosition ji/cb", 3, {F::Int, F::Int, F::Int}}},
     // Ours; see the note beside `packet::UseEntity`. The shape is protocol 4's
     // `Packet7UseEntity`, so if a1.2.6 is ever built the row moves rather than
-    // changes.
-    {packet::UseEntity, {"UseEntity (ours; protocol 4's 0x07)", 3, {F::Int, F::Int, F::Bool}}},
+    // changes. The third field is protocol 4's boolean on the wire (one byte), but
+    // read as a byte here: 0 is a ride, 1 a blow and `kUseShot` a shot, and a peer
+    // that reads it as a bool still sees non-zero.
+    {packet::UseEntity, {"UseEntity (ours; protocol 4's 0x07)", 3, {F::Int, F::Int, F::UByte}}},
     // Ours; see the note beside `packet::Respawn`. Protocol 5's, which is empty.
     {packet::Respawn, {"Respawn (ours; protocol 5's 0x09)", 0, {}}},
     {packet::Flying, {"Flying eh/gf", 1, {F::Bool}}},
@@ -486,6 +488,16 @@ Packet makeUseEntity(i32 fromEntityId, i32 toEntityId, bool leftClick)
     p.pushInt(fromEntityId);
     p.pushInt(toEntityId);
     p.pushInt(leftClick ? 1 : 0);
+    return p;
+}
+
+Packet makeUseEntityShot(i32 shooterEntityId, i32 victimEntityId)
+{
+    Packet p;
+    p.reset(packet::UseEntity);
+    p.pushInt(shooterEntityId);
+    p.pushInt(victimEntityId);
+    p.pushInt(kUseShot);
     return p;
 }
 

@@ -53,4 +53,18 @@ struct ChatSpan {
 int buildChatText(const gui::ChatLog& log, const texture::FontImage& font, int screenHeight,
                   mesh::DetailVertex* out, int maxVertices, ChatSpan* spans, int maxSpans);
 
+// **One line centred on `centreX`, unshadowed** -- `FontRenderer.drawString`, which is how
+// `GuiIngame` draws the record message. `y` is the top of the text in screen
+// pixels and `rgb` its 0x00RRGGBB colour; colour codes in `text` still apply.
+// Returns the vertices written.
+int buildCentredText(const texture::FontImage& font, std::string_view text, int centreX, int y,
+                     u32 rgb, mesh::DetailVertex* out, int maxVertices);
+
+// **One line from `(x, y)`, with its shadow** -- `FontRenderer.drawStringWithShadow`,
+// which draws the text once a pixel down and right in the shadow's colour and
+// then over it. How `GuiIngame` draws the version line at (2, 2). Returns the
+// vertices written: the shadow's glyphs, then the text's.
+int buildShadowedText(const texture::FontImage& font, std::string_view text, int x, int y,
+                      u32 rgb, mesh::DetailVertex* out, int maxVertices);
+
 }  // namespace mc::render

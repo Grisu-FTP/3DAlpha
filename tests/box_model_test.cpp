@@ -8,6 +8,7 @@
 // checked exactly.
 
 #include "core/render/box_model.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/texture/entity_skins.hpp"
 #include "framework.hpp"
 
@@ -22,8 +23,6 @@ using mc::render::kModelUnit;
 using mc::texture::EntitySkin;
 
 namespace {
-
-constexpr double kUnits = double(mesh::kDetailUnitsPerBlock);
 
 struct Built {
     mesh::DetailVertex v[kBoxVertices];
@@ -45,8 +44,8 @@ void bounds(const Built& b, double* lo, double* hi)
         hi[a] = -1e30;
     }
     for (int i = 0; i < b.count; ++i) {
-        const double p[3] = {double(b.v[i].x) / kUnits, double(b.v[i].y) / kUnits,
-                             double(b.v[i].z) / kUnits};
+        const double p[3] = {render::entityBlocks(b.v[i].x), render::entityBlocks(b.v[i].y),
+                             render::entityBlocks(b.v[i].z)};
         for (int a = 0; a < 3; ++a) {
             if (p[a] < lo[a]) lo[a] = p[a];
             if (p[a] > hi[a]) hi[a] = p[a];
@@ -330,25 +329,24 @@ TEST(the_uv_inset_is_a_tenth_of_a_texel_and_pulls_inwards)
 
 TEST(a_corner_past_the_short_range_clamps_instead_of_wrapping)
 {
-    // A model whose centre is well inside the callers' `kLimit` (about 31.25
-    // blocks) but wide enough that one corner reaches past the 32767-unit
-    // range a signed short can hold. `toUnits` must pin that corner at the
-    // format's own edge, not let it wrap around through zero and come out
-    // negative -- which is what turns a distant mob into a stretched sliver
-    // reaching back across the whole section.
+    // A model wide enough that one corner reaches past the last unit a signed
+    // short holds in the entity encoding (175.98 blocks). That corner must be
+    // pinned at the format's own edge, not wrap around through zero and come
+    // out negative -- which is what turns a distant mob into a stretched
+    // sliver reaching back across the whole world.
     ModelPart part;
     part.w = part.h = part.d = 16;
-    // 16 model units wide (one block) centred on a placement far enough out
-    // that the +x corner alone crosses 32767 / 1024 = 31.999... blocks.
-    const Placement place = render::placeAt(31.9, 0.0, 0.0, 0.0f);
+    // 16 model units wide (one block) from 175.5, so the +x corner is at 176.5.
+    const Placement place = render::placeAt(175.5, 0.0, 0.0, 0.0f);
     const Built b = build(part, place);
 
+    bool pinned = false;
     for (int i = 0; i < b.count; ++i) {
-        // Clamped to the same 32000-unit ceiling every caller's `kLimit` is
-        // built from, and never negative -- a wrapped short would be.
-        CHECK(b.v[i].x <= 32000);
+        CHECK(b.v[i].x <= render::kEntityMaxUnits);
         CHECK(b.v[i].x >= 0);
+        pinned = pinned || b.v[i].x == render::kEntityMaxUnits;
     }
+    CHECK(pinned);
 }
 
 TEST(the_sheet_pages_do_not_overlap)

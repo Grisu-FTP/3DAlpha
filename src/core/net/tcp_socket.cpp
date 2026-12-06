@@ -123,6 +123,8 @@ bool resolveHostAddress(const char* host, u32* address, std::string* error)
         }
     }
 
+#ifndef __SWITCH__
+    // libnx's C library has `getaddrinfo` (above) and no `gethostbyname`.
     const hostent* found = gethostbyname(host);
     if (found != nullptr && found->h_addrtype == AF_INET && found->h_length == 4
         && found->h_addr_list != nullptr && found->h_addr_list[0] != nullptr) {
@@ -131,6 +133,7 @@ bool resolveHostAddress(const char* host, u32* address, std::string* error)
         *address = ntohl(first.s_addr);
         return true;
     }
+#endif
 
     // **Ours, and the last one because it is the only one that cannot be
     // blamed on somebody else.** Three seconds across every server the console

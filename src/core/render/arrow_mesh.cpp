@@ -3,14 +3,12 @@
 #include "core/render/arrow_mesh.hpp"
 
 #include "core/render/draw_budget.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/texture/entity_skins.hpp"
 #include "core/util/math_helper.hpp"
 
 namespace mc::render {
 namespace {
-
-constexpr double kUnits = double(mesh::kDetailUnitsPerBlock);
-constexpr double kLimit = 32000.0 / kUnits;
 
 constexpr float kPi = 3.1415927f;
 constexpr float kDegrees = kPi / 180.0f;
@@ -25,10 +23,11 @@ constexpr float kArrowPage = 32.0f;
 // see the note in the builder.
 constexpr float kArrowShift = -4.0f;
 
+// The entity encoding (entity_units.hpp): 1/1024 of a block near the origin and
+// coarser out to `kEntityReach`.
 i16 toUnits(double blocks)
 {
-    const double units = blocks * kUnits;
-    return i16(units >= 0.0 ? units + 0.5 : units - 0.5);
+    return entityUnits(blocks);
 }
 
 // A fraction of the arrow's 32 x 32 page into the shared sheet's 1/16384 units.
@@ -136,8 +135,9 @@ int buildArrows(const entity::ArrowSystem& system, double originX, double origin
         *rx = a.prevX + (a.x - a.prevX) * double(partial) - originX;
         *ry = a.prevY + (a.y - a.prevY) * double(partial) - originY;
         *rz = a.prevZ + (a.z - a.prevZ) * double(partial) - originZ;
-        return *rx >= -kLimit && *rx <= kLimit && *ry >= -kLimit && *ry <= kLimit
-               && *rz >= -kLimit && *rz <= kLimit
+        return withinEntityReach(*rx, *ry, *rz)
+               && inRange(view, a.x - originX, a.y - originY, a.z - originZ,
+                          entityDrawRange(entity::kArrowSize, entity::kArrowSize))
                && canSee(view, *rx, *ry, *rz, 1.5);
     };
     // Nearest first when the buffer cannot take them all; see draw_budget.hpp.

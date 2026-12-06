@@ -6,6 +6,8 @@
 #include "core/render/break_overlay.hpp"
 #include "framework.hpp"
 
+#include <algorithm>
+
 #include "blocks.hpp"  // generated; see tools/configure.py
 
 #include <vector>
@@ -42,8 +44,45 @@ TEST(every_face_samples_the_stage_tile_in_the_last_row)
     const int u0 = (tile % mesh::kAtlasTilesPerEdge) * mesh::kUvUnitsPerTile;
     const int v0 = (tile / mesh::kAtlasTilesPerEdge) * mesh::kUvUnitsPerTile;
     for (int i = 0; i < n; ++i) {
-        CHECK(int(v[i].u) >= u0 && int(v[i].u) <= u0 + mesh::kUvUnitsPerTile);
-        CHECK(int(v[i].v) >= v0 && int(v[i].v) <= v0 + mesh::kUvUnitsPerTile);
+        // Never before the tile's own first texel: terrain.png has no gutter, so
+        // anything lower reads the neighbouring tile.
+        CHECK(int(v[i].u) >= u0
+              && int(v[i].u) <= u0 + mesh::kUvUnitsPerTile - mesh::kUvInset);
+        CHECK(int(v[i].v) >= v0
+              && int(v[i].v) <= v0 + mesh::kUvUnitsPerTile - mesh::kUvInset);
+    }
+}
+
+TEST(a_cube_crack_has_the_texel_grid_the_cube_atlas_gives_the_block)
+{
+    auto v = buffer();
+    const int n = render::buildBreakOverlay(block::BlockId(Block::Stone), 0, 0, v.data(),
+                                            render::kBreakOverlayMaxVertices, 0.0);
+    const int tile = render::kBreakOverlayFirstTile;
+    const int u0 = (tile % mesh::kAtlasTilesPerEdge) * mesh::kUvUnitsPerTile;
+    int lowest = 1 << 30, highest = -(1 << 30);
+    for (int i = 0; i < n; ++i) {
+        lowest = std::min(lowest, int(v[i].u));
+        highest = std::max(highest, int(v[i].u));
+    }
+    // `cubeUvStart` / `cubeUvEnd`: both ends moved by the inset, so one block is
+    // exactly one tile of UV and the grids agree.
+    CHECK_EQ(lowest, u0);
+    CHECK_EQ(highest, u0 + mesh::kUvUnitsPerTile - mesh::kUvInset);
+}
+
+TEST(with_polygon_offset_the_overlay_lies_exactly_on_the_block)
+{
+    auto v = buffer();
+    const int n = render::buildBreakOverlay(block::BlockId(Block::Stone), 0, 0, v.data(),
+                                            render::kBreakOverlayMaxVertices, 0.0);
+    CHECK_EQ(n, 24);
+    for (int i = 0; i < n; ++i) {
+        for (int axis = 0; axis < 3; ++axis) {
+            const int u = axis == 0 ? v[i].x : axis == 1 ? v[i].y : v[i].z;
+            // A near edge is cut in an eighth of a texel (1/128 of the block) so the crack never samples outside its tile.
+            CHECK(u <= 8 || u >= mesh::kDetailUnitsPerBlock - 8);
+        }
     }
 }
 
@@ -62,7 +101,7 @@ TEST(the_overlay_stands_just_off_the_block_it_covers)
                 ++lifted;
                 CHECK(c0 > -0.01 && c0 < 1.01);
             } else {
-                CHECK(c0 > -0.0001 && c0 < 1.0001 && (c0 < 0.0001 || c0 > 0.9999));
+                CHECK(c0 > -0.0001 && c0 < 1.0001 && (c0 < 0.009 || c0 > 0.991));
             }
         }
         CHECK_EQ(lifted, 1);
@@ -72,7 +111,9 @@ TEST(the_overlay_stands_just_off_the_block_it_covers)
 TEST(a_small_block_cracks_at_the_tiles_pixel_scale)
 {
     auto v = buffer();
-    const int n = render::buildBreakOverlay(block::BlockId(Block::StoneButton), 0, 0, v.data(),
+    // Metadata 1 is a real facing; metadata 0 is no facing at all, which the
+    // selection table leaves as a unit cube.
+    const int n = render::buildBreakOverlay(block::BlockId(Block::StoneButton), 1, 0, v.data(),
                                             render::kBreakOverlayMaxVertices);
     CHECK(n > 0);
     for (int i = 0; i < n; ++i) {

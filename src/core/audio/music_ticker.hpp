@@ -3,21 +3,13 @@
 // The countdown that decides when background music starts. This is the whole
 // of a1.1.2's random music, and it is nine lines of arithmetic.
 //
-// Transcribed from `SoundManager`'s method (SoundManager.playMusicTicker) in
-// minecraft-a1.1.2_01-client.jar:
+// Transcribed from `SoundManager.playMusicTicker` in
+// minecraft-a1.1.2_01-client.jar. In words: it returns early if sound is not loaded, music
+// volume is zero, or a track or a record is already playing; otherwise it counts the
+// timer down, and at zero picks a random track, rearms the timer at 24000 + nextInt(24000)
+// and starts it at the music volume.
 //
-//     if (!loaded || options.musicVolume == 0.0F) return;
-//     if (playing("BgMusic"))  return;
-//     if (playing("streaming")) return;      // a record suppresses music
-//     if (this.i > 0) { --this.i; return; }
-//     SoundPoolEntry e = this.musicPool.getRandomSound();
-//     if (e == null) return;
-//     this.i = this.rand.nextInt(24000) + 24000;
-//     backgroundMusic("BgMusic", e.url, e.name, false);
-//     setVolume("BgMusic", options.musicVolume);
-//     play("BgMusic");
-//
-// and from `SoundManager`'s constructor, which seeds the counter at `rand.nextInt(12000)`.
+// and from `of.<init>`, which seeds the counter at `rand.nextInt(12000)`.
 //
 // **The order of those lines is the behaviour.** The two `playing()` checks
 // come *before* the decrement, so the counter does not advance while a track is

@@ -239,7 +239,7 @@ TEST(the_table_holds_the_jars_thirty_three_packets_and_the_eight_additions)
     CHECK_EQ(int(ours->fieldCount), 3);
     CHECK(ours->fields[0] == FieldType::Int);
     CHECK(ours->fields[1] == FieldType::Int);
-    CHECK(ours->fields[2] == FieldType::Bool);
+    CHECK(ours->fields[2] == FieldType::UByte);
 
     // Added in later protocols; a server for this one never sends them, and
     // nothing here has a reason to add them.

@@ -312,11 +312,13 @@ void WorldServer::open(ServerWorld* world, SendFn send, void* ctx, const std::st
     knownVehicles_.clear();
     knownFallers_.clear();
     knownArrows_.clear();
+    knownSnowballs_.clear();
     lastItemMs_ = 0;
     lastMobMs_ = 0;
     lastVehicleMs_ = 0;
     lastFallerMs_ = 0;
     lastArrowMs_ = 0;
+    lastSnowballMs_ = 0;
 
     for (Player& player : players_) {
         player = Player{};
@@ -353,6 +355,7 @@ void WorldServer::close()
     knownVehicles_.clear();
     knownFallers_.clear();
     knownArrows_.clear();
+    knownSnowballs_.clear();
 }
 
 WorldServer::Player* WorldServer::find(u8 playerId)
@@ -564,6 +567,9 @@ void WorldServer::resendPositions(Player& player)
     for (const KnownArrow& arrow : knownArrows_) {
         teleport(arrow.entityId, arrow.x, arrow.y, arrow.z, arrow.yaw, arrow.pitch);
     }
+    for (const KnownArrow& snowball : knownSnowballs_) {
+        teleport(snowball.entityId, snowball.x, snowball.y, snowball.z, 0, 0);
+    }
     player.movesOwed = false;
 }
 
@@ -703,6 +709,7 @@ void WorldServer::login(Player& player)
     knownFallers_.clear();
     // The arrows the same way; `ArrowSystem::spawnRemote` replaces too.
     knownArrows_.clear();
+    knownSnowballs_.clear();
 
     rebuildView(player);
 }
@@ -1515,6 +1522,100 @@ void WorldServer::syncArrows(i64 nowMillis)
     }
 }
 
+// ---- the snowballs ---------------------------------------------------------
+
+void WorldServer::announceSnowball(entity::Snowball& snowball)
+{
+    if (snowball.entityId == 0) {
+        snowball.entityId = nextEntityId_++;
+    }
+    for (const KnownArrow& known : knownSnowballs_) {
+        if (known.entityId == snowball.entityId) {
+            return;
+        }
+    }
+    const i32 wx = toWirePosition(snowball.x);
+    const i32 wy = toWirePosition(snowball.y);
+    const i32 wz = toWirePosition(snowball.z);
+    knownSnowballs_.push_back(KnownArrow{snowball.entityId, wx, wy, wz, 0, 0, true});
+
+    packet_.reset(packet::VehicleSpawn);
+    packet_.pushInt(snowball.entityId);
+    packet_.pushInt(kObjectSnowball);
+    packet_.pushInt(wx);
+    packet_.pushInt(wy);
+    packet_.pushInt(wz);
+    broadcast(packet_, 0);
+}
+
+void WorldServer::syncSnowballs(i64 nowMillis)
+{
+    entity::SnowballSystem* snowballs = world_->snowballs();
+    if (snowballs == nullptr) {
+        return;
+    }
+
+    const bool moveDue = nowMillis - lastSnowballMs_ >= kEntityIntervalMs;
+    if (moveDue) {
+        lastSnowballMs_ = nowMillis;
+    }
+    for (KnownArrow& known : knownSnowballs_) {
+        known.seen = false;
+    }
+
+    for (int i = 0; i < snowballs->count(); ++i) {
+        entity::Snowball& snowball = *snowballs->at(i);
+        if (!snowball.alive || snowball.remote) {
+            continue;
+        }
+        KnownArrow* known = nullptr;
+        if (snowball.entityId != 0) {
+            for (KnownArrow& candidate : knownSnowballs_) {
+                if (candidate.entityId == snowball.entityId) {
+                    known = &candidate;
+                    break;
+                }
+            }
+        }
+        if (known == nullptr) {
+            announceSnowball(snowball);
+            continue;
+        }
+        known->seen = true;
+
+        const i32 wx = toWirePosition(snowball.x);
+        const i32 wy = toWirePosition(snowball.y);
+        const i32 wz = toWirePosition(snowball.z);
+        if (!moveDue || (wx == known->x && wy == known->y && wz == known->z)) {
+            continue;
+        }
+        known->x = wx;
+        known->y = wy;
+        known->z = wz;
+        packet_.reset(packet::EntityTeleport);
+        packet_.pushInt(snowball.entityId);
+        packet_.pushInt(wx);
+        packet_.pushInt(wy);
+        packet_.pushInt(wz);
+        packet_.pushInt(0);
+        packet_.pushInt(0);
+        broadcastMove(packet_, 0);
+    }
+
+    // Spent on a block or a target, or fallen out of the world.
+    for (usize i = 0; i < knownSnowballs_.size();) {
+        if (knownSnowballs_[i].seen) {
+            ++i;
+            continue;
+        }
+        packet_.reset(packet::DestroyEntity);
+        packet_.pushInt(knownSnowballs_[i].entityId);
+        broadcast(packet_, 0);
+        knownSnowballs_[i] = knownSnowballs_.back();
+        knownSnowballs_.pop_back();
+    }
+}
+
 int WorldServer::arrowTargets(entity::RemoteTarget* out, int max) const
 {
     int n = 0;
@@ -1540,6 +1641,32 @@ void WorldServer::arrowStruck(i32 victimEntityId, entity::Arrow& arrow)
     // Named before it is spent, so the guest can find it: an arrow loosed at
     // point blank strikes on its first tick, before `syncArrows` has run.
     announceArrow(arrow);
+
+    // **Named by who shot it**, as the jar hands `attackEntityFrom` the shooter:
+    // their place is the push, and what they are decides the scaling. A shooter
+    // the guests were never told about falls back to the older "that arrow hit
+    // you", which is priced and pushed from the arrow.
+    i32 shooterId = 0;
+    bool named = true;
+    if (arrow.shooterMob != 0) {
+        named = false;
+        const entity::MobSystem* mobs = world_->mobs();
+        for (int i = 0; mobs != nullptr && i < mobs->count(); ++i) {
+            if ((*mobs)[i].handle == arrow.shooterMob) {
+                shooterId = (*mobs)[i].entityId;
+                named = shooterId != 0;
+                break;
+            }
+        }
+    } else if (arrow.shooterPlayer == entity::kLocalShooter) {
+        shooterId = players_[0].entityId;
+    } else if (arrow.shooterPlayer > 0) {
+        shooterId = arrow.shooterPlayer;
+    }
+    if (named) {
+        write(*victim, makeUseEntityShot(shooterId, victim->entityId));
+        return;
+    }
     write(*victim, makeUseEntity(arrow.entityId, victim->entityId, true));
 }
 
@@ -2568,8 +2695,7 @@ void WorldServer::onPacket(Player& player, const Packet& p)
             break;
         }
         // **An empty hand is -1 and still reaches the block.** `activeBlockOrUseItem`
-        // asks the block's activation handler before it looks at the stack at
-        // all, which
+        // asks `Block.blockActivated` before it looks at the stack at all, which
         // is why a bare hand opens a chest, flips a lever and lights redstone
         // ore against a real server -- and why dropping the packet here left a
         // guest unable to do any of the three. `item::rightClick` takes 0 for
@@ -2798,6 +2924,7 @@ void WorldServer::pump(i64 nowMillis)
     sendEntities(nowMillis);
     syncItems(nowMillis);
     syncArrows(nowMillis);
+    syncSnowballs(nowMillis);
     syncMobs(nowMillis);
     syncVehicles(nowMillis);
     syncPaintings();

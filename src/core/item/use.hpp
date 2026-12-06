@@ -37,6 +37,7 @@ namespace mc::entity {
 class ParticleSystem;
 class PaintingSystem;
 class ArrowSystem;
+class SnowballSystem;
 class BoatSystem;
 class MinecartSystem;
 class MobSystem;
@@ -75,6 +76,7 @@ namespace mc::item {
 struct EntityPools {
     entity::PaintingSystem* paintings = nullptr;
     entity::ArrowSystem* arrows = nullptr;
+    entity::SnowballSystem* snowballs = nullptr;
     entity::BoatSystem* boats = nullptr;
     entity::MinecartSystem* minecarts = nullptr;
 
@@ -180,7 +182,7 @@ struct ItemUse {
     ItemId becomes = 0;
 };
 
-// `random.bow` at `jg`'s pitch, which `useItem` plays for a shot it fires.
+// `random.bow` at `ItemBow`'s pitch, which `useItem` plays for a shot it fires.
 // Public for the two shots it does not fire: a guest's, which the host fires
 // and the guest still hears at its own ear, and the host firing for a guest.
 void playBowSound(const Effects& effects, double x, double y, double z);
@@ -193,10 +195,13 @@ ItemUse useItem(tick::TickWorld& world, ItemId held, double eyeX, double eyeY, d
 // for a guest plays it where the guest stands.
 void playBowSound(const Effects& effects, double x, double y, double z);
 
-// a method of another original class -- **PlayerController.onPlayerDestroyBlock**, and its three
-// steps are in an order that cannot be shuffled:
-//
-// Breaking a block: the break particles are spawned first, while the block is still there; the block is then read and removed with a neighbour notification. If there was a block and the removal worked, its break sound plays at the cell centre at volume (v+1)/2 and pitch times 0.8, and the block's destroyed-by-player hook runs with the old metadata.
+// `random.bow` at volume 0.5 and pitch `0.4 / (rand * 0.4 + 0.8)`, the snowball's own
+// throw sound -- for a throw made somewhere else, as `playBowSound` is.
+void playSnowballSound(const Effects& effects, double x, double y, double z);
+
+// **`PlayerController.onPlayerDestroyBlock`**, and its three
+// steps are in an order that cannot be shuffled: particles, the block removed, then the
+// break sound and `onBlockDestroyedByPlayer`.
 //
 // The particles come first because they need the block's texture and the cell
 // is about to be air; the sound comes last because it is only played if the

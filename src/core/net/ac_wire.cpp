@@ -327,6 +327,11 @@ bool encodeClient(const ClientMsg& msg, std::vector<u8>* out)
         w.u16v(msg.protocol);
         w.string(msg.identity, kMaxId);
         w.bytes(msg.publicKey, kPublicKeySize);
+        // The protocol decides whether the port is there, as it does on the
+        // server's side -- never whether the string happens to be empty.
+        if (msg.protocol >= kPortSince) {
+            w.string(msg.port, kMaxName);
+        }
         break;
     case ClientKind::Auth:
         w.bytes(msg.signature, kSignatureSize);
@@ -396,7 +401,8 @@ bool decodeServer(const u8* data, usize size, ServerMsg* out)
         out->kind = ServerKind::AuthOk;
         if (!r.array(kTokenSize, out->token) || !r.string(kMaxName, &out->displayName)
             || !r.optString(kMaxName, &out->hasAccount, &out->accountHandle)
-            || !r.boolean(&out->firstClaim) || !r.optString(32, &out->hasKeyFingerprint, &out->keyFingerprint)
+            || !r.boolean(&out->firstClaim)
+            || !r.optString(32, &out->hasKeyFingerprint, &out->keyFingerprint)
             || !r.u16v(&out->transferPort)) {
             return false;
         }

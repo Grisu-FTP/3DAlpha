@@ -165,14 +165,15 @@ void ChunkRenderer::drainEvictions()
 }
 
 void ChunkRenderer::beginFrame(u32 frame, const Frustum& frustum, i32 cameraChunkX,
-                               int cameraSectionY, i32 cameraChunkZ)
+                               int cameraSectionY, i32 cameraChunkZ, const Vec3* eye)
 {
     pool_.beginFrame(frame);
-    buildVisibleSet(field_, frustum, cameraChunkX, cameraSectionY, cameraChunkZ, &visible_);
+    buildVisibleSet(field_, frustum, cameraChunkX, cameraSectionY, cameraChunkZ, &visible_, eye);
 
     frameStats_ = FrameStats{};
     frameStats_.sectionsVisited = visible_.sectionsVisited;
     frameStats_.rejectedByFrustum = visible_.rejectedByFrustum;
+    frameStats_.rejectedByHorizon = visible_.rejectedByHorizon;
     frameStats_.drawn = int(visible_.draw.size());
     frameStats_.queued = int(visible_.toMesh.size());
 

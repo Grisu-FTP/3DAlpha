@@ -16,8 +16,7 @@
 // **1. The entity's size is not used, and that is a bug in the original.**
 // `PathFinder`'s method -- getVerticalOffset -- loops `i` over `x .. x+size.x`,
 // `j` over `y .. y+size.y` and `k` over `z .. z+size.z`, and then asks
-// the material lookup at the origin coordinates **with the parameters, not
-// with the loop
+// `world.getBlockMaterial(x, y, z)` **with the parameters, not with the loop
 // variables**. So every iteration tests the same single cell and the loop is
 // dead: a1.1.2 paths a cow as though it were a point. Later versions pass
 // `i, j, k` and that is when mobs started refusing to path through gaps they do
@@ -110,8 +109,7 @@ struct PathRoute {
 
     // a method of another original class -- getPosition. The node's cell, centred by **half the
     // integer part of `width + 1`** rather than by half a block: for a pig
-    // (0.9 wide) the integer truncation of 1.9, times 0.5 is 0.5, and for
-    // anything two blocks wide it
+    // (0.9 wide) `(int)(1.9) * 0.5` is 0.5, and for anything two blocks wide it
     // would be 1.0. The original's arithmetic exactly, truncation and all.
     void position(float width, double* x, double* y, double* z) const;
 };
@@ -134,12 +132,23 @@ struct PathPoint {
 
 class PathFinder {
 public:
-    // The arena, taken once. **1,024 nodes** is the ceiling on one search, and
-    // it is a budget rather than a transcription: the original's `IntHashMap`
-    // grows without bound and a search that explores a thousand cells has
-    // already spent more of a 20 Hz tick than a wandering pig is worth. A
-    // search that fills it stops and answers with the nearest node it reached.
-    static constexpr int kMaxNodes = 1024;
+    // **By default there is no ceiling on a search**, as in the original, whose
+    // `IntHashMap` grows without bound. The arena, the heap and the table are
+    // kept between searches and only grow when one needs more than any earlier
+    // one did, so a steady state allocates nothing; `growths()` counts the
+    // exceptions. This is the starting capacity, not a limit.
+    static constexpr int kInitialNodes = 1024;
+
+    // **A port short of memory may set one** -- the 3DS sets `kInitialNodes`, so
+    // its buffers never grow during play. A search that fills it stops and
+    // answers with the nearest node it reached, which is what the original does
+    // when it runs out of candidates: the mob walks part of the way and asks
+    // again. Measured over 21,000 ticks of play (docs/mobs-a1.1.2.md), a ceiling
+    // of 1,024 changed no outcome a player could see; it cut the work of the
+    // searches that hit it by about a sixth. 0, the default, is no ceiling.
+    // Set once at start-up, before any mob searches; it applies to every finder.
+    static void setNodeLimit(int nodes);
+    static int nodeLimit();
 
     PathFinder();
 
@@ -157,18 +166,20 @@ public:
               double targetX, double targetY, double targetZ, float maxDistance,
               PathRoute* out);
 
-    // How many searches have run and how many of those hit `kMaxNodes`. Read
-    // by the debug page; the second one going up means the budget is the thing
-    // shaping mob movement rather than the world is.
+    // How many searches have run, how many of those hit the node limit, and how
+    // many times a buffer had to grow. Read by the debug page: `exhausted` going
+    // up means the limit is shaping mob movement rather than the world is, and
+    // growths should stop climbing a few seconds into play.
     u32 searches() const { return searches_; }
     u32 exhausted() const { return exhausted_; }
-    // The largest node count any one search has needed, so the budget above can
-    // be checked against a real world rather than argued about.
+    u32 growths() const { return growths_; }
+    // The largest node count any one search has needed, so a limit can be
+    // checked against a real world rather than argued about.
     int highWater() const { return highWater_; }
 
 private:
-    // `PathFinder`'s method -- openPoint: the node for this cell, made on first ask.
-    // -1 when the arena is full.
+    // `PathFinder.openPoint`: the node for this cell, made on first ask.
+    // -1 when the node limit is reached.
     int openPoint(i32 x, int y, i32 z);
 
     // `PathFinder`'s method -- getVerticalOffset. 1 is free, 0 is blocked,
@@ -190,8 +201,10 @@ private:
 
     // Open addressing on the original's `x | y << 10 | z << 20`, compared by
     // coordinate. See the header.
-    static constexpr int kTableSize = 2048;  // a power of two > kMaxNodes
+    // The table is a power of two kept under half full; `tableGrow` doubles it.
+    static constexpr int kInitialTable = 2048;
     void tableClear();
+    void tableGrow();
     int* tableSlot(i32 x, int y, i32 z);
 
     std::vector<PathPoint> nodes_;
@@ -200,6 +213,7 @@ private:
 
     u32 searches_ = 0;
     u32 exhausted_ = 0;
+    u32 growths_ = 0;
     int highWater_ = 0;
 };
 

@@ -63,8 +63,7 @@ bool mushroomCanStay(const PopulationView& view, i32 x, i32 y, i32 z)
     // Any opaque cube, where a flower insists on grass, dirt or farmland.
     //
     // **`opaqueCube`, not `opaque`.** The original reads
-    // the original's per-id opaque-cube table, an array filled in the Block
-    // constructor,
+    // `Block.opaqueCubeLookup`, an array filled in the Block constructor,
     // where the mesher calls the live `isOpaqueCube()`. For leaves the two
     // disagree -- the live answer is `!fancyGraphics` and a1.1.2 defaults to
     // fancy -- so a1.1.2 will grow a mushroom on a leaf block and using

@@ -37,9 +37,18 @@ namespace mc::net::ac {
 // AuthOk, which is where world sharing listens -- see core/net/world_share.hpp.
 // 4 added StillPlaying/PlaytimeAck, which is how playtime is counted: the
 // console says it is in a world and **the server decides what that is worth**.
-// 5 added HelloPassword (the desktop build's login, which a console never sends)
-// and made AuthOk's key fingerprint optional, since that login has no key.
-inline constexpr u16 kProtocol = 5;
+// 5 added `HelloPassword`, the desktop build's login (which no console sends),
+// and made `AuthOk`'s key fingerprint optional: a password login has no key to
+// show. A console never sees one absent, but it still has to read the byte.
+// 6 added the **port** to `Hello`: which build is logging in, because one
+// namespace now has more than one -- AlphaSwitch and AlphaSwitch² both send
+// `switch:` identities, and nothing in the identity says which. The server
+// still reads a protocol-5 `Hello` (3DAlpha and AlphaU send one) and files it
+// under that namespace's first port; see core/net/ac_identity.hpp for the tags.
+inline constexpr u16 kProtocol = 6;
+
+// The first protocol whose `Hello` carries a port.
+inline constexpr u16 kPortSince = 6;
 
 // "ACMP".
 inline constexpr u8 kMagic[4] = {0x41, 0x43, 0x4d, 0x50};
@@ -150,6 +159,9 @@ struct ClientMsg {
     u16 protocol = kProtocol;
     std::string identity;
     u8 publicKey[kPublicKeySize] = {};
+    // Which build this is (`kPortAlphaSwitch`, ...), sent from `kPortSince`.
+    // Empty is sent as it is, and the server files it as "other".
+    std::string port;
 
     u8 signature[kSignatureSize] = {};
     bool hasPlatformName = false;
@@ -214,8 +226,8 @@ struct ServerMsg {
     // key fingerprint is worth showing once at that moment, so a player has
     // something to compare against if the identity is ever disputed.
     bool firstClaim = false;
-    // Protocol 5: absent for a password login, which has no key to show. A
-    // console login always carries one.
+    // Protocol 5: absent for a password login, which has no key. Every console
+    // login carries one.
     bool hasKeyFingerprint = false;
     std::string keyFingerprint;
     // Protocol 3. The TCP port world sharing listens on, on the host this

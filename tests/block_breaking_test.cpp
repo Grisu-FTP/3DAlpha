@@ -13,6 +13,7 @@
 #include "core/item/registry.hpp"
 #include "core/item/tool_rules.hpp"
 #include "core/item/use.hpp"
+#include "core/tick/drop.hpp"
 #include "core/tick/tick_world.hpp"
 #include "drop_catcher.hpp"
 #include "framework.hpp"
@@ -271,4 +272,64 @@ TEST(a_guests_break_on_air_is_not_a_break)
     CHECK(!item::harvestBlockFor(f.scene.w(), kX, kY, kZ,
                                  item::ItemId(Item::StonePickaxe), f.effects));
     CHECK_EQ(f.catcher.total(), 0);
+}
+
+// ---- snow layers and ice ---------------------------------------------------
+//
+// `BlockSnow.harvestBlock` drops a snowball whatever the drop table says, and
+// `BlockIce.onBlockRemoval` leaves flowing water over anything solid or liquid.
+
+TEST(a_snow_layer_broken_with_a_shovel_drops_a_snowball)
+{
+    Fixture f;
+    f.put(Block::SnowLayer);
+    f.hold(Item::IronShovel);
+    CHECK(item::harvestBlockFor(f.scene.w(), kX, kY, kZ, item::ItemId(Item::IronShovel),
+                                f.effects));
+    CHECK_EQ(int(blockAt(f)), int(block::kAir));
+    CHECK_EQ(f.catcher.countOf(u16(Item::Snowball)), 1);
+    CHECK_EQ(f.catcher.total(), 1);
+}
+
+TEST(a_snow_layer_broken_by_hand_drops_nothing)
+{
+    Fixture f;
+    f.put(Block::SnowLayer);
+    CHECK(item::harvestBlockFor(f.scene.w(), kX, kY, kZ, 0, f.effects));
+    CHECK_EQ(f.catcher.total(), 0);
+}
+
+TEST(a_snow_layer_that_melts_leaves_no_snowball)
+{
+    Fixture f;
+    f.put(Block::SnowLayer);
+    tick::dropBlockAsItem(f.scene.w(), kX, kY, kZ, block::BlockId(Block::SnowLayer), 0);
+    CHECK_EQ(f.catcher.total(), 0);
+}
+
+TEST(ice_broken_over_solid_ground_leaves_flowing_water)
+{
+    Fixture f;
+    f.put(Block::Stone, kX, kY - 1, kZ);
+    f.put(Block::Ice);
+    CHECK(item::harvestBlockFor(f.scene.w(), kX, kY, kZ, item::ItemId(Item::IronPickaxe),
+                                f.effects));
+    CHECK_EQ(int(blockAt(f)), int(Block::FlowingWater));
+}
+
+TEST(ice_broken_over_water_leaves_flowing_water)
+{
+    Fixture f;
+    f.put(Block::Water, kX, kY - 1, kZ);
+    f.put(Block::Ice);
+    CHECK(item::harvestBlockFor(f.scene.w(), kX, kY, kZ, 0, f.effects));
+    CHECK_EQ(int(blockAt(f)), int(Block::FlowingWater));
+}
+
+TEST(ice_broken_over_air_leaves_nothing)
+{
+    Fixture f;
+    f.put(Block::Ice);
+    CHECK(item::harvestBlockFor(f.scene.w(), kX, kY, kZ, 0, f.effects));
+    CHECK_EQ(int(blockAt(f)), int(block::kAir));
 }

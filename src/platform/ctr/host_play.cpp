@@ -632,24 +632,39 @@ void HostPlay::spawnItem(double x, double y, double z, item::ItemId id, int coun
 
 void HostPlay::useItem(const UseRequest& request)
 {
-    if (streamer_ == nullptr || effects_ == nullptr || effects_->entities.arrows == nullptr) {
+    if (streamer_ == nullptr || effects_ == nullptr) {
         return;
     }
-    // **Only the bow**, which is the one right click in the air a guest
-    // cannot finish on its own console. An id the table does not have is
+    // **Only the bow and the snowball**, the two right clicks in the air a
+    // guest cannot finish on its own console. An id the table does not have is
     // somebody else's bug and is ignored.
     if (request.item <= 0 || request.item >= mcver::kItemTableSize) {
         return;
     }
     const item::ItemDef& def = item::def(item::ItemId(request.item));
-    if (!def.known || def.spawns != item::SpawnsEntity::Arrow) {
+    if (!def.known) {
         return;
     }
     tick::TickWorld* world = streamer_->worldTick();
     if (world == nullptr) {
         return;
     }
-    // a method of another original class's spawn and its sound, as the guest's -- so it spares them
+    if (def.spawns == item::SpawnsEntity::Snowball) {
+        // The guest has already spent its own snowball. The throw leaves from
+        // where the guest's eye last was and the sound is the item's own.
+        if (effects_->entities.snowballs != nullptr
+            && effects_->entities.snowballs->throwFrom(*world, request.eyeX, request.eyeY,
+                                                       request.eyeZ, request.yawDegrees,
+                                                       request.pitchDegrees,
+                                                       request.shooterEntityId)) {
+            item::playSnowballSound(*effects_, request.eyeX, request.eyeY, request.eyeZ);
+        }
+        return;
+    }
+    if (def.spawns != item::SpawnsEntity::Arrow || effects_->entities.arrows == nullptr) {
+        return;
+    }
+    // `ItemBow`'s spawn and its sound, as the guest's -- so it spares them
     // for five ticks and only they can take it back.
     if (effects_->entities.arrows->shoot(*world, request.eyeX, request.eyeY, request.eyeZ,
                                          request.yawDegrees, request.pitchDegrees,

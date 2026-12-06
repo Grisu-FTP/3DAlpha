@@ -52,7 +52,7 @@ struct ServerTrack {
     static constexpr int kMaxHorizon = 8;
 
     // The server's position, as confirmed. Relative moves are added to this and
-    // never to the body -- `gy` accumulates into `kh.bd/be/bf` the same way.
+    // never to the body -- `NetClientHandler` accumulates into `Entity.serverPosX/Y/Z` the same way.
     double x = 0.0, y = 0.0, z = 0.0;
     // Blocks a tick, as last measured.
     double vx = 0.0, vy = 0.0, vz = 0.0;

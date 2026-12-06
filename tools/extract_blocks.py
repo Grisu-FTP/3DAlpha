@@ -933,38 +933,12 @@ def verify(records, table_path, version):
     for extra in sorted(set(ours) - set(theirs)):
         problems.append(f"id {extra} is in blocks.json but not in the jar")
 
-    # Every block's own setter chain, read off the static initialiser.
-    values_by_id = {}
-    for bid, jar in theirs.items():
+    for bid in sorted(set(ours) & set(theirs)):
+        mine, jar = ours[bid], theirs[bid]
         values = {}
         for name, value in jar["setters"]:
             if name in mapping["setters"] and value is not None:
                 values[mapping["setters"][name]] = value
-        values_by_id[bid] = values
-
-    # BlockStairs sets neither: its constructor takes the model block and
-    # calls `this.setHardness(model.blockHardness)` and
-    # the original's expression itself (see the
-    # `BlockStairs` constructor -- getfield bd/be, the second followed by `fdiv 3.0`,
-    # each straight into the matching setter). That is a call the static
-    # initialiser's chain never shows, the same reason `stepSound` is
-    # forwarded onto stairs records elsewhere in this file, and why a
-    # stairs block otherwise verifies as hardness 0 -- instant break --
-    # if this forwarding is skipped.
-    for bid, jar in theirs.items():
-        model_id = jar.get("model")
-        if model_id is None:
-            continue
-        model_values = values_by_id.get(model_id, {})
-        values = values_by_id[bid]
-        if "hardness" not in values and "hardness" in model_values:
-            values["hardness"] = model_values["hardness"]
-        if "resistance" not in values and "resistance" in model_values:
-            values["resistance"] = model_values["resistance"] / 3.0
-
-    for bid in sorted(set(ours) & set(theirs)):
-        mine, jar = ours[bid], theirs[bid]
-        values = values_by_id[bid]
 
         opaque = bool(jar["booleans"][mapping["opaque"]])
         expected = {
@@ -977,8 +951,11 @@ def verify(records, table_path, version):
             "translucent": bool(jar.get("renderPass", 0)),
             "opaque": opaque,
             "fullCube": bool(jar["booleans"][mapping["fullCube"]]),
-            "hardness": round(values.get("hardness", 0.0), 4),
-            "resistance": round(values.get("resistance", 0.0), 4),
+            # A block with no setter call of its own but a model (stairs)
+            # already has the forwarded value on the record itself -- see the
+            # copy step above, right after `model` is resolved.
+            "hardness": round(values.get("hardness", jar.get("hardness", 0.0)), 4),
+            "resistance": round(values.get("resistance", jar.get("resistance", 0.0)), 4),
             "light": int(values.get("lightValue", 0.0) * 15),
             "opacity": int(values["lightOpacity"]) if "lightOpacity" in values
                        else (255 if opaque else 0),
@@ -1094,6 +1071,31 @@ def main():
                         sys.exit(f"extract_blocks: id {record['id']} is modelled "
                                  f"on {arg}, which is no block in the table")
                     record["model"] = model
+
+        # Hardness and resistance, forwarded the same way the step sound is
+        # below: BlockStairs never calls setHardness/setResistance itself, so
+        # a stair's own setter list is empty and it has to inherit its model
+        # block's values, or every stair (wood or stone alike) reads as a
+        # zero-hardness block -- the torch case -- and breaks in one hit
+        # regardless of tool.
+        setter_names = MEMBER_MAP.get(version, {}).get("setters", {})
+        own_by_id = {}
+        for record in records:
+            own_by_id[record["id"]] = {
+                setter_names[name]: value for name, value in record["setters"]
+                if name in setter_names and value is not None}
+        for record in records:
+            model_id = record.get("model")
+            if model_id is None:
+                continue
+            own = own_by_id[record["id"]]
+            model_values = own_by_id.get(model_id, {})
+            for key in ("hardness", "resistance"):
+                if key not in own and key in model_values:
+                    record[key] = model_values[key]
+                    print(f"note: id {record['id']} copies {key} from the "
+                          f"block it is modelled on: {model_values[key]}",
+                          file=sys.stderr)
 
         cache = {}
         classes = sorted({r["class"] for r in records} | {block_class})

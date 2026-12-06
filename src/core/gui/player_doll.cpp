@@ -4,6 +4,7 @@
 
 #include "core/mesh/vertex.hpp"
 #include "core/render/box_model.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/render/player_model.hpp"
 #include "core/texture/entity_skins.hpp"
 
@@ -112,7 +113,10 @@ void drawPlayerDoll(const Surface& surface, int footX, int footY, float pixelsPe
 
     render::ModelPart parts[render::kBipedParts];
     render::bipedModel(parts);
-    render::posePlayer(parts, 0.0f, 0.0f, 0.0f, 0.0f, pose.headPitch);
+    // **Negated**: the model's own yaw turns the face toward -x once the
+    // placement has turned it to face the viewer (measured, not derived), and
+    // the pose's is the body's way round.
+    render::posePlayer(parts, 0.0f, 0.0f, 0.0f, -pose.headYaw, pose.headPitch);
 
     static mesh::DetailVertex vertices[kMaxVertices];
     int pageX = 0;
@@ -129,7 +133,9 @@ void drawPlayerDoll(const Surface& surface, int footX, int footY, float pixelsPe
 
     const float cy = std::cos(pose.bodyYaw * kDegrees);
     const float sy = std::sin(pose.bodyYaw * kDegrees);
-    const float toBlocks = 1.0f / float(mesh::kDetailUnitsPerBlock);
+    // The tip, after the turn, as the jar's rotation is outside the entity's.
+    const float ct = std::cos(-pose.tilt * kDegrees);
+    const float st = std::sin(-pose.tilt * kDegrees);
     constexpr float kTexelsPerUnit = float(texture::kEntitySheetWidth) / float(mesh::kUvUnitsPerAtlas);
 
     static Quad quads[kMaxQuads];
@@ -142,12 +148,13 @@ void drawPlayerDoll(const Surface& surface, int footX, int footY, float pixelsPe
         float ex[render::kBoxVertices], ey[render::kBoxVertices], ez[render::kBoxVertices];
         float centre[3] = {0.0f, 0.0f, 0.0f};
         for (int i = 0; i < render::kBoxVertices; ++i) {
-            const float mx = float(p[i].x) * toBlocks;
-            const float my = float(p[i].y) * toBlocks;
-            const float mz = float(p[i].z) * toBlocks;
+            const float mx = float(render::entityBlocks(p[i].x));
+            const float my = float(render::entityBlocks(p[i].y));
+            const float mz = float(render::entityBlocks(p[i].z));
+            const float tz = -mx * sy + mz * cy;
             ex[i] = mx * cy + mz * sy;
-            ey[i] = my;
-            ez[i] = -mx * sy + mz * cy;
+            ey[i] = my * ct - tz * st;
+            ez[i] = my * st + tz * ct;
             centre[0] += ex[i];
             centre[1] += ey[i];
             centre[2] += ez[i];

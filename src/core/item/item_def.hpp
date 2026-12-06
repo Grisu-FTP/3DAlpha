@@ -65,6 +65,7 @@ enum class SpawnsEntity : u8 {
     Boat,
     Minecart,
     Arrow,
+    Snowball,
 };
 
 struct ItemDef {

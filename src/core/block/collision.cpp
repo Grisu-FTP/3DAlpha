@@ -55,7 +55,9 @@ int collisionBoxes(BlockId id, u8 metadata, AABB* out, int max)
         return 1;
 
     case Shape::Slab:
-        out[0] = AABB{0.0, 0.0, 0.0, 1.0, 0.5, 1.0};
+        // Bit 8 is the Extra Setting's top slab; a1.1.2 never writes it.
+        out[0] = (metadata & kSlabTopBit) ? AABB{0.0, 0.5, 0.0, 1.0, 1.0, 1.0}
+                                          : AABB{0.0, 0.0, 0.0, 1.0, 0.5, 1.0};
         return 1;
 
     // **A block and a half tall**, so a fence cannot be jumped. The extra half

@@ -242,6 +242,9 @@ int runOnline(int argc, char** argv)
     login.hasPlatformName = true;
     login.platformName = hosting || exporting ? "HarnessHost"
                          : (joining || importing ? "HarnessGuest" : "HostHarness");
+    // A test driver, not a build anyone plays, under a 3DS identity: "other"
+    // is the honest label, and it keeps the harness's hours off 3DAlpha's row.
+    login.port = mc::net::ac::kPortOther;
 
     // **`AC_TYPING_MS=<ms>` joins the way a console does**: two seconds of menu,
     // then that long with the loop stopped for the keyboard, then the code.

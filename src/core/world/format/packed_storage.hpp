@@ -95,6 +95,11 @@ public:
     bool hasChunk(i32 x, i32 z);
     bool loadChunk(i32 x, i32 z, ChunkColumn* out);
     bool saveChunk(const ChunkColumn& chunk);
+    // **Where the last `saveChunk` that failed stopped**, as `stage * 100 + the
+    // region's own reason` -- stage 1 not open, 2 encode, 3 compress, 4 the
+    // region would not open, 5 the region refused the write. See
+    // `RegionFile::lastFailure`.
+    int lastSaveDetail() const { return lastSaveDetail_; }
     bool removeChunk(i32 x, i32 z);
 
     // Makes every staged write findable. Cheap when nothing is staged.
@@ -109,6 +114,7 @@ public:
     bool listChunkGroup(i32 x, i32 z, void* context, ChunkVisitor visit);
 
 private:
+    int lastSaveDetail_ = 0;
     struct Slot {
         std::unique_ptr<RegionFile> region;
         i32 x = 0;

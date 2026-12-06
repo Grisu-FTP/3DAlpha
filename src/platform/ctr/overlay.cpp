@@ -554,6 +554,18 @@ bool Overlay::handleInput(u32 down, u32 held, DebugSettings* settings, Camera* c
         return false;
     }
 
+    // **A drag in a container goes on while the stylus stays down** and ends
+    // when it lifts, or when the screen it started on is gone.
+    if (dragActive_) {
+        if ((held & KEY_TOUCH) == 0 || !session_.isOpen()) {
+            dragActive_ = false;
+        } else if ((down & KEY_TOUCH) == 0) {
+            touchPosition touch;
+            hidTouchRead(&touch);
+            continueDrag(gui::containerSlotAt(layout_, int(touch.px), int(touch.py)));
+        }
+    }
+
     // **The touch screen, before the buttons**, because a tap on a tab has to
     // be claimed in the same frame it lands: the caller asks `touchLookTop()`
     // straight afterwards to decide whether the camera gets the drag.
@@ -587,7 +599,12 @@ bool Overlay::handleInput(u32 down, u32 held, DebugSettings* settings, Camera* c
             } else if (index >= 0) {
                 const bool moved = index != containerCursor_;
                 containerCursor_ = index;
-                clickContainer(index, (held & KEY_Y) != 0 ? 1 : 0);
+                const bool ones = (held & KEY_Y) != 0;
+                if (!session_.cursor().empty() && session_.takesOne(inventory_, index)) {
+                    startDrag(index, ones);
+                } else {
+                    clickContainer(index, ones ? 1 : 0);
+                }
                 // A tap in the band is a tap on a slot the player also holds,
                 // so the hand goes with it -- the same rule the d-pad follows.
                 selectUnderContainerCursor();
@@ -1702,6 +1719,85 @@ void Overlay::clickContainer(int index, int button)
     hotbarDirty_ = true;
 }
 
+void Overlay::startDrag(int index, bool ones)
+{
+    dragActive_ = true;
+    dragOnes_ = ones;
+    dragLast_ = index;
+    if (ones) {
+        // The press itself drops the first one, as a right-click would.
+        clickContainer(index, 1);
+        return;
+    }
+    dragCount_ = 1;
+    dragSlots_[0] = index;
+    dragPlaced_[0] = 0;
+    dragProto_ = session_.cursor();
+    dragTotal_ = session_.cursor().count;
+    rebalanceDrag();
+}
+
+void Overlay::continueDrag(int index)
+{
+    if (dragOnes_) {
+        if (index < 0) {
+            dragLast_ = -1;
+        } else if (index != dragLast_) {
+            if (!session_.cursor().empty() && session_.takesOne(inventory_, index)) {
+                clickContainer(index, 1);
+            }
+            dragLast_ = index;
+        }
+        return;
+    }
+    if (index < 0 || dragCount_ >= kMaxDragSlots) {
+        return;
+    }
+    for (int i = 0; i < dragCount_; ++i) {
+        if (dragSlots_[i] == index) {
+            return;
+        }
+    }
+    if (!session_.accepts(inventory_, index, dragProto_)) {
+        return;
+    }
+    dragSlots_[dragCount_] = index;
+    dragPlaced_[dragCount_] = 0;
+    ++dragCount_;
+    rebalanceDrag();
+}
+
+// **The live split**: every slot in the drag should hold `dragTotal_ / n` of
+// what it carries, the remainder staying on the cursor. Slots give back first,
+// so the cursor has the items to hand out.
+void Overlay::rebalanceDrag()
+{
+    const int n = dragCount_;
+    if (n <= 0) {
+        return;
+    }
+    const int each = dragTotal_ / n;
+    bool any = false;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < n; ++i) {
+            const int delta = each - dragPlaced_[i];
+            if (delta == 0 || (pass == 0) != (delta < 0)) {
+                continue;
+            }
+            const int moved =
+                session_.adjustDrag(containerWorld_, inventory_, dragSlots_[i], dragProto_, delta);
+            dragPlaced_[i] += moved;
+            any = any || moved != 0;
+        }
+    }
+    if (any) {
+        inventoryWritten();
+        ++containerClicks_;
+    }
+    bodyDirty_ = true;
+    hotbarDirty_ = true;
+}
+
 void Overlay::quickMoveContainer(int index)
 {
     const item::SlotClick click = session_.quickMove(containerWorld_, inventory_, index);
@@ -2349,6 +2445,11 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
     // than beside it in drawing order for one reason: nothing above may write
     // into the top 40 pixels, and if something ever does, the hotbar is what
     // covers it up rather than what gets covered.
+    // A pickup pop is drawn at the frame's partial tick, so the band repaints
+    // every frame while one runs -- five ticks, then it is still again.
+    if (hud::hotbarPopping(inventory_)) {
+        hotbarDirty_ = true;
+    }
     if (hasHotbar() && hotbarDirty_) {
         // **No cursor on the map page.** The focused d-pad is the map's there,
         // so a cursor on the hotbar would be marking a slot that no button
@@ -2356,7 +2457,8 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
         const bool cursorOnHotbar =
             cursorShown() && !focusGrid_ && playerPage_ != PlayerPage::Map;
         hud::drawHotbar(screen, inventory_, sheets_,
-                        cursorOnHotbar ? inventory_.selected : -1, heldSlot_, carriedSlot);
+                        cursorOnHotbar ? inventory_.selected : -1, heldSlot_, carriedSlot,
+                        tickPartial_);
         hotbarDirty_ = false;
         drew = true;
     }

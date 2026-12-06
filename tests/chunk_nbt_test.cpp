@@ -58,6 +58,8 @@ struct BuildOptions {
     bool shortBlocks = false;
     bool extraTag = false;
     bool entitiesList = false;
+    bool omitEntities = false;
+    bool foreignEntities = false;
     bool rootSibling = false;
     bool xPosAsShort = false;
 };
@@ -91,19 +93,29 @@ std::vector<u8> buildChunkNbt(const RawColumn& raw, i32 x, i32 z, const BuildOpt
         w.writeByteArray("SkyLight", raw.skyLight);
     }
     w.writeByteArray("HeightMap", raw.heightMap);
-    // **`TileEntities` is modelled now**, so encodeChunk writes it here even
-    // when it is empty -- which is what a real client writes too. The byte-for
-    // -byte tests below need it in the same place.
-    w.beginList("TileEntities", nbt::TagType::Compound);
-    w.endList();
-    if (opt.entitiesList) {
+    // **`Entities` and `TileEntities` are both modelled now**, so encodeChunk
+    // writes both here even when they are empty -- which is what a real client
+    // writes too, in this order. The byte-for-byte tests below need them in the
+    // same place.
+    if (opt.omitEntities) {
+        // nothing: a file some tool wrote without the list
+    } else if (opt.foreignEntities) {
+        // Not a list of compounds, which the jar would throw on.
+        w.beginList("Entities", nbt::TagType::Int);
+        w.listInt(7);
+        w.endList();
+    } else {
         w.beginList("Entities", nbt::TagType::Compound);
-        w.beginListElementCompound();
-        w.writeString("id", "Pig");
-        w.writeShort("Health", 10);
-        w.endCompound();
+        if (opt.entitiesList) {
+            w.beginListElementCompound();
+            w.writeString("id", "Pig");
+            w.writeShort("Health", 10);
+            w.endCompound();
+        }
         w.endList();
     }
+    w.beginList("TileEntities", nbt::TagType::Compound);
+    w.endList();
     if (opt.extraTag) {
         w.writeString("SomeModTag", "written by a tool we know nothing about");
     }
@@ -235,7 +247,8 @@ TEST(compacting_does_not_change_what_gets_saved)
 TEST(unmodelled_tags_survive_a_load_and_save)
 {
     // Entities, TileEntities and anything a server or tool added must come back
-    // untouched. Dropping one is silent world corruption.
+    // untouched. Dropping one is silent world corruption. An entity nobody
+    // claimed is a record that goes back byte for byte.
     BuildOptions opt;
     opt.extraTag = true;
     opt.entitiesList = true;
@@ -246,8 +259,10 @@ TEST(unmodelled_tags_survive_a_load_and_save)
 
     ChunkColumn chunk;
     CHECK(alpha::decodeChunk(original, &chunk));
-    CHECK_EQ(chunk.preserved.size(), usize(2));
-    CHECK(chunk.preserved.find("Entities") != nullptr);
+    CHECK_EQ(chunk.preserved.size(), usize(1));
+    CHECK(chunk.preserved.find("Entities") == nullptr);
+    CHECK_EQ(chunk.entities.size(), usize(1));
+    CHECK(!chunk.entities[0].live);
     CHECK(chunk.preserved.find("SomeModTag") != nullptr);
     CHECK_EQ(chunk.preservedRoot.size(), usize(1));
     CHECK(chunk.preservedRoot.find("StrayRootTag") != nullptr);
@@ -255,6 +270,54 @@ TEST(unmodelled_tags_survive_a_load_and_save)
     std::vector<u8> encoded;
     CHECK(alpha::encodeChunk(chunk, &encoded));
     CHECK(encoded == original);
+}
+
+TEST(a_chunk_without_an_entities_list_is_saved_with_an_empty_one)
+{
+    // The chunk loader always writes the list; a file some tool wrote without one reads as
+    // no entities and comes back the way the real client would have written it.
+    BuildOptions without;
+    without.omitEntities = true;
+    const RawColumn raw = randomColumn(11);
+    const std::vector<u8> original = buildChunkNbt(raw, 3, -4, without);
+
+    ChunkColumn chunk;
+    CHECK(alpha::decodeChunk(original, &chunk));
+    CHECK(chunk.entities.empty());
+    std::vector<u8> encoded;
+    CHECK(alpha::encodeChunk(chunk, &encoded));
+    CHECK(encoded == buildChunkNbt(raw, 3, -4));
+}
+
+TEST(an_entities_list_that_is_not_compounds_is_kept_whole_and_not_doubled)
+{
+    // The jar would throw on it, so nothing here reads it -- and it goes back as
+    // it came rather than beside an empty list of the same name.
+    BuildOptions foreign;
+    foreign.foreignEntities = true;
+    const RawColumn raw = randomColumn(12);
+    const std::vector<u8> original = buildChunkNbt(raw, -7, 2, foreign);
+
+    ChunkColumn chunk;
+    CHECK(alpha::decodeChunk(original, &chunk));
+    CHECK(chunk.entities.empty());
+    CHECK(chunk.preserved.find("Entities") != nullptr);
+    std::vector<u8> encoded;
+    CHECK(alpha::encodeChunk(chunk, &encoded));
+    ChunkColumn again;
+    CHECK(alpha::decodeChunk(encoded, &again));
+    CHECK_EQ(again.preserved.size(), usize(1));
+    CHECK(again.entities.empty());
+
+    // Once there is something of ours to write, ours replaces it.
+    world::ChunkEntityRecord record;
+    record.nbt = {0};  // an empty compound: just its TAG_End
+    chunk.entities.push_back(record);
+    encoded.clear();
+    CHECK(alpha::encodeChunk(chunk, &encoded));
+    CHECK(alpha::decodeChunk(encoded, &again));
+    CHECK(again.preserved.find("Entities") == nullptr);
+    CHECK_EQ(again.entities.size(), usize(1));
 }
 
 TEST(a_chunk_missing_a_required_array_is_rejected)

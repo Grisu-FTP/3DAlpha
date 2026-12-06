@@ -329,7 +329,10 @@ TEST(a_coordinate_whose_column_is_not_resident_is_dropped_by_the_offer)
     CHECK(x[1] == kChunkX + 1);
     CHECK(z[1] == kChunkZ);
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    // Slack, not synchronisation: `update()` withdraws a batch the worker has
+    // not finished and the answer is then however far it got, so on a starved
+    // runner a fixed 50 ms is a race. Scaled as the sibling above is.
+    std::this_thread::sleep_for(std::chrono::milliseconds(50 * mc::test::slowScale()));
     w.step(kChunkX, kChunkZ);
 
     int done = 0;

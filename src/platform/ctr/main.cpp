@@ -54,12 +54,15 @@
 #include "core/entity/falling_block.hpp"
 #include "core/entity/primed_tnt.hpp"
 #include "core/entity/remote_walk.hpp"
+#include "core/gui/record_message.hpp"
 #include "core/gui/chat_log.hpp"
 #include "core/entity/item_entity.hpp"
 #include "core/entity/arrow.hpp"
 #include "core/entity/boat.hpp"
 #include "core/entity/minecart.hpp"
 #include "core/entity/mob.hpp"
+#include "core/entity/path_finder.hpp"
+#include "core/gui/item_icon.hpp"
 #include "core/entity/mob_spawn.hpp"
 #include "core/entity/mob_spawner.hpp"
 #include "core/world/sign_store.hpp"
@@ -629,10 +632,19 @@ void playTickSound(void* ctx, const char* key, double x, double y, double z, flo
 // A null track is the stop, which is `BlockJukeBox.ejectRecord`'s own call; the
 // engine takes both. The cell's centre is where the source stands, as
 // `RenderGlobal.playRecord` passes `i, j, k` straight through.
+//
+// **And `GuiIngame.setRecordPlayingMessage`**, which `RenderGlobal.playRecord`
+// calls for a named track: "Now playing: C418 - 13" over the hotbar for 60
+// ticks. See core/gui/record_message.hpp.
+struct RecordSink {
+    mc::audio::SoundEngine* sound = nullptr;
+    mc::gui::RecordMessage* message = nullptr;
+};
 void playRecordSound(void* ctx, const char* track, mc::i32 x, int y, mc::i32 z)
 {
-    static_cast<mc::audio::SoundEngine*>(ctx)->playRecord(track, double(x), double(y),
-                                                          double(z));
+    RecordSink& sink = *static_cast<RecordSink*>(ctx);
+    sink.message->start(track);
+    sink.sound->playRecord(track, double(x), double(y), double(z));
 }
 
 // `BlockSand`'s method's `new ff(...)`, refused when the pool is full -- and a
@@ -834,6 +846,25 @@ void handOverPlacedVehicles(const mc::item::EntityPools& pools, ctr::NetPlay& ne
             }
         }
     }
+}
+
+// Where a right click places when Bedrock-Style Bridging is on and the
+// crosshair is on nothing: `entity::bridgeTarget` from the eye, toward the cell
+// level with the feet. `aim` itself otherwise -- including whenever it hit
+// something, or an entity took the click, or the hand holds no block.
+mc::entity::RayHit bridgeAimFor(const mc::tick::TickWorld& world, const mc::entity::RayHit& aim,
+                                bool onEntity, mc::item::ItemId held, const ctr::Camera& camera,
+                                const mc::entity::PlayerBody& body)
+{
+    if (aim.hit || onEntity || held <= 0 || held >= 256 || !world.bedrockBridging()) {
+        return aim;
+    }
+    float dx = 0.0f;
+    float dy = 0.0f;
+    float dz = 0.0f;
+    camera.look(&dx, &dy, &dz);
+    return mc::entity::bridgeTarget(world, camera.x, camera.y, camera.z, double(dx), double(dy),
+                                    double(dz), body.x, body.y, body.z);
 }
 
 void editBlocks(render::WorldStreamer& world, render::ChunkRenderer& chunks,
@@ -1138,17 +1169,26 @@ void editBlocks(render::WorldStreamer& world, render::ChunkRenderer& chunks,
     const mc::item::RefusalMark refusals = mc::item::markRefusals(effects.entities);
     const bool survival = overlay.gamemode() == mc::settings::Gamemode::Survival;
 
-    // a method of another original class: every right click on a block goes to the server
+    // **The Extra Setting `bedrockBridging`**: with the crosshair on nothing and
+    // a block in the hand, the click goes on the air beside the block underfoot
+    // that the look points at. Only for a block -- a bucket, a door or a sign
+    // wants a real surface -- and only for placing: the target names a real
+    // neighbour block, which digging must never reach. See
+    // `entity::bridgeTarget`.
+    const mc::entity::RayHit placeAim = bridgeAimFor(*tickWorld, hit, target.found(), heldItem,
+                                                     camera, body);
+
+    // `PlayerControllerMP`'s block click: every right click on a block goes to the server
     // before the client tries it, whether or not the client makes anything of
     // it. The server's placing is the one that counts; see
     // core/net/pending_edits.hpp.
-    if (net != nullptr && hit.hit && !target.found()) {
-        net->place(int(heldItem), hit.x, hit.y, hit.z, int(hit.face));
+    if (net != nullptr && placeAim.hit && !target.found()) {
+        net->place(int(heldItem), placeAim.x, placeAim.y, placeAim.z, int(placeAim.face));
     }
 
     bool itemTook = false;
-    if (hit.hit && !target.found()
-        && world.rightClick(chunks, heldItem, hit, body.box, camera.yaw * 180.0f / kPi,
+    if (placeAim.hit && !target.found()
+        && world.rightClick(chunks, heldItem, placeAim, body.box, camera.yaw * 180.0f / kPi,
                             effects, &itemTook)) {
         // **Only when the click was taken**, which is the other half of
         // `clickMouse`'s split: the hand swing after the right-click handler
@@ -1247,6 +1287,18 @@ void editBlocks(render::WorldStreamer& world, render::ChunkRenderer& chunks,
     if (net != nullptr && mc::item::def(heldItem).spawns == mc::item::SpawnsEntity::Arrow
         && net->useItem(int(heldItem), body, camera)) {
         mc::item::playBowSound(effects, camera.x, camera.y, camera.z);
+        return;
+    }
+    // **A guest's snowball is the host's to throw**, for the same reason: the
+    // host simulates it, so it can strike a mob there and everyone sees it.
+    // This end spends its own stack (the host trusts the guest's count, as it
+    // does for a placed block) and plays the throw.
+    if (net != nullptr && mc::item::def(heldItem).spawns == mc::item::SpawnsEntity::Snowball
+        && net->useItem(int(heldItem), body, camera)) {
+        mc::item::playSnowballSound(effects, camera.x, camera.y, camera.z);
+        if (survival) {
+            spendHeld(overlay, mc::item::spendOnUse(heldItem));
+        }
         return;
     }
     const mc::item::ItemUse used = world.useItem(chunks, heldItem, camera.x, camera.y,
@@ -1921,6 +1973,12 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // meant to repeat. See core/entity/arrow.hpp.
     auto arrows = std::make_unique<mc::entity::ArrowSystem>(i64(ctr::nowMillis()) ^ 0xa770);
 
+    // **What is thrown.** a1.1.2's `EntitySnowball`, its own pool for the same
+    // reason the arrows have one: a throw's scatter must not move anything
+    // else's stream. See core/entity/snowball.hpp.
+    auto snowballs =
+        std::make_unique<mc::entity::SnowballSystem>(i64(ctr::nowMillis()) ^ 0x5a0b);
+
     // **What is floating.** Eight boats, and the pool owns which one is being
     // ridden -- see core/entity/boat.hpp.
     auto boats = std::make_unique<mc::entity::BoatSystem>(i64(ctr::nowMillis()) ^ 0xb0a7);
@@ -2090,10 +2148,14 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // a1.1.2's chat lines, which is where a spawn the heap refused is
     // reported. Two kilobytes, on the heap for the stack reason below.
     auto chat = std::make_unique<mc::gui::ChatLog>();
+    // The jukebox's "Now playing" line, beside the chat it is drawn with.
+    mc::gui::RecordMessage recordMessage;
+    RecordSink recordSink{&sound, &recordMessage};
 
     mc::item::EntityPools pools;
     pools.paintings = paintings.get();
     pools.arrows = arrows.get();
+    pools.snowballs = snowballs.get();
     pools.boats = boats.get();
     pools.minecarts = minecarts.get();
     pools.mobs = mobs.get();
@@ -2130,6 +2192,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         net->entities().bind(droppedItems.get());
         net->entities().bindMobs(mobs.get());
         net->entities().bindArrows(arrows.get());
+        net->entities().bindSnowballs(snowballs.get());
         // The skin this console wears, said to the host once it has logged in.
         net->setOwnSkin(renderer.ownSkinPage());
         // **The paintings the host hangs**, and this console's own placements
@@ -2151,11 +2214,12 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         host->entities().bindVehicles(boats.get(), minecarts.get());
         host->entities().bindFallers(fallingBlocks.get(), primedTnt.get());
         host->entities().bindArrows(arrows.get());
+        host->entities().bindSnowballs(snowballs.get());
     }
 
     world.bindEntities(mc::entity::EntityPools{paintings.get(), arrows.get(), boats.get(),
         minecarts.get(), droppedItems.get(), fallingBlocks.get(), primedTnt.get(),
-        mobs.get()});
+        mobs.get(), snowballs.get()});
 
     // `random.pop`'s pitch, which is `((r - r) * 0.7 + 1) * 2` per pickup. Its
     // own generator so that drawing a pitch cannot shift the scatter on the
@@ -2308,7 +2372,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // again, so it is its own seam -- see `TickWorld::playRecord`. A
         // headless caller with no sink gets a jukebox that takes and gives back
         // discs in silence.
-        entityWorld->setRecordSink(playRecordSound, &sound);
+        entityWorld->setRecordSink(playRecordSound, &recordSink);
         // **And the text that goes with a sign.** Every removal of a sign
         // block reaches this -- the player's break, and a sign dropped because
         // the block it stood or hung on went. See core/tick/tick_world.hpp.
@@ -2492,6 +2556,10 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     renderer.setFont(menu.fontImage());
     renderer.setParticleSheet(menu.particleSheet());
     renderer.setWaterOverlay(menu.waterOverlay());
+    renderer.setVignette(menu.vignette());
+    renderer.setShadowSheet(menu.shadowSheet());
+    renderer.setCloudSheet(menu.cloudSheet());
+    renderer.setSnowSheet(menu.snowSheet());
     // ...and the same dirt the menu draws its own backdrop with, behind the
     // panels on the bottom screen. Copied out here too, in the format the
     // framebuffer wants.
@@ -2844,6 +2912,8 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         }
         if (world.worldTick() != nullptr) {
             world.worldTick()->setImprovedFencePlacement(paused.improvedFencePlacement);
+            world.worldTick()->setImprovedSlabPlacement(paused.improvedSlabPlacement);
+            world.worldTick()->setBedrockBridging(paused.bedrockBridging);
         }
         vitals.invulnerable = (net != nullptr && !localGuest)
                               || pausedMode != settings::Gamemode::Survival;
@@ -2884,6 +2954,10 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             renderer.setParticleSheet(menu.particleSheet());
             // ...and `water.png`, the sheet over a submerged view.
             renderer.setWaterOverlay(menu.waterOverlay());
+            renderer.setVignette(menu.vignette());
+            renderer.setShadowSheet(menu.shadowSheet());
+            renderer.setCloudSheet(menu.cloudSheet());
+            renderer.setSnowSheet(menu.snowSheet());
             // The map is drawn from the same pack as the world, so ground
             // sampled under the old one is recoloured rather than redrawn:
             // the store holds block ids, not pixels.
@@ -2931,6 +3005,23 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // keep reading `camera`; this is only where the picture is taken from.
     enum class ViewMode { First, Behind, Front };
     ViewMode viewMode = ViewMode::First;
+
+    // **`EntityPlayer.cameraYaw` / `cameraPitch` and the previous tick's
+    // `distanceWalkedModified`** -- the three numbers `setupViewBobbing` reads --
+    // with last tick's sway and tilt, so a frame between ticks interpolates.
+    // `GuiIngame.prevVignetteBrightness`, eased toward one minus the light at
+    // the body a hundredth of the way each frame. 1 to start, as the jar's is.
+    float vignetteLevel = 1.0f;
+    // A guest's fog end in chunks, eased toward the complete ring; 0 off-line.
+    float guestFogChunks = 0.0f;
+    // `RenderGlobal`'s cloud counter starts again with each world.
+    renderer.resetCloudTicks();
+    float bobPrevWalked = 0.0f;
+    float bobAmp = 0.0f;
+    float bobPrevAmp = 0.0f;
+    float bobTilt = 0.0f;
+    float bobPrevTilt = 0.0f;
+
     // SELECT is a modifier everywhere else, so the tap counts only when nothing
     // else was pressed while it was down.
     bool selectAlone = false;
@@ -2968,6 +3059,37 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         if (viewMode == ViewMode::Front) {
             view.yaw += kPi;
             view.pitch = -view.pitch;
+        }
+        return view;
+    };
+
+    // **The picture's angle and sway**, put on the camera the frame is drawn
+    // from. `EntityRenderer.d(F)`: 70 degrees, 60 with the head in water, and
+    // while dead divided by `(1 - 500 / (deathTime + partial + 500)) * 2 + 1`,
+    // which closes in as the death animation runs. Then `setupViewBobbing`,
+    // which the jar skips in third person (`fr.x`) and the Graphics page can
+    // turn off; Spectator has no walk to sway with.
+    const auto shownCamera = [&](const ctr::Camera& eye) {
+        ctr::Camera view = viewCameraOf(eye);
+        if (overlay.gamemode() == settings::Gamemode::Spectator) {
+            return view;
+        }
+        const float partial = tickTimer.partialTicks();
+        view.fovDegrees = 70.0f;
+        if (const mc::tick::TickWorld* wet = world.worldTick()) {
+            if (mc::entity::playerEyeInWater(*wet, body)) {
+                view.fovDegrees = 60.0f;
+            }
+        }
+        if (!vitals.alive()) {
+            const float t = float(vitals.deathTime) + partial;
+            view.fovDegrees /= (1.0f - 500.0f / (t + 500.0f)) * 2.0f + 1.0f;
+        }
+        if (menu.graphics().viewBobbing && viewMode == ViewMode::First) {
+            const float walked = body.distanceWalked - bobPrevWalked;
+            view.bobWalk = body.distanceWalked + walked * partial;
+            view.bobAmplitude = bobPrevAmp + (bobAmp - bobPrevAmp) * partial;
+            view.bobTilt = bobPrevTilt + (bobTilt - bobPrevTilt) * partial;
         }
         return view;
     };
@@ -3472,11 +3594,20 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                     && mc::item::pickEntity(effects.entities, camera.x, camera.y, camera.z,
                                             double(lx), double(ly), double(lz), aim)
                            .found();
-                if (aim.hit && !onEntity) {
+                // **Or the block a bridge placement will go against**, with
+                // Bedrock-Style Bridging and a block in hand over nothing, so
+                // the player can see where it lands.
+                const mc::entity::RayHit outlined =
+                    onEntity ? mc::entity::RayHit{}
+                             : bridgeAimFor(*aimWorld, aim, false,
+                                            overlay.inventory().selectedItem(), camera, body);
+                if (outlined.hit) {
                     renderer.setSelection(
-                        mc::block::selectionBox(aimWorld->blockAt(aim.x, aim.y, aim.z),
-                                                aimWorld->dataAt(aim.x, aim.y, aim.z))
-                            .offset(double(aim.x), double(aim.y), double(aim.z)));
+                        mc::block::selectionBox(
+                            aimWorld->blockAt(outlined.x, outlined.y, outlined.z),
+                            aimWorld->dataAt(outlined.x, outlined.y, outlined.z))
+                            .offset(double(outlined.x), double(outlined.y),
+                                    double(outlined.z)));
                 } else {
                     renderer.clearSelection();
                 }
@@ -3520,8 +3651,8 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             // only -- `playerViewY` in the original, which is the same yaw the
             // basis above is built from, in degrees.
             renderer.setItemEntities(droppedItems.get(), camera.yaw * 180.0f / kPi,
-                                     camera.x, camera.y, camera.z,
-                                     tickTimer.partialTicks());
+                                     camera.pitch * 180.0f / kPi, camera.x, camera.y,
+                                     camera.z, tickTimer.partialTicks());
             // Full-size cubes, not turned to face anybody -- see
             // core/render/falling_block_mesh.hpp. It rides the item pass's eye
             // and partial, which the call above just set.
@@ -3536,6 +3667,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             // Arrows ride the item pass's eye and partial too; unlike a
             // painting they do interpolate, because they move.
             renderer.setArrows(arrows.get());
+            renderer.setSnowballs(snowballs.get());
             renderer.setBoats(boats.get());
             // The animals, which interpolate like a boat and pose like nothing
             // else in the build -- see core/render/mob_mesh.hpp.
@@ -3559,10 +3691,14 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             // The only entity pass that needs the world: a cart leans along the
             // track rather than along its own motion.
             renderer.setMinecarts(minecarts.get(), world.worldTick());
+            renderer.setShadows(menu.graphics().entityShadows, world.worldTick());
+            renderer.setWeather(menu.graphics().clouds, world.worldTick());
             // Two textures and therefore two passes: the board off the entity
             // sheet and the text off the pack's font.
             renderer.setSigns(signs.get(), &menu.fontImage());
             renderer.setChat(chat.get(), &menu.fontImage());
+            renderer.setRecordMessage(&recordMessage, tickTimer.partialTicks());
+            renderer.setVersionText(menu.graphics().showVersion ? mcver::kDisplay : nullptr);
         }
 
         // Each phase timed on its own. The frame period alone cannot tell a
@@ -3648,8 +3784,45 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             minecarts->setGuest(guestShares);
         }
 
+        // **Who the cave sound listens for**: `getClosestPlayer(x, y, z, 8)` in
+        // the block tick that `world.update` runs. The eye, because `posY` is
+        // the eye in a1.1.2; a free camera is where the eye is.
+        if (mc::tick::TickWorld* listening = world.worldTick()) {
+            if (overlay.gamemode() == settings::Gamemode::Spectator) {
+                listening->setListener(camera.x, camera.y, camera.z);
+            } else {
+                listening->setListener(body.x, body.eyeY(), body.z);
+            }
+        }
         const u64 beforeStream = svcGetSystemTick();
         world.update(renderer.chunks(), camera.chunkX(), camera.chunkZ(), budget);
+
+        // **A guest's fog ends where the ground it has been sent does.** The
+        // host sends nearest-first at the pace its link allows -- six chunks
+        // out at most -- so the fog follows the largest complete ring rather
+        // than the render distance setting: it opens up as columns arrive and
+        // closes in if the player outruns them. A ring's meshes need the ring
+        // beyond it, hence one less, unless that is as far as the host sends.
+        // Eased, because the ring grows in whole chunks.
+        if (world.remote()) {
+            const int distance = renderer.config().meshDistance;
+            const int limit =
+                distance < world.serverViewRadius() ? distance : world.serverViewRadius();
+            const int complete = world.completeRadius(limit);
+            const float target =
+                complete >= limit ? float(limit) : float(complete - 1 > 2 ? complete - 1 : 2);
+            if (guestFogChunks <= 0.0f) {
+                guestFogChunks = target;  // a world just opened: no fade from nothing
+            } else {
+                const float rate = target > guestFogChunks ? 1.5f : 4.0f;
+                const float step = dt * rate < 1.0f ? dt * rate : 1.0f;
+                guestFogChunks += (target - guestFogChunks) * step;
+            }
+            renderer.setFogChunks(guestFogChunks);
+        } else if (guestFogChunks != 0.0f) {
+            guestFogChunks = 0.0f;
+            renderer.setFogChunks(0.0f);
+        }
 
         // **The world tick, after the streamer and before the draw.** After,
         // because a tick may only touch columns the grid has settled for this
@@ -3672,6 +3845,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // which is what made edited chunks flash transparent.
         const int ticksDue = tickTimer.elapsedTicks();
         editTick += i64(ticksDue);
+        renderer.advanceCloudTicks(ticksDue);
 
         // **The body runs on the world's ticks, not on frames.** A gravity of
         // 0.08 a tick and a drag of 0.98 a tick mean nothing at any other rate;
@@ -3963,7 +4137,14 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                     // flying or in a boat, and the riding branch below returns
                     // early. See core/render/held_item.hpp.
                     hand.tick(overlay.inventory().selectedItem());
-                    // `EntityRenderer`'s method, which `Minecraft.i()` runs beside it: the
+                    // `InventoryPlayer.decrementAnimations`, the pickup pop.
+                    overlay.tickInventoryAnimations();
+                    // `prevDistanceWalkedModified` and `prevCameraYaw`/`Pitch`,
+                    // taken at the top of the tick as the jar takes them.
+                    bobPrevWalked = body.distanceWalked;
+                    bobPrevAmp = bobAmp;
+                    bobPrevTilt = bobTilt;
+                    // `EntityRenderer.updateRenderer`, which `Minecraft.runTick` runs beside it: the
                     // light at the floor of the player's position. A world
                     // not there to ask reads as full light.
                     {
@@ -4469,6 +4650,26 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                                           body.z, step.volume, step.pitch);
                     }
 
+                    // **`EntityPlayer.onLivingUpdate`'s camera sway**, after the
+                    // move: the horizontal speed capped at 0.1 and only on the
+                    // ground, the fall's `atan(-motionY * 0.2) * 15` only off it,
+                    // both eased toward and nothing at all while dead.
+                    {
+                        float amp = float(std::sqrt(body.motionX * body.motionX
+                                                    + body.motionZ * body.motionZ));
+                        float tilt = float(std::atan(-body.motionY * 0.2) * 15.0);
+                        const bool alive = vitals.alive();
+                        amp = amp > 0.1f ? 0.1f : amp;
+                        if (!body.onGround || !alive) {
+                            amp = 0.0f;
+                        }
+                        if (body.onGround || !alive) {
+                            tilt = 0.0f;
+                        }
+                        bobAmp += (amp - bobAmp) * 0.4f;
+                        bobTilt += (tilt - bobTilt) * 0.8f;
+                    }
+
                     finishPlayerTick();
                 }
             }
@@ -4557,6 +4758,53 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             // `ItemRenderer`'s method asks nothing else. Spectator has no body to be alight.
             renderer.setBurning(vitals.fire > 0 && !thirdPerson
                                 && overlay.gamemode() != settings::Gamemode::Spectator);
+            // **The vignette**, `GuiIngame.renderVignette`: one minus the light
+            // at `getEntityBrightness`'s cell, two thirds up the body, clamped
+            // and eased once a frame -- the jar's rate is per frame, not per
+            // tick. In every view, as the jar draws it; Spectator reads the
+            // camera's cell, having no body.
+            if (menu.graphics().vignette) {
+                const mc::tick::TickWorld* lit = world.worldTick();
+                if (lit != nullptr) {
+                    const bool spectating =
+                        overlay.gamemode() == settings::Gamemode::Spectator;
+                    const double probeY =
+                        spectating ? camera.y
+                                   : body.box.minY + (body.box.maxY - body.box.minY) * 0.66;
+                    const double probeX = spectating ? camera.x : body.x;
+                    const double probeZ = spectating ? camera.z : body.z;
+                    float target =
+                        1.0f
+                        - mc::world::lightBrightness(lit->lightValue(
+                            mc::MathHelper::floorDouble(probeX),
+                            int(mc::MathHelper::floorDouble(probeY)),
+                            mc::MathHelper::floorDouble(probeZ)));
+                    target = target < 0.0f ? 0.0f : (target > 1.0f ? 1.0f : target);
+                    vignetteLevel = float(double(vignetteLevel)
+                                          + double(target - vignetteLevel) * 0.01);
+                }
+                renderer.setVignetteLevel(vignetteLevel);
+            } else {
+                renderer.setVignetteLevel(-1.0f);
+            }
+            // **The block over the view** while the eye is inside an opaque one
+            // -- looked up at the body's own cell, not the eye probe the test
+            // used, as the jar does, and nothing when that cell is air.
+            {
+                int insideTile = -1;
+                const mc::tick::TickWorld* solid = world.worldTick();
+                if (solid != nullptr && overlay.gamemode() != settings::Gamemode::Spectator
+                    && !thirdPerson && mc::entity::playerInsideOpaqueBlock(*solid, body)) {
+                    const mc::block::BlockId inside = solid->blockAt(
+                        mc::MathHelper::floorDouble(body.x),
+                        int(mc::MathHelper::floorDouble(body.posY)),
+                        mc::MathHelper::floorDouble(body.z));
+                    if (inside != mc::block::kAir) {
+                        insideTile = int(mc::block::def(inside).faces[2]);
+                    }
+                }
+                renderer.setInsideBlock(insideTile);
+            }
             // **The water over the view** while the head is under -- the same
             // question the fog asked this frame. Lit at `getEntityBrightness`'s
             // cell, two thirds of the way up the body, not the hand's.
@@ -4610,6 +4858,9 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // `SoundManager.setListener` does off the render view entity. Every
         // positional sound is attenuated against this; without it they would
         // all play at full volume from the origin.
+        // **And which way they face**, first: `setListener` is what forwards
+        // both to the backend, which pans every positional sound against it.
+        sound.setListenerYaw(camera.yaw * 180.0f / kPi);
         sound.setListener(camera.x, camera.y, camera.z);
 
         const u64 beforeTick = svcGetSystemTick();
@@ -4634,6 +4885,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // lasts its ten seconds of game time at any frame rate and waits out a
         // pause.
         chat->tick(ticksDue);
+        recordMessage.tick(ticksDue);
 
         // The particles are entities and run on the world's clock, not the
         // frame's -- so a console at 24 fps sees the same cloud a console at 60
@@ -4702,8 +4954,11 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                     // **Creative is not hunted.** Present all the same: the
                     // animals still despawn around this position and a cow
                     // still turns its head. See core/entity/mob.hpp.
+                    // Nor is Spectator: a free camera has no body to hunt, and
+                    // a mob that chased it would only stand there staring.
                     around.player.targetable =
-                        overlay.gamemode() != settings::Gamemode::Creative && vitals.alive();
+                        overlay.gamemode() != settings::Gamemode::Creative
+                        && overlay.gamemode() != settings::Gamemode::Spectator && vitals.alive();
                     // What a hit from this tick's mobs needs and the pools do
                     // not carry. See `PlayerHarm`.
                     harm.world = fxWorld;
@@ -4847,6 +5102,8 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                     hits.boats = boats.get();
                     hits.minecarts = minecarts.get();
                     hits.mobs = mobs.get();
+                    hits.tnt = primedTnt.get();
+                    hits.sand = fallingBlocks.get();
                     if (overlay.gamemode() != mc::settings::Gamemode::Spectator
                         && vitals.alive()) {
                         hits.playerPresent = true;
@@ -4863,6 +5120,17 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                         hits.hurtRemoteCtx = host;
                     }
                     arrows->tick(*fxWorld, hits);
+
+                    // **Thrown snowballs**, against the same targets and the
+                    // same ray. They hurt for nothing, but the player and the
+                    // guests are still things they land on (the thrower
+                    // included once five ticks old), so the boxes go in; a
+                    // guest's health is theirs and a blow of 0 needs no
+                    // `hurtRemote`.
+                    mc::entity::ArrowTargets snowHits = hits;
+                    snowHits.hurtRemote = nullptr;
+                    snowHits.hurtRemoteCtx = nullptr;
+                    snowballs->tick(*fxWorld, snowHits);
                 }
                 // Same tail, per item: a wooden plate is pressed by a dropped
                 // stack and a stone one is not. Particles are not entities in
@@ -4982,10 +5250,11 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             // calls back for the world, here the world owns it and calls back
             // for the menu. The bottom screen is the menu's while it is up, so
             // the HUD is not drawn over its console.
-            renderer.drawFrame(viewCameraOf(camera), &menu, &ctr::Menu::pauseOverlayEntry);
+            renderer.drawFrame(shownCamera(camera), &menu, &ctr::Menu::pauseOverlayEntry);
         } else {
-            renderer.drawFrame(viewCameraOf(camera));
+            renderer.drawFrame(shownCamera(camera));
 
+            overlay.setTickPartial(tickTimer.partialTicks());
             overlay.draw(renderer, world, camera, timing, dt * 1000.0f, timeOfDay, settings);
         }
 
@@ -5452,6 +5721,17 @@ int main()
     mc::ctr::bottom::initConsole();
 
     mc::io::setVolumeInfoQuery(&queryVolume);
+
+    // **What core leaves to each port**, set before anything draws or thinks:
+    // - A block icon's cube a shade wider than isometric, so at the 24-pixel
+    //   icons this screen draws its columns come out even, as the originals'
+    //   do at theirs. See `gui::setIconCubeHalfWidth`.
+    // - A ceiling on a mob's path search, at the arena it starts with. A
+    //   search that runs into it answers with the nearest point it reached;
+    //   measured in docs/mobs-a1.1.2.md, nobody sees the difference, and
+    //   without it a mob in a big cave allocates without limit on a 21 MiB heap.
+    mc::gui::setIconCubeHalfWidth(mc::gui::kIconCubeEvenColumns);
+    mc::entity::PathFinder::setNodeLimit(mc::entity::PathFinder::kInitialNodes);
 
     // **Before the first allocation that could fail**, which is to say before
     // anything at all. Running out of newlib heap ends this process with a

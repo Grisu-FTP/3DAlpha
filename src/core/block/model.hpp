@@ -67,8 +67,7 @@ int renderBoxes(BlockId id, u8 metadata, int connections, AABB* out, int max,
 //
 // It is a second entry point rather than "call the one above with metadata 0"
 // because a1.1.2 asks a different method there. `RenderBlocks.renderBlockAsItem`
-// calls the original's item-render bounds hook first, and for the button and
-// the
+// calls `Block.setBlockBoundsForItemRender` first, and for the button and the
 // two pressure plates that answers with a shape their world bounds never hold
 // at metadata 0 -- see `block::itemRenderBox`. Everything else, the fence's
 // connections included, is `renderBoxes` with no neighbours.

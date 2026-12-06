@@ -216,10 +216,9 @@ void FallingBlockSystem::tick(tick::TickWorld& world)
                 &e.fire, boundingBoxBurning(world, e.box), fireWetProbe(world, e.box));
             if (burn.fizz) {
                 // **The pitch comes off the world's generator**, because this
-                // pool has none of its own and `ff` draws nothing else. The
-                // jar's own draw is off `Entity`'s field, which is an *unseeded*
-                // an unseeded random generator and reproduces nothing in
-                // either build -- so
+                // pool has none of its own and `EntityFallingSand` draws nothing else. The
+                // jar's own draw is off `Entity.rand`, which is an *unseeded*
+                // `new Random()` and reproduces nothing in either build -- so
                 // one stream is as faithful as another here. See
                 // core/tick/fluid.cpp, which says the same about `BlockFluid`'s field.
                 world.playSoundAt(kFizzSound, e.x, e.y, e.z, 0.7f,

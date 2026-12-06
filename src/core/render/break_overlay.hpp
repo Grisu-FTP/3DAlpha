@@ -14,10 +14,12 @@
 // mid-grey texel alone and darkens where the crack is dark -- with the alpha test
 // off.
 //
-// **One deviation, and it is forced.** The original lifts the overlay off the
-// block with `glPolygonOffset(-3, -3)`. The PICA200 has no polygon offset, so
-// each box is grown by `kBreakOverlayExpand` instead -- the selection outline's
-// own 0.002, which is already what stops that pass z-fighting the same faces.
+// **The original lifts the overlay off the block with `glPolygonOffset(-3, -3)`.**
+// A target with polygon offset (the Switch's GL) passes `expand` = 0 and does
+// the same, so the crack lies exactly on the block's faces and its texels line
+// up with the block's. The PICA200 has none, so the default grows each box by
+// `kBreakOverlayExpand` instead -- the selection outline's own 0.002, which is
+// already what stops that pass z-fighting the same faces.
 //
 // Positions are block-local (the box's own 0..1, grown), in `DetailVertex`
 // units; the renderer translates them to the block. See core/render/outline.hpp
@@ -43,6 +45,6 @@ inline constexpr int kBreakOverlayMaxVertices = 9 * 6 * 4;
 // the vertices written -- a multiple of four, or 0 for a stage out of range or
 // a buffer too small.
 int buildBreakOverlay(block::BlockId id, u8 metadata, int stage, mesh::DetailVertex* out,
-                      int maxVertices);
+                      int maxVertices, double expand = kBreakOverlayExpand);
 
 }  // namespace mc::render

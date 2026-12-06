@@ -368,3 +368,44 @@ TEST(a_chest_carts_screen_closes_when_the_cart_is_gone)
     CHECK_EQ(carts.count(), 0);
     CHECK(!s.pull(nullptr));
 }
+
+// **Drag-placing**: a slot takes the carried stack when it is empty or holds
+// the same item with room, never the crafting result or a slot whose rule
+// refuses it; the drag moves items out of the cursor and back, and says how
+// many actually went.
+TEST(a_drag_moves_items_between_the_cursor_and_the_slots_it_crosses)
+{
+    Inventory inventory;
+    inventory.set(9, item::ItemId(Block::Cobblestone), 10);
+    inventory.set(11, item::ItemId(Block::Dirt), 3);
+
+    ContainerSession s;
+    s.openInventory();
+    CHECK(s.click(nullptr, inventory, backpack(s, 0), 0).changed);  // all ten up
+    CHECK_EQ(int(s.cursor().count), 10);
+
+    CHECK(s.takesOne(inventory, backpack(s, 1)));    // empty
+    CHECK(!s.takesOne(inventory, backpack(s, 2)));   // dirt
+    CHECK(!s.takesOne(inventory, 0));                // the crafting result
+    CHECK(!s.takesOne(inventory, 5));                // the helmet slot
+
+    const ItemStack proto = s.cursor();
+    CHECK_EQ(s.adjustDrag(nullptr, inventory, backpack(s, 1), proto, 5), 5);
+    CHECK_EQ(int(inventory.at(10).count), 5);
+    CHECK_EQ(int(s.cursor().count), 5);
+
+    // Back from the slot onto the cursor.
+    CHECK_EQ(s.adjustDrag(nullptr, inventory, backpack(s, 1), proto, -2), -2);
+    CHECK_EQ(int(inventory.at(10).count), 3);
+    CHECK_EQ(int(s.cursor().count), 7);
+
+    // No more than the cursor holds, and nothing into the dirt.
+    CHECK_EQ(s.adjustDrag(nullptr, inventory, backpack(s, 3), proto, 20), 7);
+    CHECK(s.cursor().empty());
+    CHECK_EQ(s.adjustDrag(nullptr, inventory, backpack(s, 2), proto, 1), 0);
+
+    // An empty cursor still accepts the drag's own item back.
+    CHECK(s.accepts(inventory, backpack(s, 4), proto));
+    CHECK_EQ(s.adjustDrag(nullptr, inventory, backpack(s, 3), proto, -4), -4);
+    CHECK_EQ(int(s.cursor().count), 4);
+}

@@ -95,7 +95,7 @@ bool harvestBlock(BreakContext& ctx, i32 x, int y, i32 z)
     // broke on this block has already gone, so the block drops nothing -- the
     // original's order, and a real cost of running a tool to its last use.
     if (removed && canHarvest(ctx.inventory.selectedItem(), self)) {
-        tick::dropBlockAsItem(ctx.world, x, y, z, self, metadata);
+        tick::harvestBlockDrop(ctx.world, x, y, z, self, metadata);
     }
     return removed;
 }
@@ -109,7 +109,7 @@ bool harvestBlockFor(tick::TickWorld& world, i32 x, int y, i32 z, ItemId held,
     const u8 metadata = world.dataAt(x, y, z);
     const bool removed = destroyBlock(world, x, y, z, effects);
     if (removed && canHarvest(held, self)) {
-        tick::dropBlockAsItem(world, x, y, z, self, metadata);
+        tick::harvestBlockDrop(world, x, y, z, self, metadata);
     }
     return removed;
 }

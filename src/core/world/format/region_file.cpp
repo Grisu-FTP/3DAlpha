@@ -111,17 +111,20 @@ bool RegionFile::open(io::FileSystem& fs, const char* path, i32 regionX, i32 reg
 
     const bool existed = fs.exists(path);
     if (!existed && !create) {
+        lastFailure_ = 11;
         return false;
     }
 
     file_ = fs.openRandomAccess(path, create);
     if (file_ == nullptr) {
+        lastFailure_ = 12;
         return false;
     }
 
     u64 fileBytes = 0;
     if (!file_->size(&fileBytes)) {
         file_.reset();
+        lastFailure_ = 13;
         return false;
     }
 
@@ -134,6 +137,7 @@ bool RegionFile::open(io::FileSystem& fs, const char* path, i32 regionX, i32 reg
         rebuildUsedFromDirectory();
         if (!writeDirectory(0) || !writeHeader()) {
             file_.reset();
+            lastFailure_ = 14;
             return false;
         }
         committed_ = dir_;
@@ -150,6 +154,7 @@ bool RegionFile::open(io::FileSystem& fs, const char* path, i32 regionX, i32 reg
     const bool okB = readHeader(1, &genB, &slotB, &countB);
     if (!okA && !okB) {
         file_.reset();
+        lastFailure_ = 15;
         return false;
     }
 
@@ -159,6 +164,7 @@ bool RegionFile::open(io::FileSystem& fs, const char* path, i32 regionX, i32 reg
     sectorCount_ = useA ? countA : countB;
     if (dirSlot_ > 1) {
         file_.reset();
+        lastFailure_ = 16;
         return false;
     }
     if (sectorCount_ < kFirstDataSector) {
@@ -167,6 +173,7 @@ bool RegionFile::open(io::FileSystem& fs, const char* path, i32 regionX, i32 reg
 
     if (!readDirectory(dirSlot_)) {
         file_.reset();
+        lastFailure_ = 17;
         return false;
     }
     committed_ = dir_;
@@ -501,15 +508,18 @@ bool RegionFile::readMany(const i32* chunkXs, const i32* chunkZs, usize count,
 bool RegionFile::write(i32 chunkX, i32 chunkZ, ConstByteSpan payload)
 {
     if (!isOpen() || payload.empty()) {
+        lastFailure_ = 21;
         return false;
     }
     const u32 sectors = u32((payload.size() + kSectorBytes - 1) / kSectorBytes);
     if (sectors > 0xFFFFu) {
+        lastFailure_ = 22;
         return false;  // more than a u16 of sectors is not a chunk
     }
 
     u32 offset = 0;
     if (!allocate(sectors, &offset)) {
+        lastFailure_ = 23;
         return false;
     }
 
@@ -518,6 +528,7 @@ bool RegionFile::write(i32 chunkX, i32 chunkZ, ConstByteSpan payload)
     // what makes that safe -- nothing durable is pointing here yet.
     if (!file_->writeAt(u64(offset) * kSectorBytes, payload)) {
         markUsed(offset, sectors, false);
+        lastFailure_ = 24;
         return false;
     }
     // The tail of the last sector is whatever was there before. byteLength is
@@ -537,7 +548,10 @@ bool RegionFile::write(i32 chunkX, i32 chunkZ, ConstByteSpan payload)
     staged_ = true;
     ++stagedChunks_;
     if (stagedChunks_ >= kAutoCommitChunks) {
-        return commit();
+        if (!commit()) {
+            lastFailure_ = 25;
+            return false;
+        }
     }
     return true;
 }
@@ -569,10 +583,12 @@ bool RegionFile::commit()
     // Payloads are already written and flushed by write(). What is ordered
     // here is the directory before the header that points at it.
     if (!file_->flush()) {
+        lastFailure_ = 31;
         return false;
     }
     const u32 target = 1 - dirSlot_;
     if (!writeDirectory(target)) {
+        lastFailure_ = 32;
         return false;
     }
 
@@ -584,6 +600,7 @@ bool RegionFile::commit()
     if (!writeHeader()) {
         generation_ = previousGeneration;
         dirSlot_ = previousSlot;
+        lastFailure_ = 33;
         return false;
     }
 

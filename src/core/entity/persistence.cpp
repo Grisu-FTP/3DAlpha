@@ -1,18 +1,23 @@
 // Serialises the bounded pool snapshot as explicit NBT fields, never native
 // struct bytes. This keeps saves independent of host/3DS padding and endian.
 #include "core/entity/persistence.hpp"
+#include "core/entity/chunk_entities.hpp"
 #include "core/item/registry.hpp"
 #include <cmath>
+#include <vector>
 
 namespace mc::entity {
 namespace {
 // One live pool into one snapshot list, sized once up front so a large pool
-// is one allocation rather than a doubling series.
-template <class T, class Pool> bool copyOut(const Pool& live, SavedPool<T>* saved)
+// is one allocation rather than a doubling series. `keep` says which entries.
+template <class T, class Pool, class Keep>
+bool copyOut(const Pool& live, SavedPool<T>* saved, Keep keep)
 {
-    if (!saved->reserve(live.size())) return false;
+    int n = 0;
+    for (int i = 0; i < live.size(); ++i) n += keep(i) ? 1 : 0;
+    if (!saved->reserve(n)) return false;
     for (int i = 0; i < live.size(); ++i) {
-        if (!saved->push(live[i])) return false;
+        if (keep(i) && !saved->push(live[i])) return false;
     }
     return true;
 }
@@ -28,34 +33,95 @@ template <class T, class Pool> void copyIn(const SavedPool<T>& saved, Pool* live
     }
 }
 }  // namespace
-bool PersistentEntities::capture(const EntityPools& pools)
+bool PersistentEntities::capture(const EntityPools& pools, ColumnFilter filter, void* ctx)
 {
+    // **Which column an entity stands in decides where it is saved**, when the
+    // caller says so: the streamer writes the ones in resident columns into
+    // those columns' `Entities` (core/entity/chunk_entities) and passes the
+    // rest -- standing where no column is loaded -- to this. One the position
+    // of which is not a number is kept here, since no column would take it.
+    auto inScope = [&](ChunkEntityKind kind, int i) {
+        if (filter == nullptr) return true;
+        i32 cx = 0;
+        i32 cz = 0;
+        return !ChunkEntities::columnOf(pools, kind, i, &cx, &cz) || filter(ctx, cx, cz);
+    };
     bool ok = true;
-    if (pools.paintings) ok = ok && copyOut(pools.paintings->paintings_, &paintings);
-    if (pools.arrows) ok = ok && copyOut(pools.arrows->arrows_, &arrows);
-    if (pools.boats) ok = ok && copyOut(pools.boats->boats_, &boats);
-    if (pools.minecarts) ok = ok && copyOut(pools.minecarts->carts_, &minecarts);
+    if (pools.paintings) {
+        ok = ok && copyOut(pools.paintings->paintings_, &paintings,
+                           [&](int i) { return inScope(ChunkEntityKind::Painting, i); });
+    }
+    if (pools.arrows) {
+        ok = ok && copyOut(pools.arrows->arrows_, &arrows,
+                           [&](int i) { return inScope(ChunkEntityKind::Arrow, i); });
+    }
+    if (pools.snowballs) {
+        // A guest's copies of the host's snowballs are the host's to save.
+        const auto& live = pools.snowballs->snowballs_;
+        ok = ok && copyOut(live, &snowballs, [&](int i) {
+                 return !live[i].remote && inScope(ChunkEntityKind::Snowball, i);
+             });
+    }
+    if (pools.boats) {
+        ok = ok && copyOut(pools.boats->boats_, &boats,
+                           [&](int i) { return inScope(ChunkEntityKind::Boat, i); });
+    }
+    if (pools.minecarts) {
+        ok = ok && copyOut(pools.minecarts->carts_, &minecarts,
+                           [&](int i) { return inScope(ChunkEntityKind::Minecart, i); });
+    }
     if (pools.items) {
         // A stack already flying to a collector is in an inventory by now.
         const auto& live = pools.items->items_;
-        int flying = 0;
-        for (int i = 0; i < live.size(); ++i) flying += live[i].collecting() ? 1 : 0;
-        ok = ok && items.reserve(live.size() - flying);
+        ok = ok && copyOut(live, &items, [&](int i) {
+                 return !live[i].collecting() && inScope(ChunkEntityKind::Item, i);
+             });
+    }
+    if (pools.fallingBlocks) {
+        ok = ok && copyOut(pools.fallingBlocks->items_, &fallingBlocks,
+                           [&](int i) { return inScope(ChunkEntityKind::FallingBlock, i); });
+    }
+    if (pools.primedTnt) {
+        ok = ok && copyOut(pools.primedTnt->items_, &primedTnt,
+                           [&](int i) { return inScope(ChunkEntityKind::PrimedTnt, i); });
+    }
+    if (pools.mobs) {
+        // **`Riding` is a pool index**, so a capture that leaves some animals
+        // out renumbers the rest and has to say so: a jockey whose spider was
+        // left out arrives on foot.
+        const auto& live = pools.mobs->mobs_;
+        std::vector<int> renumber(usize(live.size()), -1);
+        int next = 0;
         for (int i = 0; i < live.size(); ++i) {
-            if (!live[i].collecting()) ok = ok && items.push(live[i]);
+            if (inScope(ChunkEntityKind::Mob, i)) renumber[usize(i)] = next++;
+        }
+        ok = ok && copyOut(live, &mobs, [&](int i) { return renumber[usize(i)] >= 0; });
+        for (int i = 0; ok && i < mobs.count(); ++i) {
+            const int mount = mobs[i].mountIndex;
+            mobs[i].mountIndex =
+                mount >= 0 && mount < live.size() ? i16(renumber[usize(mount)]) : i16(-1);
         }
     }
-    if (pools.fallingBlocks) ok = ok && copyOut(pools.fallingBlocks->items_, &fallingBlocks);
-    if (pools.primedTnt) ok = ok && copyOut(pools.primedTnt->items_, &primedTnt);
-    if (pools.mobs) ok = ok && copyOut(pools.mobs->mobs_, &mobs);
     // **The chest carts' contents, which are not in the carts.** One entry per
     // store the pool holds, keyed by the cart's id; an empty store is written
-    // anyway, because "this cart has a chest" is itself worth keeping.
+    // anyway, because "this cart has a chest" is itself worth keeping. Only the
+    // carts this capture took.
     if (pools.minecarts) {
+        auto taken = [&](u32 cart) {
+            for (int i = 0; i < minecarts.count(); ++i) {
+                if (minecarts[i].id == cart) return true;
+            }
+            return false;
+        };
+        int rows = 0;
+        for (const MinecartSystem::CartChest& chest : pools.minecarts->chests_) {
+            rows += taken(chest.cart) ? 1 : 0;
+        }
         // Sized once, exactly as `copyOut` sizes the pools above; a snapshot is
         // filled once and never refilled.
-        ok = ok && minecartChests.reserve(int(pools.minecarts->chests_.size()));
+        ok = ok && minecartChests.reserve(rows);
         for (const MinecartSystem::CartChest& chest : pools.minecarts->chests_) {
+            if (!taken(chest.cart)) continue;
             SavedCartChest row;
             row.cart = chest.cart;
             for (int slot = 0; slot < kMinecartChestSlots; ++slot) {
@@ -78,6 +144,10 @@ void PersistentEntities::restore(const EntityPools& pools) const
     if (pools.arrows) {
         pools.arrows->clear();
         copyIn(arrows, &pools.arrows->arrows_, &pools.arrows->refused_);
+    }
+    if (pools.snowballs) {
+        pools.snowballs->clear();
+        copyIn(snowballs, &pools.snowballs->snowballs_, &pools.snowballs->refused_);
     }
     if (pools.boats) {
         pools.boats->clear();
@@ -293,6 +363,49 @@ bool read(nbt::Reader& r, Arrow* out, bool* keep)
     e.prevYaw = e.yaw;
     e.prevPitch = e.pitch;
     if (e.ticksInGround < 0 || e.ticksInGround > 1200 || e.ticksInAir < 0 || e.ticksInAir > 1000000 || e.shake < 0 || e.shake > 1000) { *keep = false; return true; }
+    e.alive = true;
+    e.light = 0xf0;
+    *out = e;
+    return true;
+}
+void write(nbt::Writer& w, const Snowball& e)
+{
+    w.writeDouble("x", e.x);
+    w.writeDouble("y", e.y);
+    w.writeDouble("z", e.z);
+    w.writeDouble("motionX", e.motionX);
+    w.writeDouble("motionY", e.motionY);
+    w.writeDouble("motionZ", e.motionZ);
+    w.writeInt("ticksInAir", e.ticksInAir);
+}
+bool read(nbt::Reader& r, Snowball* out, bool* keep)
+{
+    Snowball e;
+    TagType type;
+    std::string_view name;
+    auto finite = [](double v) { return std::isfinite(v) && std::abs(v) <= 32000000; };
+    while (r.nextField(&type, &name)) {
+        double* target = nullptr;
+        if (name == "x") target = &e.x;
+        else if (name == "y") target = &e.y;
+        else if (name == "z") target = &e.z;
+        else if (name == "motionX") target = &e.motionX;
+        else if (name == "motionY") target = &e.motionY;
+        else if (name == "motionZ") target = &e.motionZ;
+        if (target != nullptr) {
+            if (!nbt::expectType(r, type, TagType::Double)) return false;
+            *target = r.doubleValue();
+            if (!finite(*target)) *keep = false;
+        } else if (name == "ticksInAir") {
+            if (!nbt::expectType(r, type, TagType::Int)) return false;
+            e.ticksInAir = r.intValue();
+        } else if (!r.skipValue(type)) return false;
+    }
+    if (!r.ok()) return false;
+    if (!*keep) return true;
+    if (e.ticksInAir < 0 || e.ticksInAir > 1000000) { *keep = false; return true; }
+    e.setPosition(e.x, e.y, e.z);
+    e.prevX = e.x; e.prevY = e.y; e.prevZ = e.z;
     e.alive = true;
     e.light = 0xf0;
     *out = e;
@@ -743,7 +856,7 @@ void write(nbt::Writer& w, const Mob& e)
     // **The monsters' five.** `Size` is spelled the way a method of another original class spells it
     // -- and stored **one less**, because the jar writes `size - 1` and reads
     // `+ 1`. `Fuse` and `Ignited` are `dd`'s two; `Target` is whether this was
-    // chasing the player, which a1.1.2 does not save at all (a reloaded monster
+    // chasing the player (a mob target is not saved: handles are reissued on load), which a1.1.2 does not save at all (a reloaded monster
     // re-acquires within a tick) and which is kept here because the port's
     // reload is a session restore rather than a world load. `Riding` is the
     // spider jockey's index, and it survives because the pool is written and
@@ -751,7 +864,7 @@ void write(nbt::Writer& w, const Mob& e)
     w.writeByte("Size", static_cast<i8>(int(e.slimeSize) - 1));
     w.writeShort("Fuse", e.fuse);
     w.writeByte("Ignited", static_cast<i8>(e.creeperState));
-    w.writeByte("Target", static_cast<i8>(e.targetingPlayer ? 1 : 0));
+    w.writeByte("Target", static_cast<i8>(e.targetsPlayer() ? 1 : 0));
     w.writeShort("HopDelay", e.hopDelay);
     w.writeShort("Riding", e.mountIndex);
 }
@@ -827,7 +940,7 @@ bool read(nbt::Reader& r, Mob* out, bool* keep)
             e.creeperState = static_cast<i8>(r.byteValue());
         } else if (name == "Target") {
             if (!nbt::expectType(r, tag, TagType::Byte)) return false;
-            e.targetingPlayer = r.byteValue() != 0;
+            e.target = r.byteValue() != 0 ? kTargetPlayer : 0;
         } else if (name == "HopDelay") {
             if (!nbt::expectType(r, tag, TagType::Short)) return false;
             e.hopDelay = static_cast<i16>(r.shortValue());
@@ -862,7 +975,7 @@ bool read(nbt::Reader& r, Mob* out, bool* keep)
     e.prevFuse = e.fuse;
     if (e.creeperState < -1 || e.creeperState > 2) e.creeperState = -1;
     if (e.hopDelay < 0) e.hopDelay = 0;
-    if (!mobDef(e.type).hostile) e.targetingPlayer = false;
+    if (!mobDef(e.type).hostile) e.target = 0;
     e.body.setSize(width, height, 0.0f);
     e.body.setFeet(e.body.x, e.body.y, e.body.z);
     e.prevYaw = e.yaw;
@@ -1003,6 +1116,8 @@ void writePersistentEntities(nbt::Writer& w, const PersistentEntities& state)
     w.writeInt("Version", 1);
     writePool(w, "paintings", state.paintings);
     writePool(w, "arrows", state.arrows);
+    // Added without a version bump, as the lists below are.
+    writePool(w, "snowballs", state.snowballs);
     writePool(w, "boats", state.boats);
     writePool(w, "minecarts", state.minecarts);
     writePool(w, "items", state.items);
@@ -1034,6 +1149,8 @@ bool readPersistentEntities(nbt::Reader& r, PersistentEntities* out)
             if (!readPool(r, type, &out->paintings)) return false;
         } else if (name == "arrows") {
             if (!readPool(r, type, &out->arrows)) return false;
+        } else if (name == "snowballs") {
+            if (!readPool(r, type, &out->snowballs)) return false;
         } else if (name == "boats") {
             if (!readPool(r, type, &out->boats)) return false;
         } else if (name == "minecarts") {

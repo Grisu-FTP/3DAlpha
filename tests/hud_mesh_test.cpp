@@ -218,3 +218,62 @@ TEST(the_icon_stand_in_paints_every_cell_the_overlay_cuts)
     // And nothing outside them: the corner of the sheet is clear.
     CHECK_EQ(int(sheet[(usize(200) * texture::kIconSheetEdge + 200) * 4 + 3]), 0);
 }
+
+// The Wii U's TV has its hotbar back at the bottom of the same screen, so the
+// rows go where `GuiIngame`'s method puts them: hearts from `w / 2 - 91` and armour
+// ending at `w / 2 + 91`, both `h - 32`, bubbles one row above at `h - 41`,
+// one texel to one scaled-GUI pixel. 480 x 270 is a 1080p TV at GUI scale 4.
+TEST(the_original_placement_hangs_the_rows_over_the_hotbar)
+{
+    HudInput in;
+    in.originalPlacement = true;
+    in.screenWidth = 480;
+    in.screenHeight = 270;
+    in.armour = 20;
+    in.eyeInWater = true;
+    const Built b = build(in);
+
+    const int px = render::kHudUnitsPerPixel;
+    const int cell = texture::kIconCellSize * px;
+    // Armour first: the k = 0 piece ends at centre + 91.
+    CHECK_EQ(int(b.v[0].x), (240 + 91) * px - cell);
+    CHECK_EQ(int(b.v[0].y), (270 - 32) * px);
+    // Then the first heart container, at centre - 91.
+    CHECK_EQ(int(b.v[4].x), (240 - 91) * px);
+    CHECK_EQ(int(b.v[4].y), (270 - 32) * px);
+    // One texel is one pixel.
+    CHECK_EQ(int(b.v[5].x) - int(b.v[4].x), cell);
+
+    // Every bubble is in the row above the hearts, starting over the first.
+    int bubbles = 0;
+    int firstBubbleX = 1 << 30;
+    for (int q = 0; q + 3 < b.count; q += 4) {
+        if (texel(b.v[q].u) != texture::kIconBubble.u
+            || texel(b.v[q].v) != texture::kIconBubble.v) {
+            continue;
+        }
+        ++bubbles;
+        CHECK_EQ(int(b.v[q].y), (270 - 32 - 9) * px);
+        firstBubbleX = int(b.v[q].x) < firstBubbleX ? int(b.v[q].x) : firstBubbleX;
+    }
+    CHECK_EQ(bubbles, 10);
+    CHECK_EQ(firstBubbleX, (240 - 91) * px);
+}
+
+// The shake is one texel whichever placement draws it.
+TEST(the_original_placement_shakes_by_one_pixel)
+{
+    HudInput in;
+    in.originalPlacement = true;
+    in.screenWidth = 480;
+    in.screenHeight = 270;
+    in.health = 4;
+    for (u32 tick = 0; tick < 40; ++tick) {
+        in.updateCounter = tick;
+        const Built b = build(in);
+        for (int q = 0; q + 3 < b.count; q += 4) {
+            const int dy = int(b.v[q].y) - (270 - 32) * render::kHudUnitsPerPixel;
+            CHECK(dy == 0 || dy == render::kHudUnitsPerPixel);
+        }
+    }
+}

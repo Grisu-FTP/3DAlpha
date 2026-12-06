@@ -12,8 +12,7 @@
 // you cannot see it is worse than a wrong-looking door.
 //
 // **Where each shape comes from.** `RenderBlocks` dispatches on
-// the block's render-type method in `RenderBlocks`'s method, and that method's if-chain
-// is the
+// `Block.getRenderType()` in `RenderBlocks.renderBlockByRenderType`, and that method's if-chain is the
 // map from a render type to the method that draws it:
 //
 //     0 -> k standard   1 -> h cross    2 -> b torch    3 -> d fire

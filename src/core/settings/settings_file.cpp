@@ -72,6 +72,92 @@ bool loadSettings(io::FileSystem& fs, const char* path, GameSettings* out)
             }
             continue;
         }
+        if (key == "swap_sticks") {
+            int on = 0;
+            if (parseInt(value, &on)) {
+                out->swapSticks = on != 0;
+            }
+            continue;
+        }
+        if (key == "swap_screens") {
+            int on = 0;
+            if (parseInt(value, &on)) {
+                out->swapScreens = on != 0;
+            }
+            continue;
+        }
+        if (key == "tv_border") {
+            int percent = 0;
+            if (parseInt(value, &percent)) {
+                out->tvBorder = percent < 0 ? 0
+                                            : (percent > kMaxTvBorder ? kMaxTvBorder : percent);
+            }
+            continue;
+        }
+        if (key == "gui_scale") {
+            int percent = 0;
+            if (parseInt(value, &percent)) {
+                out->guiScale = percent < kMinGuiScale ? kMinGuiScale
+                                                       : (percent > kMaxGuiScale ? kMaxGuiScale
+                                                                                 : percent);
+            }
+            continue;
+        }
+        if (key == "tv_render_height") {
+            int lines = 0;
+            if (parseInt(value, &lines)) {
+                out->tvRenderHeight = isTvRenderHeight(lines) ? lines : 0;
+            }
+            continue;
+        }
+        if (key == "handheld_render_height") {
+            int lines = 0;
+            if (parseInt(value, &lines)) {
+                out->handheldRenderHeight = isHandheldRenderHeight(lines) ? lines : 0;
+            }
+            continue;
+        }
+        if (key == "fps_limit" || key == "tv_fps_limit" || key == "handheld_fps_limit") {
+            int fps = 0;
+            if (parseInt(value, &fps)) {
+                const int limit = isFpsLimit(fps) ? fps : 0;
+                // The one key from before the split fills both; the split keys then
+                // overwrite whichever they name.
+                if (key != "handheld_fps_limit") {
+                    out->tvFpsLimit = limit;
+                }
+                if (key != "tv_fps_limit") {
+                    out->handheldFpsLimit = limit;
+                }
+            }
+            continue;
+        }
+        if (key == "view_bobbing" || key == "entity_shadows" || key == "clouds"
+            || key == "vignette") {
+            int on = 0;
+            if (parseInt(value, &on)) {
+                bool& flag = key == "view_bobbing"     ? out->viewBobbing
+                             : key == "entity_shadows" ? out->entityShadows
+                                                       : key == "clouds"         ? out->clouds
+                                                       : out->vignette;
+                flag = on != 0;
+            }
+            continue;
+        }
+        if (key == "show_version") {
+            int on = 0;
+            if (parseInt(value, &on)) {
+                out->showVersion = on != 0;
+            }
+            continue;
+        }
+        if (key == "invert_look") {
+            int on = 0;
+            if (parseInt(value, &on)) {
+                out->invertLook = on != 0;
+            }
+            continue;
+        }
         if (key == "look_sensitivity") {
             int percent = 0;
             if (parseInt(value, &percent)) {
@@ -155,6 +241,34 @@ bool saveSettings(io::FileSystem& fs, const char* path, const GameSettings& sett
     text += line;
 
     std::snprintf(line, sizeof(line), "look_sensitivity=%d\n", settings.lookSensitivity);
+    text += line;
+    std::snprintf(line, sizeof(line), "invert_look=%d\n", settings.invertLook ? 1 : 0);
+    text += line;
+    std::snprintf(line, sizeof(line), "swap_sticks=%d\n", settings.swapSticks ? 1 : 0);
+    text += line;
+    std::snprintf(line, sizeof(line), "swap_screens=%d\n", settings.swapScreens ? 1 : 0);
+    text += line;
+    std::snprintf(line, sizeof(line), "tv_border=%d\n", settings.tvBorder);
+    text += line;
+    std::snprintf(line, sizeof(line), "gui_scale=%d\n", settings.guiScale);
+    text += line;
+    std::snprintf(line, sizeof(line), "tv_render_height=%d\n", settings.tvRenderHeight);
+    text += line;
+    std::snprintf(line, sizeof(line), "handheld_render_height=%d\n", settings.handheldRenderHeight);
+    text += line;
+    std::snprintf(line, sizeof(line), "tv_fps_limit=%d\n", settings.tvFpsLimit);
+    text += line;
+    std::snprintf(line, sizeof(line), "handheld_fps_limit=%d\n", settings.handheldFpsLimit);
+    text += line;
+    std::snprintf(line, sizeof(line), "show_version=%d\n", settings.showVersion ? 1 : 0);
+    text += line;
+    std::snprintf(line, sizeof(line), "view_bobbing=%d\n", settings.viewBobbing ? 1 : 0);
+    text += line;
+    std::snprintf(line, sizeof(line), "entity_shadows=%d\n", settings.entityShadows ? 1 : 0);
+    text += line;
+    std::snprintf(line, sizeof(line), "clouds=%d\n", settings.clouds ? 1 : 0);
+    text += line;
+    std::snprintf(line, sizeof(line), "vignette=%d\n", settings.vignette ? 1 : 0);
     text += line;
 
     text += "controls=";

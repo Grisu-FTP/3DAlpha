@@ -58,12 +58,13 @@ void playerColour(i32 entityId, u8* red, u8* green, u8* blue)
     //
     // **The first four are the ones that matter** -- a session is a host and
     // three guests -- so those four are chosen to be told apart from each
-    // other *and* to be read against grass, stone and sand. Nothing dark and
-    // nothing that sinks into the ground it is drawn over: the green that was
-    // here first vanished on a hillside.
+    // other *and* to be read against grass, stone, sand and the daytime sky.
+    // Nothing dark and nothing that sinks into what it is drawn over: the green
+    // that was here first vanished on a hillside, and the light blue after it
+    // vanished against the sky.
     static const Rgb kTable[kMaxPlayerEntityIds] = {
         {255, 255, 255},  // the host: plain white, as a single-player nametag is
-        {110, 200, 255},  // sky
+        {255, 90, 230},   // magenta
         {255, 170, 60},   // amber
         {255, 110, 110},  // coral
         {130, 235, 180},  // mint
@@ -241,10 +242,14 @@ void RemoteEntities::moveTo(i32 id, double x, double y, double z, bool hasLook, 
         return;
     }
 
+    if (snowballs_ != nullptr && !relative && snowballs_->placeRemote(id, x, y, z)) {
+        return;
+    }
+
     if (items_ != nullptr) {
         if (entity::ItemEntity* item = items_->findById(id)) {
-            // An item runs its own fall here, as `EntityItem` on a client does,
-            // so it is corrected rather than walked -- see `placeById`. A
+            // An item is not smoothed: it is small, it is usually already
+            // still, and `EntityItem` on a client has no interpolation of its
             // relative move is against the server's position, not the local one.
             const double nx = relative ? item->serverX + x : x;
             const double ny = relative ? item->serverY + y : y;
@@ -337,6 +342,8 @@ bool RemoteEntities::spawnVehicle(const Packet& packet, tick::TickWorld* world)
     case kObjectArrow:
         // The heading follows in a teleport, as the host sends it.
         return arrows_ != nullptr && arrows_->spawnRemote(*world, id, x, y, z);
+    case kObjectSnowball:
+        return snowballs_ != nullptr && snowballs_->spawnRemote(*world, id, x, y, z);
     default:
         return false;
     }
@@ -481,6 +488,43 @@ bool RemoteEntities::hitFrom(i32 attackerId, IncomingHit* out)
         out->present = out->mobDamage > 0;
         return out->present;
     }
+    return false;
+}
+
+bool RemoteEntities::shotFrom(i32 shooterId, IncomingHit* out)
+{
+    *out = IncomingHit{};
+    out->arrow = true;
+    out->shot = true;
+    if (shooterId == 0) {
+        out->present = true;
+        out->noAttacker = true;
+        return true;
+    }
+    if (shooterId == self_) {
+        // Their own arrow, come back down on them: pushed from where they stand.
+        out->present = true;
+        out->fromX = localFeet_[0];
+        out->fromZ = localFeet_[2];
+        return true;
+    }
+    for (int i = 0; i < playerCount_; ++i) {
+        if (players_[i].id == shooterId) {
+            out->present = true;
+            out->fromX = players_[i].x;
+            out->fromZ = players_[i].z;
+            return true;
+        }
+    }
+    const entity::Mob* mob = mobs_ != nullptr ? mobs_->findById(shooterId) : nullptr;
+    if (mob != nullptr) {
+        out->present = true;
+        out->monster = true;
+        out->fromX = mob->body.x;
+        out->fromZ = mob->body.z;
+        return true;
+    }
+    *out = IncomingHit{};
     return false;
 }
 
@@ -644,6 +688,9 @@ bool RemoteEntities::apply(const Packet& packet, tick::TickWorld* world)
         if (arrows_ != nullptr) {
             arrows_->removeById(i32(packet.integer(0)));
         }
+        if (snowballs_ != nullptr) {
+            snowballs_->removeById(i32(packet.integer(0)));
+        }
         removePlayer(i32(packet.integer(0)));
         return true;
 
@@ -692,6 +739,9 @@ bool RemoteEntities::apply(const Packet& packet, tick::TickWorld* world)
         if (arrows_ != nullptr) {
             arrows_->removeById(i32(packet.integer(0)));
         }
+        if (snowballs_ != nullptr) {
+            snowballs_->removeById(i32(packet.integer(0)));
+        }
         // **Lit TNT leaves the host's pool one way only**, so its Destroy
         // Entity is the bang. See `PrimedTntSystem::takeRemote`.
         if (tnt_ != nullptr) {
@@ -724,6 +774,13 @@ bool RemoteEntities::apply(const Packet& packet, tick::TickWorld* world)
         if (RemotePlayer* player = findPlayer(i32(packet.integer(0)))) {
             if (int(packet.integer(1)) == entity::kStatusHurt) {
                 player->hurtTime = kHurtTicks;
+                // `handleHealthUpdate(2)` plays the hurt noise too (`EntityPlayer`
+                // answers both), so a struck player is audible to everyone.
+                if (world != nullptr && !player->dead) {
+                    const float pitch = (rand_.nextFloat() - rand_.nextFloat()) * 0.2f + 1.0f;
+                    world->playSoundAt("random.hurt", player->x, player->y, player->z, 1.0f,
+                                       pitch);
+                }
             }
             if (int(packet.integer(1)) == entity::kStatusDead && !player->dead) {
                 player->dead = true;
@@ -1151,8 +1208,7 @@ void RemotePlayer::turnBody(double movedX, double movedZ)
 {
     // `EntityLiving`'s field's heading block, as `MobSystem::headingAndLight` runs it for an
     // animal, plus the line only a player reaches: a swinging arm squares the
-    // body up to the look (taking the rotation yaw as the body angle while a
-    // swing is in progress).
+    // body up to the look (`if (swingProgress > 0) f1 = rotationYaw`).
     const auto wrap = [](float degrees) {
         while (degrees < -180.0f) degrees += 360.0f;
         while (degrees >= 180.0f) degrees -= 360.0f;

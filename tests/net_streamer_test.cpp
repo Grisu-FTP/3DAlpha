@@ -117,6 +117,45 @@ TEST(a_multiplayer_world_draws_what_the_server_sent_and_nothing_else)
     CHECK_EQ(f.streamer.pendingEdits(), 0);
 }
 
+TEST(a_multiplayer_world_reports_the_largest_complete_ring_of_columns)
+{
+    constexpr int kDistance = 4;
+    Fixture f(kDistance);
+    CHECK(f.streamer.openRemote(kDistance));
+
+    f.settle(0, 0);
+    CHECK_EQ(f.streamer.completeRadius(kDistance), -1);
+
+    // Nearest first, the way the host sends: the centre, then ring 1 one column
+    // short, then the last column of it.
+    f.streamer.supplyColumn(flatColumn(0, 0));
+    f.settle(0, 0);
+    CHECK_EQ(f.streamer.completeRadius(kDistance), 0);
+
+    for (i32 cz = -1; cz <= 1; ++cz) {
+        for (i32 cx = -1; cx <= 1; ++cx) {
+            if (cx != 1 || cz != 1) {
+                f.streamer.supplyColumn(flatColumn(cx, cz));
+            }
+        }
+    }
+    f.settle(0, 0);
+    CHECK_EQ(f.streamer.completeRadius(kDistance), 0);
+    f.streamer.supplyColumn(flatColumn(1, 1));
+    f.settle(0, 0);
+    CHECK_EQ(f.streamer.completeRadius(kDistance), 1);
+
+    // The limit caps it even when more has arrived.
+    for (i32 cz = -4; cz <= 4; ++cz) {
+        for (i32 cx = -4; cx <= 4; ++cx) {
+            f.streamer.supplyColumn(flatColumn(cx, cz));
+        }
+    }
+    f.settle(0, 0);
+    CHECK_EQ(f.streamer.completeRadius(2), 2);
+    CHECK_EQ(f.streamer.completeRadius(kDistance), kDistance);
+}
+
 TEST(a_multiplayer_edit_is_put_back_after_eighty_ticks_unless_the_server_confirms_it)
 {
     constexpr int kDistance = 3;

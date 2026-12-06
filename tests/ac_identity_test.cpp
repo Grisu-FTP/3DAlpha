@@ -96,6 +96,97 @@ TEST(a_friend_code_is_the_one_the_server_would_have_built)
     }
 }
 
+// **The Wii U's namespace, against AlphaComputer's own rule for it**:
+// `canonical_principal_id` in that server's `src/identity/platform_id.rs` takes
+// at most ten decimal digits and canonicalises to exactly ten, zero-padded.
+//
+// The case that matters is the last one. A 3DS and a Wii U on one NNID report
+// the *same* principal ID, and if this wrapped it in a friend code the way
+// `identityFor` does, both consoles would send one identity string -- and the
+// second to log in would be refused for offering a different key for a row
+// already staked. The namespaces have to differ, and so does the shape.
+TEST(wiiu_identity_is_the_bare_principal_id)
+{
+    CHECK_EQ(wiiUIdentityFor(1), std::string("wiiu:0000000001"));
+    CHECK_EQ(wiiUIdentityFor(1000), std::string("wiiu:0000001000"));
+    CHECK_EQ(wiiUIdentityFor(0x12345678), std::string("wiiu:0305419896"));
+    CHECK_EQ(wiiUIdentityFor(0xFFFFFFFF), std::string("wiiu:4294967295"));
+
+    // Ten digits, always, whatever the number.
+    CHECK_EQ(wiiUIdentityFor(0x11111111).size(), std::string("wiiu:").size() + 10);
+
+    // Zero is not an account here either.
+    CHECK(wiiUIdentityFor(0).empty());
+
+    // **The collision this exists to avoid.** Same principal, two consoles,
+    // two identities.
+    CHECK(wiiUIdentityFor(0x11111111) != identityFor(0x11111111));
+}
+
+// The other shape `wiiu:` allows, for a user slot with no NNID to take a
+// principal ID from -- `u-` and exactly 32 lowercase hex characters, which is
+// what `canonical_wii_u_id` checks. It cannot collide with the digits form
+// because `u` is not a digit.
+TEST(wiiu_device_identity_is_u_and_thirty_two_hex)
+{
+    u8 bytes[kWiiUDeviceIdBytes];
+    for (usize i = 0; i < sizeof(bytes); ++i) {
+        bytes[i] = u8(i * 17);
+    }
+    const std::string name = wiiUDeviceIdentity(bytes);
+    CHECK_EQ(name.substr(0, 7), std::string("wiiu:u-"));
+    CHECK_EQ(name.size(), usize(7 + 32));
+    CHECK_EQ(name, std::string("wiiu:u-00112233445566778899aabbccddeeff"));
+    for (usize i = 7; i < name.size(); ++i) {
+        const char c = name[i];
+        CHECK((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
+    }
+
+    // Zero bytes are still a shape the server accepts; it is the caller's job
+    // not to have nothing to hash. See `cafe::identityName`.
+    u8 zeros[kWiiUDeviceIdBytes] = {};
+    CHECK_EQ(wiiUDeviceIdentity(zeros),
+             std::string("wiiu:u-00000000000000000000000000000000"));
+}
+
+// The key file is written and read back for a name this console built itself,
+// which is the path every namespace but the 3DS's takes.
+TEST(a_named_identity_keeps_its_key)
+{
+    TempDir dir;
+    io::PosixFileSystem fs;
+    const std::string path = dir.at("identity-0000778899.key");
+    u8 seed = 7;
+
+    Identity made;
+    std::string error;
+    CHECK(loadOrCreateIdentityNamed(fs, path.c_str(), "wiiu:0000778899", countingRandom, &seed,
+                                    &made, &error));
+    CHECK(made.created);
+    CHECK_EQ(made.name, std::string("wiiu:0000778899"));
+
+    // The second call reads the file rather than making a second key, which is
+    // the whole point: a console that minted a new one every login would claim
+    // an identity it could never prove again.
+    u8 other = 200;
+    Identity read;
+    CHECK(loadOrCreateIdentityNamed(fs, path.c_str(), "wiiu:0000778899", countingRandom, &other,
+                                    &read, &error));
+    CHECK(!read.created);
+    CHECK_EQ(read.name, made.name);
+    for (usize i = 0; i < util::kEd25519SeedSize; ++i) {
+        CHECK_EQ(int(read.seed[i]), int(made.seed[i]));
+    }
+
+    // An empty name is the one refusal this adds, and it writes nothing.
+    const std::string empty = dir.at("nothing.key");
+    Identity none;
+    CHECK(!loadOrCreateIdentityNamed(fs, empty.c_str(), "", countingRandom, &seed, &none,
+                                     &error));
+    CHECK(!error.empty());
+    CHECK(!fs.exists(empty.c_str()));
+}
+
 // Principal 0 is not an account, and the server refuses the identity built from
 // it. Refusing here means a console that could not answer is told so rather
 // than being handed something to argue about.
@@ -241,4 +332,55 @@ TEST(a_url_with_no_host_in_it_is_refused)
     // talking to the wrong place.
     CHECK(parseServerUrl("host:0", &address));
     CHECK_EQ(address.host, std::string("host:0"));
+}
+
+// **The Switch's namespace**: `switch:u-` and exactly 32 lowercase hex
+// characters. The Switch has no readable friend code (docs/switch-identity.md),
+// so this is the only shape it sends today, and it must never be mistaken for
+// either of the other consoles' namespaces.
+TEST(switch_device_identity_is_u_and_thirty_two_hex)
+{
+    u8 bytes[kSwitchDeviceIdBytes];
+    for (usize i = 0; i < sizeof(bytes); ++i) {
+        bytes[i] = u8(i * 17);
+    }
+    const std::string name = switchDeviceIdentity(bytes);
+    CHECK_EQ(name.substr(0, 9), std::string("switch:u-"));
+    CHECK_EQ(name.size(), usize(9 + 32));
+    CHECK_EQ(name, std::string("switch:u-00112233445566778899aabbccddeeff"));
+    for (usize i = 9; i < name.size(); ++i) {
+        const char c = name[i];
+        CHECK((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
+    }
+
+    // The same bytes under the Wii U's namespace are a different identity.
+    CHECK(name != wiiUDeviceIdentity(bytes));
+}
+
+// **The catch-all namespace**, for a console AlphaComputer has no namespace
+// for: `other:u-` and the same 32 hex. Same bytes, different player from every
+// listed console.
+TEST(other_device_identity_is_u_and_thirty_two_hex_under_its_own_namespace)
+{
+    u8 bytes[kOtherDeviceIdBytes];
+    for (usize i = 0; i < sizeof(bytes); ++i) {
+        bytes[i] = u8(i * 17);
+    }
+    const std::string name = otherDeviceIdentity(bytes);
+    CHECK_EQ(name, std::string("other:u-00112233445566778899aabbccddeeff"));
+    CHECK(name != switchDeviceIdentity(bytes));
+    CHECK(name != wiiUDeviceIdentity(bytes));
+}
+
+// The port tags are the server's (`src/identity/port.rs`), byte for byte: a
+// tag it does not recognise is filed as "other", so a typo here would not fail
+// a login -- it would quietly put every AlphaSwitch² hour on the wrong row.
+TEST(port_tags_are_the_ones_alphacomputer_knows)
+{
+    CHECK_EQ(std::string(kPortAlphaSwitch), std::string("alphaswitch"));
+    CHECK_EQ(std::string(kPortAlphaSwitch2), std::string("alphaswitch2"));
+    CHECK_EQ(std::string(kPortOther), std::string("other"));
+    CHECK_EQ(std::string(kPort3DAlpha), std::string("3dalpha"));
+    CHECK_EQ(std::string(kPortAlphaU), std::string("alphau"));
+    CHECK_EQ(std::string(kPortAlphax64), std::string("alphax64"));
 }

@@ -46,8 +46,7 @@ inline bool ticksRandomly(BlockId id)
     return id < mcver::kBlockTableSize ? kRandomTicks.ticks[id] : mcver::kUnknownBlock.tickRandomly;
 }
 
-// the block's step sound. Air and any id this build does not know come back
-// as the
+// `Block.stepSound`. Air and any id this build does not know come back as the
 // silent row, so a caller never has to ask whether the block exists first.
 inline const StepSound& stepSoundOf(BlockId id)
 {

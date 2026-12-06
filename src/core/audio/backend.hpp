@@ -94,6 +94,37 @@ public:
     // silence.
     virtual void playSample(SampleId id, float gain, float pitch) = 0;
 
+    // `playSample` with a stereo position: `pan` is -1 (hard left) to 1 (hard
+    // right), 0 centred, which is what the library's 3D source does with a
+    // listener orientation. A backend that cannot pan plays it centred -- the
+    // default -- and that is not an error.
+    virtual void playSamplePanned(SampleId id, float gain, float pitch, float pan)
+    {
+        (void)pan;
+        playSample(id, gain, pitch);
+    }
+
+    // **A sound that stays in the world.** paulscode keeps a positional source
+    // where it was put and re-attenuates and re-pans it as the listener moves
+    // and turns; a pan fixed at the moment a sound starts is stuck there. A
+    // backend that can follow it overrides this and `setListener`; the default
+    // plays it once with the gain and pan worked out at the start (`gain0`,
+    // `pan0`). `volume` is the sound's own volume (before distance) and
+    // `soundVolume` the player's option, which the live gain needs again.
+    virtual void playSampleAt(SampleId id, float pitch, float volume, float soundVolume,
+                              double x, double y, double z, float gain0, float pan0)
+    {
+        (void)volume; (void)soundVolume; (void)x; (void)y; (void)z;
+        playSamplePanned(id, gain0, pitch, pan0);
+    }
+
+    // Where the ears are and which way they face (a1.1.2 yaw degrees), every
+    // frame. Ignored by a backend that does not follow sources.
+    virtual void setListener(double x, double y, double z, float yawDegrees)
+    {
+        (void)x; (void)y; (void)z; (void)yawDegrees;
+    }
+
     // Once a frame, from the main thread. Must not allocate, must not block and
     // must not touch the card -- everything expensive belongs on the decode
     // thread. Most frames it does nothing at all.

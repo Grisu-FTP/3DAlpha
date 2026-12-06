@@ -75,6 +75,20 @@ public:
     bool hasChunk(i32 x, i32 z);
     bool loadChunk(i32 x, i32 z, ChunkColumn* out);
     bool saveChunk(const ChunkColumn& chunk);
+    // Why the last `saveChunk` that failed did. A folder world says where it
+    // stopped; a packed one is stage 7 and has no finer answer. See
+    // `AlphaChunkFileStorage::lastSaveStage`.
+    int lastSaveStage() const
+    {
+        return format_ == WorldFormat::Packed ? 7 : folder_.lastSaveStage();
+    }
+    int lastFsError() const { return fs_.lastWriteError(); }
+    // Packed only: the finer reason behind stage 7, `stage * 100 + region reason`.
+    int lastSaveDetail() const
+    {
+        return format_ == WorldFormat::Packed && packed_ != nullptr ? packed_->lastSaveDetail()
+                                                                     : 0;
+    }
     bool removeChunk(i32 x, i32 z);
     bool commit();
 

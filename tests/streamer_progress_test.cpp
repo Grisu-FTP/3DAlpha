@@ -106,7 +106,8 @@ TEST(the_progress_square_fills_out_to_the_render_distance_and_no_further)
     // One ring wider than the render distance, which is what the generation
     // wait relies on: requiring the ring at the render distance to be drawable
     // is what makes the ring beyond it get generated.
-    CHECK_EQ(streamer.loadRadius(), 3);
+    // (For a simulated world it is the tick area's 9 rings plus that one: 10.)
+    CHECK_EQ(streamer.loadRadius(), 10);
 
     // **Before a single frame, nothing has been asked about.** The square is
     // black, which is the state that says "not even started" rather than "there
@@ -171,15 +172,17 @@ TEST(the_progress_square_fills_out_to_the_render_distance_and_no_further)
     // half of it that overlaps the world made above is finished, and the half
     // past the edge of the grid has never been asked about. If the rows and
     // columns were transposed or mirrored, the two halves would swap.
-    std::vector<ChunkState> offset(usize(9 * 9));
-    streamer.progressGrid(4, 0, 4, offset.data());
+    // The centre is the load radius (10) east of the origin, so the world's own
+    // reach ends at the square's west edge and nothing is held at its east one.
+    std::vector<ChunkState> offset(usize(21 * 21));
+    streamer.progressGrid(10, 0, 10, offset.data());
     // Due west of the new centre, which is the origin of the world just made.
-    CHECK(cellAt(offset, 4, -4, 0) == ChunkState::Done);
-    // Due east of it, four chunks past anything the grid holds.
-    CHECK(cellAt(offset, 4, 4, 0) == ChunkState::Unstarted);
+    CHECK(cellAt(offset, 10, -10, 0) == ChunkState::Done);
+    // Due east of it, ten chunks past anything the grid holds.
+    CHECK(cellAt(offset, 10, 10, 0) == ChunkState::Unstarted);
     // ...and the same asymmetry does not appear along the other axis, where the
     // centre has not moved.
-    CHECK(cellAt(offset, 4, -4, -4) == cellAt(offset, 4, -4, 4));
+    CHECK(cellAt(offset, 10, -10, -10) == cellAt(offset, 10, -10, 10));
 
     streamer.close(kNow);
 }

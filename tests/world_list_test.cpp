@@ -1,7 +1,9 @@
 #include "framework.hpp"
 
 #include "core/io/posix_file_system.hpp"
+#include "core/util/game_version.hpp"
 #include "core/world/chunk.hpp"
+#include "core/world/format/packed_storage.hpp"
 #include "core/world/world_list.hpp"
 #include "version_slots.hpp"
 
@@ -218,4 +220,44 @@ TEST(delete_refuses_anything_that_is_not_a_world)
     CHECK(fs.exists(temp.at("Keep").c_str()));
 
     CHECK(!world::deleteWorld(fs, temp.at("no_such_world")));
+}
+
+TEST(the_listing_carries_the_version_that_last_saved_each_world)
+{
+    TempDir temp;
+    io::PosixFileSystem fs;
+
+    createWorld(fs, temp.at("Folder"), 1, 1000);
+
+    // A packed world answers from its manifest header, with no level.dat read.
+    world::format::PackedStorage packed(fs);
+    CHECK(packed.create(temp.at("Packed"), 2, 2000) == world::OpenResult::Ok);
+    CHECK(packed.close(2000));
+
+    std::vector<WorldEntry> worlds;
+    world::listWorlds(fs, temp.path, &worlds);
+    CHECK_EQ(worlds.size(), usize(2));
+    for (const WorldEntry& entry : worlds) {
+        CHECK(entry.savedIn == mcver::kId);
+        CHECK_EQ(compareToGameVersion(entry.savedIn), 0);
+    }
+}
+
+TEST(game_versions_pack_into_a_manifest_word_and_compare_with_the_game)
+{
+    const GameVersion v = parseGameVersion("a1.1.2_01");
+    CHECK(v.valid);
+    CHECK(formatGameVersion(decodeGameVersion(encodeGameVersion(v))) == "a1.1.2");
+    CHECK(formatGameVersion(decodeGameVersion(encodeGameVersion(parseGameVersion("b1.2")))) == "b1.2");
+    CHECK(!decodeGameVersion(0).valid);
+    CHECK_EQ(encodeGameVersion(GameVersion()), u32(0));
+
+    // Against this build (a1.1.2): older, same, newer, and not a version.
+    CHECK_EQ(compareToGameVersion("a1.0.17"), -1);
+    CHECK_EQ(compareToGameVersion("a1.1.2"), 0);
+    CHECK_EQ(compareToGameVersion("a1.1.2_01"), 0);
+    CHECK_EQ(compareToGameVersion("a1.2.0"), 1);
+    CHECK_EQ(compareToGameVersion("b1.2"), 1);
+    CHECK_EQ(compareToGameVersion(""), kVersionUnknown);
+    CHECK_EQ(compareToGameVersion("???"), kVersionUnknown);
 }

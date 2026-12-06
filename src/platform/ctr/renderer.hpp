@@ -12,6 +12,7 @@
 #include "core/render/remote_player_mesh.hpp"
 #include "core/render/player_model.hpp"
 #include "core/render/break_overlay.hpp"
+#include "core/gui/record_message.hpp"
 #include "core/render/chat_mesh.hpp"
 #include "core/render/hud_mesh.hpp"
 #include "core/render/chunk_renderer.hpp"
@@ -24,6 +25,10 @@
 #include "core/render/minecart_mesh.hpp"
 #include "core/render/entity_fire_mesh.hpp"
 #include "core/render/fire_overlay.hpp"
+#include "core/render/inside_block_overlay.hpp"
+#include "core/render/cloud_mesh.hpp"
+#include "core/render/shadow_mesh.hpp"
+#include "core/render/snow_mesh.hpp"
 #include "core/render/water_overlay.hpp"
 #include "core/render/mob_mesh.hpp"
 #include "core/render/spawner_mesh.hpp"
@@ -62,6 +67,15 @@ struct Camera {
     double x = 0.0, y = 64.0, z = 0.0;
     float yaw = 0.0f;    // radians
     float pitch = 0.0f;  // radians, clamped to +-90 degrees
+
+    // `EntityRenderer.d(F)`: 70, 60 with the head in water, narrowed further as
+    // the death animation runs. Zero means the renderer's configured angle.
+    float fovDegrees = 0.0f;
+    // **`setupViewBobbing`'s three inputs**: the interpolated distance walked,
+    // and the smoothed sway amplitude and tilt. Both amplitudes zero is no bob.
+    float bobWalk = 0.0f;
+    float bobAmplitude = 0.0f;
+    float bobTilt = 0.0f;
 
     void look(float* dx, float* dy, float* dz) const;
 
@@ -198,6 +212,12 @@ public:
     const render::ChunkRenderer& chunks() const { return chunks_; }
 
     const Config& config() const { return config_; }
+
+    // The angle a frame is drawn at: the camera's own when it has one.
+    float fovFor(const Camera& camera) const
+    {
+        return camera.fovDegrees > 0.0f ? camera.fovDegrees : config_.fovDegrees;
+    }
 
     // The frustum used for culling: one for both eyes, widened slightly so a
     // section that only the outer eye can see is not cut. Call before
@@ -406,13 +426,19 @@ public:
 
     // **What is lying on the ground this frame**, on the same terms as the
     // particles: borrowed for the frame, null for a world with nothing dropped
-    // in it, and made relative to the eye because a 16-bit detail position
-    // reaches 32 blocks and no further.
+    // in it, and made relative to the eye because the entity encoding
+    // (core/render/entity_units.hpp) counts finest near its origin.
     //
     // `viewYawDegrees` is `playerViewY` -- the sprites are turned to face it,
     // and the blocks are not, which is `RenderItem`'s own split.
+    // `viewPitchDegrees` is `playerViewX`, which only a snowball turns to.
     void setItemEntities(const mc::entity::ItemEntitySystem* items, float viewYawDegrees,
-                         double eyeX, double eyeY, double eyeZ, float partial);
+                         float viewPitchDegrees, double eyeX, double eyeY, double eyeZ,
+                         float partial);
+
+    // **What is thrown**, on the item pass's eye and partial. A snowball is a
+    // `gui/items.png` sprite like a dropped item's and rides the same draw.
+    void setSnowballs(const mc::entity::SnowballSystem* snowballs) { snowballs_ = snowballs; }
 
     // **What is on its way down this frame**, on the same terms again. It
     // shares the item entities' eye and partial -- both are set from the same
@@ -482,6 +508,35 @@ public:
         minecartWorld_ = world;
     }
 
+    // **Entity shadows**, the Graphics page's: `Render.renderShadow` under every
+    // mob, item, cart, boat, falling block and player in the pools already set,
+    // on the tops of the blocks beneath. `world` is read for those blocks;
+    // null, or `enabled` false, draws none. See core/render/shadow_mesh.hpp.
+    void setShadows(bool enabled, const mc::tick::TickWorld* world)
+    {
+        shadowsEnabled_ = enabled;
+        shadowWorld_ = world;
+    }
+    // The pack's `shadow.png`, or the stand-in disc.
+    bool setShadowSheet(const std::vector<u8>& sheet) { return atlas_.initShadow(sheet); }
+
+    // **Clouds and falling snow.** `clouds` is the Graphics page's switch for
+    // `RenderGlobal.renderClouds`; the snow is `EntityRenderer.renderSnow` and
+    // falls only in a world that rolled snow-covered, which `world` says, and
+    // whose columns it reads. A null world draws neither.
+    void setWeather(bool clouds, const mc::tick::TickWorld* world)
+    {
+        cloudsEnabled_ = clouds;
+        weatherWorld_ = world;
+    }
+    // `RenderGlobal`'s tick counter, which scrolls the clouds and the snow:
+    // one per game tick, from zero when a world opens.
+    void advanceCloudTicks(int ticks) { cloudTicks_ += ticks; }
+    void resetCloudTicks() { cloudTicks_ = 0; }
+    // The pack's `clouds.png` and `snow.png`. A pack without one draws none.
+    bool setCloudSheet(const std::vector<u8>& sheet) { return atlas_.initClouds(sheet); }
+    bool setSnowSheet(const std::vector<u8>& sheet) { return atlas_.initSnow(sheet); }
+
     // **What is written on the walls.** Two passes rather than one: the board
     // comes off the entity sheet and the text off the pack's font, and the
     // detail pipeline samples one texture at a time. `font` may be empty, which
@@ -501,6 +556,21 @@ public:
         chat_ = chat;
         chatFont_ = font;
     }
+
+    // **The jukebox's "Now playing" line**, drawn with the chat off the same
+    // font -- centred at `(200, 240 - 48 - 4)`, where `GuiIngame` puts it on a
+    // 400 x 240 screen. `partial` is the frame's tick fraction, which its fade
+    // and hue run on. See core/gui/record_message.hpp.
+    void setRecordMessage(const mc::gui::RecordMessage* message, float partial)
+    {
+        recordMessage_ = message;
+        recordPartial_ = partial;
+    }
+
+    // **The version line**, top left, as a1.1.2's `GuiIngame` draws it: white
+    // and shadowed at (2, 2). Null for none -- the Graphics page's Version Text
+    // is off by default.
+    void setVersionText(const char* text) { versionText_ = text; }
 
     // **What is in the player's hand**, which is the one thing on the top
     // screen that is not the world. `equipped` and `swing` come off
@@ -530,6 +600,11 @@ public:
     // is `ItemRenderer`'s method's test for it. `yawDegrees`/`pitchDegrees` scroll it and
     // `light` is the packed light at the player's `getEntityBrightness` cell.
     // Set every frame alongside the flames. See core/render/water_overlay.hpp.
+    // **The block over the view** while the eye is inside an opaque one: its
+    // atlas tile, or -1 for none. Set every frame; the four vertices are only
+    // rebuilt when the tile changes. See core/render/inside_block_overlay.hpp.
+    void setInsideBlock(int tile);
+
     void setUnderwater(bool underwater, float yawDegrees, float pitchDegrees, u8 light)
     {
         underwater_ = underwater;
@@ -544,6 +619,17 @@ public:
     {
         return atlas_.initWaterOverlay(sheet);
     }
+
+    // **Where a guest's fog ends**, in chunks -- the ground the host has sent
+    // so far, eased -- or 0 for the render distance, as everywhere else.
+    void setFogChunks(float chunks) { fogChunks_ = chunks; }
+
+    // **The pack's `misc/vignette.png`**; an empty sheet means none.
+    bool setVignette(const std::vector<u8>& sheet) { return atlas_.initVignette(sheet); }
+
+    // **How dark the vignette is this frame**, `GuiIngame`'s eased
+    // `1 - brightness`, 0..1; below 0 draws none. See drawVignette.
+    void setVignetteLevel(float level) { vignetteLevel_ = level; }
 
     // **The hearts, the armour row and the bubbles** -- Survival's half of
     // GuiIngame, over the world on the top screen. Set every frame a Survival
@@ -621,16 +707,26 @@ private:
     i32 entityFrustumChunkZ_ = 0;
     bool hasEntityFrustum_ = false;
 
-    // One ring beyond the render distance, so the far plane never cuts through
-    // a section the walk is willing to draw. Fog reaches full opacity a ring
-    // earlier, at exactly the render distance, so nothing is ever seen being
-    // clipped by the far plane.
-    float farPlane() const { return float(config_.meshDistance + 1) * 16.0f; }
+    // One ring beyond the render distance, **times the square's diagonal**, so
+    // the far plane never cuts through a section the walk is willing to draw.
+    // The loaded area is a square and the far plane a flat wall at a distance
+    // along the view: looking along a diagonal, the square's corner is 1.414
+    // times further than its edge, and a plane at the edge's distance cut the
+    // terrain there mid-polygon and showed sky behind it. Fog is depth, as
+    // a1.1.2's GL fog is, and reaches full opacity at the render distance, so
+    // everything the larger plane lets through is drawn in the fog's colour.
+    float farPlane() const { return float(config_.meshDistance + 1) * 16.0f * 1.4143f; }
 
     // a1.1.2's own terrain fog, from iq.class: linear from renderDistance * 0.25
     // to renderDistance. Both ends scale with the render distance, which is what
     // stops distance 10 from being fogged as heavily as distance 6.
-    float fogEndBlocks() const { return float(config_.meshDistance) * 16.0f; }
+    //
+    // **On a guest the end follows the ground that has arrived** instead: see
+    // setFogChunks.
+    float fogEndBlocks() const
+    {
+        return (fogChunks_ > 0.0f ? fogChunks_ : float(config_.meshDistance)) * 16.0f;
+    }
     float fogStartBlocks() const { return fogEndBlocks() * 0.25f; }
 
     void drawEye(int eye, const Camera& camera, float iod);
@@ -691,9 +787,15 @@ private:
     // around; section translations are measured from it. See the note in
     // drawPass on why this is not the world origin.
     void drawPass(const C3D_Mtx& viewProjection, Pass pass, i32 originChunkX, i32 originChunkZ);
-    C3D_Mtx viewProjection(const Camera& camera, float iod, float fovRadians) const;
+    C3D_Mtx viewProjection(const Camera& camera, float iod, float fovRadians,
+                           bool sway = false) const;
 
     Config config_;
+    // This frame's angle and walk sway, from the camera `drawFrame` was handed.
+    // The hand, the overlays and the sky are drawn under the same ones.
+    float fovDegrees_ = 70.0f;
+    C3D_Mtx bob_;
+    bool hasBob_ = false;
 
     // Kept because the VBO budget is recomputed whenever the render distance
     // changes, and it is measured against the model.
@@ -727,6 +829,11 @@ private:
         // because the geometry-shader path builds its corners from the basis.
         int uLocSeam = -1;
         int uLocSeamDir = -1;
+
+        // Only the detail program declares this: the bool that switches its
+        // position decode to the entity encoding. libctru's location, which is
+        // what `C3D_BoolUnifSet` takes; see `buildPipeline`.
+        int uBoolEntityUnits = -1;
     };
 
     bool buildPipeline(Pipeline* pipeline, const void* shbin, u32 shbinSize, bool detail);
@@ -741,6 +848,11 @@ private:
     bool buildQuadPipeline(const void* shbin, u32 shbinSize);
 
     void bindPipeline(const Pipeline& pipeline);
+
+    // The detail program's matrix, and how its positions count: the entity
+    // encoding (core/render/entity_units.hpp) for an entity pass, 1/1024 of a
+    // block for everything else. Both together, so no pass inherits the other's.
+    void setDetailMvp(const C3D_Mtx& mvp, bool entityUnits = false);
 
     // Sizes the pool against what the linear heap has free and hands it to the
     // chunk renderer. Both setMeshDistance and setCubeFormat throw everything
@@ -815,6 +927,32 @@ private:
     void drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ);
     void drawEntityFire(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ);
     void drawSigns(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ);
+    void drawShadows(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ);
+    void drawClouds(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ);
+    void drawSnow(int eye, const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ);
+    // The grid for this render distance, rebuilt when that changes. False
+    // when there is no room for it, which draws no clouds.
+    bool buildCloudGrid();
+    Pipeline cloudPipeline_;
+    Pipeline snowPipeline_;
+    int uLocCloudOrigin_ = -1;
+    int uLocCloudUv_ = -1;
+    int uLocCloudColour_ = -1;
+    int uLocCloudFade_ = -1;
+    int uLocCloudRamp_ = -1;
+    void* cloudGridVerts_ = nullptr;
+    int cloudGridCapacity_ = 0;
+    int cloudGridVertices_ = 0;
+    int cloudGridRadius_ = 0;
+    void* snowVerts_ = nullptr;
+    int snowVertices_ = 0;
+    bool cloudsEnabled_ = false;
+    const mc::tick::TickWorld* weatherWorld_ = nullptr;
+    int cloudTicks_ = 0;
+    float cloudColour_[3] = {1.0f, 1.0f, 1.0f};
+    void* shadowVerts_ = nullptr;
+    bool shadowsEnabled_ = false;
+    const mc::tick::TickWorld* shadowWorld_ = nullptr;
 
     // **The hand, last in the eye and in camera space.** It takes the eye's
     // interocular separation rather than a view-projection, because it builds
@@ -875,8 +1013,12 @@ private:
     static constexpr int kMaxMinecartVertices = mc::render::kMinecartMaxVertices;
     static constexpr int kMaxMinecartBlockVertices = mc::render::kMinecartBlockMaxVertices;
 
-    // Twenty-four mobs in range at up to twelve boxes each -- a fleeced sheep is
-    // two models -- which is 6,912 vertices and 108 KB; past that, the nearest.
+    // **This console's mob budget**, which core leaves to each port (see
+    // core/render/mob_mesh.hpp): twenty-four mobs in range at up to twelve boxes
+    // each -- a fleeced sheep is two models -- which is 6,912 vertices and 108
+    // KB; past that, the nearest. The shells, eyes, flames and shadows that
+    // follow the mobs are sized from it too.
+    static constexpr int kMobBudget = 24;
     //
     // **The mob spawners' miniatures share it**, and share the bind and the
     // draw call with them: they are the same models out of the same sheet, and
@@ -888,7 +1030,7 @@ private:
     // the one that is here. 1,512 vertices and 24 KB.
     static constexpr int kMaxPlayerBodies = mc::net::RemoteEntities::kMaxPlayers + 1;
     static constexpr int kMaxMobVertices =
-        mc::render::kMobMaxVertices + mc::render::kSpawnerMaxVertices
+        mc::render::mobMaxVertices(kMobBudget) + mc::render::kSpawnerMaxVertices
         + kMaxPlayerBodies * mc::render::kRemotePlayerVerticesEach;
 
     // What those players carry, one buffer per sheet because a sheet is a draw:
@@ -906,7 +1048,11 @@ private:
     // sheets each, which is one more than anything in a1.1.2 can need. 16 KB,
     // one buffer and one draw for all of them. See
     // core/render/entity_fire_mesh.hpp.
-    static constexpr int kMaxEntityFireVertices = mc::render::kEntityFireMaxVertices;
+    static constexpr int kMaxEntityFireVertices = mc::render::entityFireMaxVertices(kMobBudget);
+    static constexpr int kMaxMobOnlyVertices = mc::render::mobMaxVertices(kMobBudget);
+    static constexpr int kMaxMobShellVertices = mc::render::mobShellMaxVertices(kMobBudget);
+    static constexpr int kMaxMobEyeVertices = mc::render::mobEyeMaxVertices(kMobBudget);
+    static constexpr int kMaxShadowVertices = mc::render::shadowMaxVertices(kMobBudget);
 
     // **Sized for the text, which is much the larger half.** Sixty-four signs
     // of two boxes is 6,144 vertices; sixty-four signs of sixty glyphs is
@@ -931,6 +1077,7 @@ private:
 
     void* itemVerts_ = nullptr;
     const mc::entity::ItemEntitySystem* items_ = nullptr;
+    const mc::entity::SnowballSystem* snowballs_ = nullptr;
     void* fallingVerts_ = nullptr;
     const mc::entity::FallingBlockSystem* fallingBlocks_ = nullptr;
     void* tntVerts_ = nullptr;
@@ -976,6 +1123,16 @@ private:
     // Four vertices, rebuilt in each eye as the hand is: the scroll follows the
     // camera, and 64 bytes is not worth a once-a-frame build.
     void* waterOverlayVerts_ = nullptr;
+    float fogChunks_ = 0.0f;  // see setFogChunks
+    // The vignette's four vertices, the whole screen, written once at init.
+    void* vignetteVerts_ = nullptr;
+    float vignetteLevel_ = -1.0f;
+    void drawVignette();
+    // Four vertices for the inside-block overlay, rebuilt when the tile does.
+    void* insideBlockVerts_ = nullptr;
+    int insideBlockTile_ = -1;
+    int insideBlockBuilt_ = -1;
+    void drawInsideBlockOverlay(float iod);
     bool underwater_ = false;
     float waterYaw_ = 0.0f;
     float waterPitch_ = 0.0f;
@@ -994,6 +1151,14 @@ private:
     const mc::texture::FontImage* chatFont_ = nullptr;
     mc::render::ChatSpan chatSpans_[mc::gui::kChatShownLines];
     int chatSpanCount_ = 0;
+    const mc::gui::RecordMessage* recordMessage_ = nullptr;
+    float recordPartial_ = 0.0f;
+    const char* versionText_ = nullptr;
+    // The lines with no strip behind them -- the record line, then the version
+    // line -- at the front of the chat's buffer; `vertices` 0 for one that is
+    // not up this frame. Their colours are in the vertices.
+    static constexpr int kPlainLines = 2;
+    mc::render::ChatSpan plainSpans_[kPlainLines];
     // The HUD's quads: `render::kHudMaxVertices` of them, one linear
     // allocation for the life of the renderer, rebuilt in each eye.
     void* hudVerts_ = nullptr;
@@ -1006,6 +1171,7 @@ private:
     float heldSwing_ = 0.0f;
     u8 heldLight_ = 0;
     float itemViewYaw_ = 0.0f;
+    float itemViewPitch_ = 0.0f;
     double itemEyeX_ = 0.0;
     double itemEyeY_ = 0.0;
     double itemEyeZ_ = 0.0;

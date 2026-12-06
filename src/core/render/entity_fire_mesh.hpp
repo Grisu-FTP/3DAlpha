@@ -6,21 +6,9 @@
 // looked exactly like a mob that had not.
 //
 // **It is a stack of camera-facing sheets off the fire tile**, and the whole of
-// it is eight numbers out of the class file:
-//
-//     glDisable(GL_LIGHTING);
-//     int i = Block.fire.blockIndexInTexture;    // one tile, not two
-//     glTranslatef(x, y, z);
-//     float f5 = entity.width * 1.4F;
-//     glScalef(f5, f5, f5);
-//     float f9 = entity.height / entity.width;
-//     glRotatef(-playerViewY, 0, 1, 0);
-//     glTranslatef(0, 0, -0.4F + (int)f9 * 0.02F);
-//     while (f9 > 0) {                           // ceil(height / width) sheets
-//         quad x in [-0.5, f6 - 0.5], y in [-f8, 1.4 - f8]
-//         f9 -= 1; f8 -= 1; f6 *= 0.9F;
-//         glTranslatef(0, 0, -0.04F);
-//     }
+// it is eight numbers out of the class file: a camera-facing stack of unlit quads
+// of the fire tile, scaled by 1.4 x width, one sheet per width of height, each sheet
+// 0.04 behind the last and drawn 0.9 x as large.
 //
 // Four things in there are worth saying out loud, because each one is a
 // "surely that is a bug" that is not:
@@ -65,6 +53,9 @@
 #include "core/entity/mob.hpp"
 #include "core/entity/primed_tnt.hpp"
 #include "core/mesh/vertex.hpp"
+#include "core/net/entities.hpp"
+#include "core/render/entity_view.hpp"
+#include "core/render/mob_mesh.hpp"
 #include "core/util/types.hpp"
 
 namespace mc::render {
@@ -81,14 +72,17 @@ inline constexpr float kEntityFireScale = 1.4f;
 // rather than trusting a dimension that now comes out of a data file.
 inline constexpr int kEntityFireMaxLayers = 8;
 
-// Four vertices a sheet, and **32 burning entities at once**: the sixteen
-// animals a frame draws, plus room for the carts, boats and stacks a fire in a
-// storeroom can light. 1,024 vertices, 16 KB. Past that the nearest burn and
-// the rest are dark -- see draw_budget.hpp, and note that every entity here is
-// drawn by its own pass regardless.
-inline constexpr int kEntityFireDrawBudget = 32;
-inline constexpr int kEntityFireMaxVertices =
-    kEntityFireDrawBudget * kEntityFireMaxLayers * 4;
+// Four vertices a sheet, and **every mob a frame draws alight at once**, plus
+// 32 for the carts, boats and stacks a fire in a storeroom can light: a horde
+// caught by the sunrise is the case that fills it. Sized by the platform from
+// its own mob budget (mob_mesh.hpp), as the mob buffer is; past it the nearest
+// burn and the rest are dark -- see draw_budget.hpp.
+inline constexpr int kEntityFireOthers = 32;
+constexpr int entityFireMaxVertices(int mobBudget)
+{
+    return (mobBudget + kEntityFireOthers) * kEntityFireMaxLayers * 4;
+}
+inline constexpr int kEntityFireMaxVertices = entityFireMaxVertices(kMobDrawBudget);
 
 // `glRotatef(-playerViewY, 0, 1, 0)` as the two numbers a vertex needs. Worked
 // out once a frame, as `buildItemEntities` works out its own facing.
@@ -106,11 +100,6 @@ int entityFireLayers(float width, float height);
 // One burning entity's sheets, at a position already made relative to the
 // caller's origin. `tile` is the atlas tile the flame lives in. Returns how
 // many vertices were written, which is a multiple of four.
-//
-// **Positions are in `kEntityUnitsPerBlock`** (1/256 of a block), not the
-// detail format's, so that a zombie burning at dawn keeps its flames out to the
-// 64 blocks it is drawn at. The draw scales the matrix by `kEntityUnitScale`.
-// See core/render/entity_range.hpp.
 int buildEntityFire(double relX, double relY, double relZ, float width, float height,
                     int tile, FireFacing facing, mesh::DetailVertex* out, int max);
 
@@ -130,15 +119,17 @@ struct FireScene {
     const entity::MinecartSystem* minecarts = nullptr;
     const entity::FallingBlockSystem* fallingBlocks = nullptr;
     const entity::PrimedTntSystem* primedTnt = nullptr;
+    // The third-person body of this console's own player, when it is drawn.
+    const net::RemotePlayer* self = nullptr;
 };
 
 // Every burning entity in `scene`, nearest first when the buffer cannot hold
 // them all. Returns 0 for a version whose block table has no fire in it.
 //
-// **Each entity's flames reach as far as the entity is drawn**, which is
-// `Entity`'s method of its own box (`entityInDrawRange`) -- so nothing burns in the
-// distance with no entity inside the fire, and a dropped stack's flames stop at
-// the 16 blocks the stack does.
+// With a `view`, the flames follow their entity's own draw: in the frustum, and
+// within a1.1.2's distance for that kind of entity when the view carries the
+// eye (entity_view.hpp) -- so nothing burns in the distance with no entity
+// inside the fire, and a dropped stack's flames stop where the stack does.
 //
 // **The stack stands on the entity's `posY`**, which is not the same place for
 // everything here: a mob's is its feet, and for the five entities whose
@@ -148,6 +139,6 @@ struct FireScene {
 // interpolated position the model is drawn at.
 int buildEntityFires(const FireScene& scene, float viewYawDegrees, double originX,
                      double originY, double originZ, float partial,
-                     mesh::DetailVertex* out, int max);
+                     mesh::DetailVertex* out, int max, const EntityView* view = nullptr);
 
 }  // namespace mc::render

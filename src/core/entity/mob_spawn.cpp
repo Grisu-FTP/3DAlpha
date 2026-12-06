@@ -37,8 +37,7 @@ constexpr MobType kMonsterTypes[kMonsterTypeCount] = {
     MobType::Slime,
 };
 
-// `World`'s method, which is the live is-opaque-cube method on the live object
-// rather than
+// `World.isBlockOpaqueCube`, which is `Block.isOpaqueCube()` on the live object rather than
 // the cached array -- see core/block/block_def.hpp on the difference, which is
 // leaves.
 bool opaqueCube(const tick::TickWorld& world, i32 x, int y, i32 z)
@@ -210,8 +209,7 @@ bool canAnimalSpawnAt(const tick::TickWorld& world, const MobSystem& mobs, MobTy
 
 bool isSlimeChunk(i64 worldSeed, i32 chunkX, i32 chunkZ)
 {
-    // the chunk's random-generator getter -- getChunkRandom, and **the
-    // int-versus-long
+    // `Chunk.getChunkRandom`, and **the int-versus-long
     // boundaries in it are load-bearing**: three of the four products are `int`
     // multiplies that wrap at 32 bits before they are widened, and only
     // `chunkZ * chunkZ` is widened first and then multiplied as a long. A

@@ -55,6 +55,7 @@ public:
     struct FrameStats {
         int sectionsVisited = 0;
         int rejectedByFrustum = 0;
+        int rejectedByHorizon = 0;
         int drawn = 0;
         int queued = 0;      // reached, unmeshed, whether or not it fits the budget
         int uploaded = 0;    // meshes accepted this frame
@@ -118,8 +119,12 @@ public:
 
     // Runs the walk and touches everything it is about to draw, which is what
     // protects the draw list from the uploads that follow it.
+    //
+    // `eye` is where the camera is within its chunk (x and z from the chunk's
+    // corner, y absolute) and enables hiding sections behind nearer solid
+    // ground; leave it null to cull by frustum and visibility masks only.
     void beginFrame(u32 frame, const Frustum& frustum, i32 cameraChunkX, int cameraSectionY,
-                    i32 cameraChunkZ);
+                    i32 cameraChunkZ, const Vec3* eye = nullptr);
 
     // Nearest first, already cut to meshBudgetPerFrame. Valid until the next
     // beginFrame().

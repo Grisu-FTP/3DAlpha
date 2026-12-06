@@ -567,8 +567,7 @@ void ItemEntitySystem::tick(const tick::TickWorld& world)
             e.motionZ = double((rand_.nextFloat() - rand_.nextFloat()) * 0.2f);
             // **The fizz, which used to be the one thing missing here.** It is
             // its own volume and its own pitch and neither matches the entity
-            // splash above: `0.4F` and a pitch of 2.0 plus a single random
-            // draw up to 0.4, a
+            // splash above: `0.4F` and `2.0F + rand.nextFloat() * 0.4F`, a
             // single draw rather than two, so every one of them is above two.
             //
             // The three draws before it are the jar's order and have to stay

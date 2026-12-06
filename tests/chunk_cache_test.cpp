@@ -870,6 +870,7 @@ TEST(the_dirty_cap_follows_the_free_heap_between_its_floor_and_its_ceiling)
     ChunkCache::Config config;
     config.dirtyCapBytes = 4u << 20;
     config.dirtyCapMaxBytes = 16u << 20;
+    config.heapAskEvery = 1;  // the rows change the heap between saves
     cache.configure(config);
     CHECK(cache.open(dir.c_str(), kNow) == OpenResult::Ok);
 
@@ -1485,6 +1486,7 @@ TEST(a_refused_write_is_retried_a_few_times_and_then_given_up_on_not_for_ever)
     CHECK_EQ(int(now.dirtyColumns), 0);
     CHECK_EQ(int(now.lastFailedX), -3);
     CHECK_EQ(int(now.lastFailedZ), -17);
+    CHECK_EQ(now.lastFailStage, 6);  // the write itself, not the path or the encode
 
     // The column is still held, unwritten, and asking again with a working card
     // writes it.

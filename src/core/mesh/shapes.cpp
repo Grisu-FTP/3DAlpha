@@ -847,8 +847,7 @@ void addLever(const MeshScratch& scratch, int x, int y, int z, const BlockDef& d
 // the shape a fire draws and the blocks it will spread to are one fact, and a
 // wall fire is drawn against exactly the faces it is eating.
 //
-// **Two tiles, alternating.** the fire block's base texture index and the tile
-// one
+// **Two tiles, alternating.** `Block.fire.blockIndexInTexture` and the tile one
 // atlas row below it; the original registers a `TextureFlamesFX` for each and
 // draws different sheets of one fire from each. Which tile a wall flame starts
 // on comes from `(i + j + k) & 1`, and whether its texture is mirrored from

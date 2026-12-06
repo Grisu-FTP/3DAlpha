@@ -81,6 +81,11 @@ struct SkyColour {
 // stars and the horizon, not this.
 SkyColour skyColour(i64 timeTicks, float partialTicks = 0.0f);
 
+// cn.d(F): the cloud colour, `cn.F` (white) scaled by the daylight fraction with
+// a floor under each channel -- `f * 0.9 + 0.1` on red and green, `f * 0.85 +
+// 0.15` on blue -- so midnight clouds are a dark, faintly blue grey and never black.
+SkyColour cloudColour(i64 timeTicks, float partialTicks = 0.0f);
+
 // cn.e(F): the world's fog colour, which never goes fully black -- the fraction
 // is applied as `f * 0.94 + 0.06` on red and green and `f * 0.91 + 0.09` on
 // blue, so midnight fog keeps a sixteenth of its blue. This is the colour

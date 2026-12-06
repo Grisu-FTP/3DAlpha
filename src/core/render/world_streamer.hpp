@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/entity/chunk_entities.hpp"
 #include "core/entity/persistence.hpp"
 
 // The loaded world around the camera: which columns are in memory, which are
@@ -56,6 +57,11 @@ namespace mc::render {
 
 class WorldStreamer {
 public:
+    // **Stops the worker thread if a caller let go without `close()`.** Destroying
+    // `wake_` under a thread still waiting on it blocks for ever, and a joinable
+    // `std::thread` destroyed would terminate: either way an early return that
+    // skipped `close()` took the whole process with it.
+    ~WorldStreamer() { stopWorker(nullptr); }
     struct Budget {
         int columnsPerFrame = 1;
         int meshesPerFrame = 4;
@@ -242,6 +248,17 @@ public:
         serverViewRadius_ = chunks > 0 ? chunks : kServerViewRadius;
     }
 
+    int serverViewRadius() const { return serverViewRadius_; }
+
+    // **How far out the ground is complete**, in chunks: the largest r, at most
+    // `limit`, for which every column within r of the camera's chunk has
+    // arrived. A server sends nearest-first and as slowly as its link needs, so
+    // this is the honest edge of the world on a client -- the number a fog that
+    // should hide the unsent ground wants, rather than the render distance
+    // setting. Counts ring 0 (the camera's own column) as r = 0; -1 when even
+    // that is missing. Cheap: the walk stops at the first gap.
+    int completeRadius(int limit) const;
+
     // A whole column from a Map Chunk. Taken into the grid inside the next
     // `update()`, or held until the grid has a cell for it.
     void supplyColumn(std::unique_ptr<world::ChunkColumn> column);
@@ -378,6 +395,13 @@ public:
 
     // Bind once after opening; restore saved pools before their first tick.
     // The pools must outlive close(). Saves copy them before queuing I/O.
+    //
+    // **Bound, the pools follow the columns** the way a1.1.2's `World` follows
+    // its chunks: a column joining the world hands its `Entities` to the pools,
+    // a column about to be written takes back every entity standing in it, and
+    // a column leaving takes them out of the pools. Only an entity standing
+    // where no column is loaded goes to level.dat. Never on a guest, whose
+    // entities are the server's. See core/entity/chunk_entities.hpp.
     void bindEntities(const entity::EntityPools& pools);
 
     // Once a frame, with the wall clock. Separate from update() so the existing
@@ -625,6 +649,14 @@ public:
     }
 
     void setServedAreas(const ServedArea* areas, int count);
+
+    // **Ground the world itself needs**, as against ground a guest stands on: a
+    // sapling's tree reaching past the loaded square. Holds the columns within
+    // `radius` of the chunk as one more served area for a few seconds, which
+    // generates and ticks them exactly as a guest's would be, and lets them go
+    // again (saved, if the tree changed them) once nobody asks. Asked every
+    // poll while something waits, so the hold lasts as long as the wait does.
+    void demandArea(i32 chunkX, i32 chunkZ, int radius);
 
     // A column from a served area, or null. Separate from `residentColumn`
     // because the two answer different questions -- "is it on the screen" and
@@ -1258,6 +1290,9 @@ public:
         *chunkX = stats.lastFailedX;
         *chunkZ = stats.lastFailedZ;
     }
+    // **Why**, in a few words a person can read off a screen: "write, errno 28".
+    // Written into `out`; see `ChunkCache::Stats::lastFailStage`.
+    void lastFailureText(char* out, usize size) const;
 
 private:
     void waitForWorkerIdle();
@@ -1332,6 +1367,20 @@ private:
     };
     std::unordered_map<i64, ServedColumn> served_;
     ServedArea servedAreas_[kMaxServedAreas] = {};
+    // What `setServedAreas` was last given, and the demanded areas beside it;
+    // `servedAreas_` is the two together, host's first.
+    ServedArea hostAreas_[kMaxServedAreas] = {};
+    int hostAreaCount_ = 0;
+    static constexpr int kMaxDemands = 2;
+    static constexpr int kDemandFrames = 600;
+    struct Demand {
+        ServedArea area;
+        int ttl = 0;
+    };
+    Demand demands_[kMaxDemands] = {};
+    int demandCount_ = 0;
+    void installServedAreas(const ServedArea* areas, int count);
+    void applyServedAreas();
     int servedAreaCount_ = 0;
     int servedOwed_ = 0;
     // Counted over the current pass; published into `servedOwed_` when it wraps.
@@ -1600,6 +1649,25 @@ private:
     entity::EntityPools entityPools_;
     bool entitiesBound_ = false;
     void snapshotEntities();
+
+    // **The chunk half of entity saving** -- see `bindEntities`. True when the
+    // pools follow the columns at all: bound, and the world is this console's.
+    bool chunkEntities() const { return entitiesBound_ && !remote_; }
+    // A loaded grid cell or a served column holds (chunkX, chunkZ), so an
+    // entity standing there is saved in it rather than in level.dat.
+    bool holdsEntityColumn(i32 chunkX, i32 chunkZ) const;
+    static bool entityColumnNotHeld(void* ctx, i32 chunkX, i32 chunkZ);
+    // Every held column's records rewritten from the pools in one pass, and
+    // the ones that changed marked for the save that follows. Run in the same
+    // frame as `snapshotEntities`, so no entity can be in both or neither.
+    void stageEntities();
+    // A column joining the world / being let go, when the pools follow them.
+    void claimEntities(world::ChunkColumn& column);
+    bool storeEntities(world::ChunkColumn& column);
+    void releaseEntities(i32 chunkX, i32 chunkZ);
+    // `stageEntities`' index and `storeEntities`' list, kept so neither an
+    // autosave nor a column leaving allocates it afresh.
+    std::vector<entity::ChunkEntityRef> entityRefs_;
     int prefetchRings_ = 0;
     int autosaveSeconds_ = 0;
     i64 lastSaveMillis_ = 0;
@@ -1720,6 +1788,18 @@ private:
     // distinction `gridColumnRadius` above is about. See `tickColumn`.
     Cell* loadedCell(i32 chunkX, i32 chunkZ);
 
+    // **How many rings of columns to hold for a render distance.** The view's
+    // distance plus the ring its edge meshes need, but for a world that is
+    // simulated -- not a guest's mirror of one -- never less than the jar's
+    // tick area (`TickWorld::kChunkTickRadius`, the 19x19 chunks around the
+    // player) plus its own neighbour ring.
+    static int loadRadiusFor(int meshDistance, bool remote)
+    {
+        const int view = meshDistance + 1;
+        const int simulated = tick::TickWorld::kChunkTickRadius + 1;
+        return remote || view >= simulated ? view : simulated;
+    }
+
     int admitRadius() const
     {
         if (memoryBudget_ == 0) {
@@ -1735,6 +1815,7 @@ private:
     void enforceMemoryBudget(ChunkRenderer& renderer);
 
     static world::ChunkColumn* tickColumn(void* ctx, i32 chunkX, i32 chunkZ);
+    static void tickDemand(void* ctx, i32 chunkX, i32 chunkZ, int radius);
     static void tickBlockChanged(void* ctx, i32 x, int y, i32 z);
 
     // Recomputes the masks of the sections `tickBlockChanged` marked and hands

@@ -277,4 +277,100 @@ bool interceptDistance(const AABB& box, double fromX, double fromY, double fromZ
     return found;
 }
 
+RayHit bridgeTarget(const tick::TickWorld& world, double eyeX, double eyeY, double eyeZ,
+                    double dirX, double dirY, double dirZ, double feetX, double feetY,
+                    double feetZ, double reach)
+{
+    RayHit none;
+    if (dirY >= -1.0e-6) {
+        return none;
+    }
+    // The small bias keeps a player standing exactly on a block top (feet at
+    // an integer y) over that block's layer rather than the one above it.
+    const int layer = int(std::floor(feetY + 1.0e-4)) - 1;
+    const double t = (double(layer) + 0.5 - eyeY) / dirY;
+    if (t <= 0.0 || t > reach) {
+        return none;
+    }
+    const i32 tx = i32(std::floor(eyeX + dirX * t));
+    const i32 tz = i32(std::floor(eyeZ + dirZ * t));
+    if (layer < 0 || !block::isAir(world.blockAt(tx, layer, tz))) {
+        return none;
+    }
+
+    // The supporting neighbour: the nearest horizontal one to the player,
+    // and the block below only when there is no side to hang off.
+    int bestFace = -1;
+    double bestDistance = 0.0;
+    for (int f = 0; f < mesh::kFaceCount; ++f) {
+        const mesh::FaceOffset o = mesh::kFaceOffset[f];
+        const i32 nx = tx + o.dx;
+        const int ny = layer + o.dy;
+        const i32 nz = tz + o.dz;
+        if (ny < 0 || !block::def(world.blockAt(nx, ny, nz)).fullCube) {
+            continue;
+        }
+        const double dx = double(nx) + 0.5 - feetX;
+        const double dz = double(nz) + 0.5 - feetZ;
+        // Sides are measured from the feet; the block below is a last resort.
+        const double distance = o.dy != 0 ? 1.0e9 : dx * dx + dz * dz;
+        if (bestFace < 0 || distance < bestDistance) {
+            bestFace = f;
+            bestDistance = distance;
+        }
+    }
+    if (bestFace < 0) {
+        return none;
+    }
+
+    // The neighbour's face that looks back at the target is the opposite one.
+    const mesh::FaceOffset o = mesh::kFaceOffset[bestFace];
+    int back = 0;
+    for (int f = 0; f < mesh::kFaceCount; ++f) {
+        if (mesh::kFaceOffset[f].dx == -o.dx && mesh::kFaceOffset[f].dy == -o.dy
+            && mesh::kFaceOffset[f].dz == -o.dz) {
+            back = f;
+        }
+    }
+    RayHit hit;
+    hit.hit = true;
+    hit.x = tx + o.dx;
+    hit.y = layer + o.dy;
+    hit.z = tz + o.dz;
+    hit.face = mesh::Face(back);
+    hit.hitX = double(tx) + 0.5 - 0.5 * double(o.dx);
+    hit.hitY = double(layer) + 0.5 - 0.5 * double(o.dy);
+    hit.hitZ = double(tz) + 0.5 - 0.5 * double(o.dz);
+    return hit;
+}
+
+bool segmentBoxHit(const AABB& box, double ox, double oy, double oz, double dx, double dy,
+                   double dz, double maxT, double* hitT)
+{
+    double lo = 0.0;
+    double hi = maxT;
+    const double origin[3] = {ox, oy, oz};
+    const double direction[3] = {dx, dy, dz};
+    const double minimum[3] = {box.minX, box.minY, box.minZ};
+    const double maximum[3] = {box.maxX, box.maxY, box.maxZ};
+    for (int axis = 0; axis < 3; ++axis) {
+        if (direction[axis] == 0.0) {
+            if (origin[axis] < minimum[axis] || origin[axis] > maximum[axis]) return false;
+            continue;
+        }
+        double a = (minimum[axis] - origin[axis]) / direction[axis];
+        double b = (maximum[axis] - origin[axis]) / direction[axis];
+        if (a > b) {
+            const double swap = a;
+            a = b;
+            b = swap;
+        }
+        if (a > lo) lo = a;
+        if (b < hi) hi = b;
+        if (lo > hi) return false;
+    }
+    *hitT = lo;
+    return true;
+}
+
 }  // namespace mc::entity

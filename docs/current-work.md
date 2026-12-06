@@ -128,6 +128,15 @@ cobblestone stairs 2.0/3.3333 (matching cobblestone), wooden stairs 2.0/1.6667
 `stairs_take_their_models_hardness_not_a_torchs` in `tests/tool_rules_test.cpp`.
 Not seen on hardware.
 
+**Corrected 2026-12-06: the resistance was a third of the jar's.** `setResistance(x)`
+(`ly.b(F)`) stores `x * 3`, and `km`'s constructor passes `model.be / 3` -- the *stored*
+field over three, so a stair's setter argument is its model's own: 5.0 for wooden stairs and
+10.0 for cobblestone stairs, which is what AlphaSwitch's extractor (forwarding the model's setter
+values unchanged) wrote. The `/ 3.0` here divided the setter argument, and `verify()` agreed with
+the data because it made the same mistake. Explosions read `max(resistance * 3, hardness * 5)`, so
+both stairs stood at 10 where the jar has 15 and 30. The shared extractor and `blocks.json` are
+now AlphaSwitch's; `--verify` agrees with the jar on all 70 blocks.
+
 ## Under water looks like under water (2026-09-23)
 
 Head in water (or lava) now does what `EntityRenderer`/`ItemRenderer` do in the jar; before, it looked
@@ -3653,3 +3662,132 @@ Logs from that run, if still present: `/tmp/entity-tests.log`, `/tmp/entity-buil
 
 Documentation-only follow-up: root `AGENTS.md` now routes agents to `task-map.md`, this handoff,
 and bounded sections of the generated indexes; the former CLAUDE guide is in `working-guide.md`.
+
+## Done, uncommitted (2026-12-05): Switch backport round 2
+
+Picks: artifact `6dc0c2e5-c5b3-4ff4-b9cb-f186dbf67c5e`, db `picks/current` (51 of 54;
+not picked: pathcap, debugmenu, savetimers). Core merged three-way from AlphaSwitch
+`bb876d8..72c75bc` with `e501094` reverted (3DAlpha's `entity_range.hpp` already does
+a1.1.2's per-entity distance). No `MC_SECTION` timers. `kMobDrawBudget` stays 24. Host
+build, 3DS build and 2192 host tests pass. **Nothing has been run on hardware.**
+
+**All 51 picks are in**, core and 3DS side. The 3DS-only work, by where it lives:
+
+- `ctr/renderer.*`: two-sided leaf canopies (the cutout run drawn again unculled),
+  sky after the opaque passes at `kSkyDepth`, far plane `(distance + 1) * 16 * 1.414`,
+  guest fog (`setFogChunks`), crosshair hidden in third person, version text (a second
+  plain chat span, shadowed), inside-block overlay, vignette, entity shadows, clouds,
+  snowfall.
+- New PICA shaders `cloud.v.pica` and `snow.v.pica`. Shadows reuse the detail program:
+  stage 0 takes alpha from the vertex's red byte (`GPU_TEVOP_A_SRC_R`).
+- `ctr/textures.*`: `shadow.png`, `clouds.png`, `snow.png`, `misc/vignette.png`, and an
+  8 x 8 fog/fade ramp built in code.
+- `ctr/menu.*`: Graphics page, the slab and bridging rows in Extra Settings, splash
+  texts (`ctr/splash_defaults.*`, 3DAlpha's own list), version line top left, version
+  dots on world and pack rows.
+- `ctr/main.cpp`: bridging aim and outline, vignette level, inside-block tile, listener
+  yaw, guest fog easing, cloud ticks, the per-frame toggles.
+- `ctr/audio.*`: stereo pan through the ndsp mix, voice stealing by playback position.
+- `ctr/overlay.*`: drag to spread a stack, by stylus (Y held: one per slot).
+- `ctr/hud.cpp`, `core/gui/player_doll.*`: the figure's head turns and tips toward the
+  cursor.
+
+**Where the 3DS differs from the Switch, on purpose:**
+
+- **farclip:** the far plane only. The Switch's radial fog is not ported: a1.1.2's GL fog
+  is planar like the 3DS's, so once nothing is clipped everything past the fog end is
+  fully fogged anyway, and radial fog would need an eye uniform in every PICA shader.
+- **Clouds:** the fog and the Switch's edge fade go to the PICA as a texture coordinate
+  (texcoord1, the ramp on unit 1), because a slab is 96 blocks wide and a fog clamped
+  per vertex is wrong across it. The fade is in the depth, as the fog is, so the grid is
+  built 1.7x wider than the fade reaches (`kCloudReachPerFade`, the depth at a screen
+  corner being 0.59 of the distance). Not drawn under water or in lava, where the
+  exponential fog has the layer 99% fogged at its nearest.
+- **Snow:** built once a frame, in the left eye.
+- **Break crack:** keeps 3DAlpha's grown boxes rather than a depth offset.
+- **invdrag:** always on, as the Switch has it; no setting gates it.
+
+**Fire and shadows nearest-first across all entity pools** (the rest of `e501094`) came in
+with the shared core on 2026-12-06; see the next section.
+
+**Simulation radius (simradius)** came in with the core merge (`loadRadiusFor`). Measured
+on the host through the real generator: 441 columns and 6.5 MB of block data at every
+3DS render distance (2, 3, 4 and 6 all settle at load radius 10), where render distance
+4 held 121. The generator cache becomes `cacheColumnsFor(10)` = 256 columns, 8 MB. That
+is one ring past the Old 3DS's old ceiling (render distance 8, load radius 9), and the
+Old 3DS newlib heap is about 21 MB, so it is the console to watch: the memory budget
+(5/8 of the heap) still trims columns, but the generator cache is not in it.
+
+## One core for both ports (2026-12-06)
+
+`src/core`, `src/impl` and `tests/` are now **byte-identical in 3DAlpha and AlphaSwitch**, apart
+from `tests/about_test.cpp` (each port's own About text). They are ready to become one Git
+submodule; the submodule itself is not created. Host suite 2,282/2,282 in both repos (the
+Switch's run is sanitized); 3DS, Switch and Switch 2 builds all pass. **Not run on hardware.**
+
+**Per-port values moved out of core**, into `src/platform/port/` (globbed into
+`3dalpha_core` as `PORT_SOURCES`, so the host and the tests link each repo's own):
+
+- `port.cpp`: `settings::kSettingsPath` (`sdmc:/alpha/3ds.ini` here) and `net::ac::kGameTag`
+  (`3ds`). `ac_client_test` checks the server's vectors with this port's tag in them.
+- `about.hpp`/`about.cpp`, moved from `core/util/` with `git mv` (the rename is staged).
+
+**Per-port settings, set at start-up in `ctr/main.cpp`; core's defaults are the Switch's:**
+
+- `gui::setIconCubeHalfWidth(kIconCubeEvenColumns)`: the 24-pixel icons' even columns. The
+  default is isometric. `item_icon_test` checks both widths' golden hashes.
+- `entity::PathFinder::setNodeLimit(kInitialNodes)`: 1,024 nodes per search, no allocation in
+  the tick. The default is none. See docs/mobs-a1.1.2.md for why it is harmless.
+- The mob draw budget is the renderer's (`Renderer::kMobBudget` = 24), and the shell, eye,
+  flame and shadow buffers are sized from it with core's `*MaxVertices(budget)`.
+
+**AlphaSwitch's `e501094` (entity units) replaces `entity_range.hpp`.** Every entity builder
+writes `core/render/entity_units.hpp`'s piecewise encoding about the eye's block: 1/1024 of a
+block to 16 blocks, 1/256 to 48, 1/64 to 164. That is not a scale, so the old scaled matrix
+cannot express it:
+
+- `shaders/detail.v.pica` decodes it behind a bool uniform, `entityunits` (`ifu`). The meshers
+  and overlays leave it off and keep their single multiply.
+- `Renderer::setDetailMvp(mvp, entityUnits)` sets the matrix and the flag together, for every
+  detail draw. All twelve entity passes set it: particles, items, falling blocks, TNT,
+  paintings, arrows, boats, mobs (with the players' armour and held items), fire, carts, cart
+  blocks and signs.
+- libctru reports a bool's location from the float base, so `b0` is 104. citro3d re-sends its
+  bool copy after every program bind (both read from the disassembly).
+- The renderer refuses to start without the flag.
+- **Worth a look on a console:** a mob 20 to 40 blocks away and a sign 50 blocks away. Inside
+  16 blocks both decodes are the same.
+
+**Taken from AlphaSwitch because it was right:**
+
+- `data/a1.1.2/blocks.json` and `tools/extract_blocks.py` (stairs resistance; see "Stone
+  stairs" above).
+- Its superset files: file system, storage, region files, chunk cache and streamer stages, the
+  visible set's horizon test, the HUD, `core/diag`, the creative layout, the memory plan.
+
+**Kept from 3DAlpha:**
+
+- Remote movement prediction (`server_track`).
+- Background effect preload (`sample_stage`).
+- The random-tick table.
+- The faster noise and ore code.
+- The old world settings move.
+- The 3DS-only helpers: the figure, the stick pointer and the vignette image.
+- The record message.
+
+**Comments:** where both rewrote the same line, a jar reference (`kh.a(D)Z`) stays, and
+AlphaSwitch's mechanical rewrites of them do not. Neutral wording replaces "this console" in
+shared files.
+
+**What still differs outside `src/platform`:**
+
+- `tools/` packaging (`configure.py`'s manifest half, the CIA/NSP scripts).
+- `data/fonts` (Switch only).
+- The docs.
+
+The generated game headers (`build-host/gen/`) are identical; only `version_config.hpp`'s
+title differs, which comes from each manifest.
+
+Pre-merge snapshots and patches, while the scratchpad lasts:
+`/tmp/claude-1000/s/314795337063/scratchpad/converge/`.
+

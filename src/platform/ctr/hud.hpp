@@ -345,8 +345,17 @@ inline constexpr int kIconPixels = 24;
 //
 // `carried` is a hotbar index the picked-up stack is hovering over, or -1, and
 // means on this band what it means on the Items page above.
+//
+// `partial` is the frame's tick fraction, for **the pickup pop**: a slot whose
+// stack has `animationsToGo` left draws its icon squashed and stretched the way
+// `GuiIngame` does. The caller repaints the band every frame while one is
+// running -- see `hotbarPopping`.
 void drawHotbar(const gui::Surface& surface, const item::Inventory& inventory,
-                const gui::IconSheets& sheets, int cursor, int held, int carried);
+                const gui::IconSheets& sheets, int cursor, int held, int carried,
+                float partial = 0.0f);
+
+// Whether any hotbar stack is mid-pop, so the band has to be repainted.
+bool hotbarPopping(const item::Inventory& inventory);
 
 // Which hotbar slot a touch landed on, or -1 -- including every touch outside
 // the band, so a page can pass it every press it sees.

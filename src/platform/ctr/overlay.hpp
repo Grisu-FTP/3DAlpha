@@ -423,6 +423,19 @@ public:
     item::Inventory& editInventory() { return inventory_; }
     void inventoryEdited() { inventoryWritten(); }
 
+    // `InventoryPlayer.decrementAnimations`, once a player tick: the pickup
+    // pop's countdown. The band repaints on the tick that ends one, so the icon
+    // settles back to its own size.
+    void tickInventoryAnimations()
+    {
+        if (hud::hotbarPopping(inventory_)) {
+            hotbarDirty_ = true;
+        }
+        inventory_.tickAnimations();
+    }
+    // The frame's tick fraction, which the pop is drawn at.
+    void setTickPartial(float partial) { tickPartial_ = partial; }
+
     // **The game-over screen** -- `au`, GuiGameOver. a1.1.2 opens it the moment
     // health reaches zero and draws "Game over!", the score, and two buttons:
     // Respawn, and Title menu. **It does not pause the game** (a method of another original class is
@@ -670,6 +683,7 @@ private:
     // the cache flush the LCD needs happens when there was something to flush
     // and not once a frame.
     bool drawPlayerPage(const Camera& camera, bool cleared);
+    float tickPartial_ = 0.0f;
     bool drawLook(const gui::Surface& surface, const Camera& camera, bool cleared);
     void drawBlocks(const gui::Surface& surface);
 
@@ -773,6 +787,25 @@ private:
     void syncInventorySession();
     bool handleContainerInput(u32 down);
     void clickContainer(int index, int button);
+
+    // **Drag-placing by stylus**, the Switch port's Extra: a touch that lands
+    // on a slot able to take the carried stack starts a drag. Plain, it splits
+    // the stack evenly over every slot the stylus crosses, live, the rest
+    // staying on the cursor; with Y held it drops one item in each slot entered.
+    // A tap with no drag is the ordinary click. `continueDrag` runs every frame
+    // the stylus stays down.
+    void startDrag(int index, bool ones);
+    void continueDrag(int index);
+    void rebalanceDrag();
+    static constexpr int kMaxDragSlots = 64;
+    bool dragActive_ = false;
+    bool dragOnes_ = false;
+    int dragLast_ = -1;
+    int dragCount_ = 0;
+    int dragSlots_[kMaxDragSlots] = {};
+    int dragPlaced_[kMaxDragSlots] = {};
+    item::ItemStack dragProto_;
+    int dragTotal_ = 0;
     // X on a focused screen: `item::ContainerSession::quickMove`.
     void quickMoveContainer(int index);
     // Moves the chest window by `rows` and rebuilds the layout. False when it

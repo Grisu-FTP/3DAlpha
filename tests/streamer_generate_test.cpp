@@ -157,9 +157,10 @@ TEST(a_streamer_fills_an_empty_world_and_saves_what_it_makes)
     CHECK(stats.columnsResident > 0);
     CHECK_EQ(stats.columnsMissing, 0);
 
-    // The whole grid, and it is (2 * (2 + 1) + 1)^2 -- the load radius is one
-    // ring wider than the render distance.
-    CHECK_EQ(stats.columnsResident, 49);
+    // The whole grid. The load radius is one ring wider than the render
+    // distance, but a simulated world never holds less than the jar's 19x19
+    // tick area plus its neighbour ring: (2 * (9 + 1) + 1)^2.
+    CHECK_EQ(stats.columnsResident, 441);
 
     // The generator's own invariant, carried out to where a debug page can see
     // it. A non-zero count here means the cache was too small and columns came
@@ -411,7 +412,9 @@ TEST(generation_is_off_by_default_and_an_empty_world_stays_empty)
     CHECK(!streamer.stats().workerRunning);
     CHECK_EQ(streamer.stats().columnsResident, 0);
     CHECK_EQ(streamer.stats().generatedThisFrame, 0);
-    CHECK_EQ(streamer.stats().columnsMissing, 25);
+    // At least the view's own 5x5: the held area is wider now (the tick area), and
+    // how many of its columns have been probed by then depends on the frame budget.
+    CHECK(streamer.stats().columnsMissing >= 25);
     streamer.close(kNow);
 
     io::PosixFileSystem fs;
@@ -843,9 +846,10 @@ TEST(no_budget_changes_nothing)
 
     CHECK(runUntilSettled(streamer, renderer, 0, 0, budget, 20000) < 20000);
 
-    // The same 49 the older test asserts, and nothing evicted. This is the
-    // guard on every documented --fly number: the budget ships off.
-    CHECK_EQ(streamer.stats().columnsResident, 49);
+    // The same grid the older test asserts (441: the tick area's 19x19 plus its
+    // ring), and nothing evicted. This is the guard on every documented --fly
+    // number: the budget ships off.
+    CHECK_EQ(streamer.stats().columnsResident, 441);
     CHECK_EQ(int(streamer.stats().evictedForMemory), 0);
     CHECK_EQ(streamer.stats().admitRadius, streamer.loadRadius());
 
@@ -1186,9 +1190,10 @@ TEST(a_guest_just_past_the_hosts_render_distance_is_served_and_not_starved)
     budget.generatedPerFrame = 1;
     budget.meshesPerFrame = 8;
 
-    // A mesh distance of 2 is a load radius of 3 and a cell array of 6, so
-    // chunk 5 is inside the array and outside anything the grid will ever fill.
-    constexpr i32 kBandX = 5;
+    // A mesh distance of 2 is a load radius of 10 (the tick area's, see
+    // `loadRadiusFor`) and a cell array of 13, so chunk 12 is inside the array
+    // and outside anything the grid will ever fill.
+    constexpr i32 kBandX = 12;
     constexpr i32 kBandZ = 0;
     constexpr i32 kBlockX = kBandX * 16 + 7;
     constexpr i32 kBlockZ = kBandZ * 16 + 7;

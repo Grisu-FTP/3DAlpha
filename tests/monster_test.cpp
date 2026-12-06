@@ -235,7 +235,7 @@ TEST(a_zombie_walks_at_the_player_and_hits_when_it_arrives)
     // it is nearer than it started and it is holding a target.
     CHECK(cave.mobs.count() > zombie);
     CHECK(cave.mobs[zombie].body.x > startX + 1.0);
-    CHECK(cave.mobs[zombie].targetingPlayer);
+    CHECK(cave.mobs[zombie].targetsPlayer());
 
     // Standing on top of it, the fist lands and costs five.
     around = hunted(&harm, cave.mobs[zombie].body.x + 0.5, cave.mobs[zombie].body.z);
@@ -254,7 +254,7 @@ TEST(a_zombie_does_not_punch_through_a_floor)
     Harm harm;
     const int zombie = cave.add(MobType::Zombie, 0.5, 0.5);
     CHECK(zombie >= 0);
-    cave.mobs.at(zombie).targetingPlayer = true;
+    cave.mobs.at(zombie).target = entity::kTargetPlayer;
 
     // Feet at 44: 3 blocks up, so the boxes (41..42.8 and 44..45.8) miss.
     const MobSurroundings above = hunted(&harm, 0.7, 0.5, 44.0);
@@ -272,7 +272,7 @@ TEST(a_spider_hunts_in_the_dark_and_loses_interest_in_the_light)
     const int spider = dark.add(MobType::Spider, 0.5, 0.5);
     CHECK(spider >= 0);
     dark.run(20, hunted(&harm, 4.5, 0.5));
-    CHECK(dark.mobs[spider].targetingPlayer);
+    CHECK(dark.mobs[spider].targetsPlayer());
 
     // The same scene with the light on. `entityBrightness` reads two thirds up
     // the box, so the whole column is lit.
@@ -281,7 +281,7 @@ TEST(a_spider_hunts_in_the_dark_and_loses_interest_in_the_light)
     const int day = lit.add(MobType::Spider, 0.5, 0.5);
     CHECK(day >= 0);
     lit.run(20, hunted(&harm, 4.5, 0.5));
-    CHECK(!lit.mobs[day].targetingPlayer);
+    CHECK(!lit.mobs[day].targetsPlayer());
 }
 
 TEST(a_monster_that_is_hit_turns_on_whoever_hit_it)
@@ -291,9 +291,9 @@ TEST(a_monster_that_is_hit_turns_on_whoever_hit_it)
     Cave cave;
     const int skeleton = cave.add(MobType::Skeleton, 0.5, 0.5);
     CHECK(skeleton >= 0);
-    CHECK(!cave.mobs[skeleton].targetingPlayer);
+    CHECK(!cave.mobs[skeleton].targetsPlayer());
     cave.mobs.attack(cave.w(), skeleton, 1, true, 9.5, 0.5, true);
-    CHECK(cave.mobs[skeleton].targetingPlayer);
+    CHECK(cave.mobs[skeleton].targetsPlayer());
 
     // An animal hit by the same blow holds no target: `ag` has no
     // `findPlayerToAttack` and `attack` only sets the flag for `hostile` rows.
@@ -301,7 +301,7 @@ TEST(a_monster_that_is_hit_turns_on_whoever_hit_it)
     const int cow = field.add(MobType::Cow, 0.5, 0.5);
     CHECK(cow >= 0);
     field.mobs.attack(field.w(), cow, 1, true, 9.5, 0.5, true);
-    CHECK(!field.mobs[cow].targetingPlayer);
+    CHECK(!field.mobs[cow].targetsPlayer());
 }
 
 // ---------------------------------------------------------------------------
@@ -383,7 +383,7 @@ TEST(a_creeper_lights_at_three_blocks_and_the_fuse_runs_back_when_it_loses_you)
     Harm harm;
     const int creeper = cave.add(MobType::Creeper, 0.5, 0.5);
     CHECK(creeper >= 0);
-    cave.mobs.at(creeper).targetingPlayer = true;
+    cave.mobs.at(creeper).target = entity::kTargetPlayer;
 
     // Two blocks away: inside the three that lights it. Two ticks, so the fuse
     // is well short of thirty.
@@ -410,7 +410,7 @@ TEST(a_creeper_that_goes_off_takes_the_floor_with_it_and_leaves_no_gunpowder)
     Harm harm;
     const int creeper = cave.add(MobType::Creeper, 0.5, 0.5);
     CHECK(creeper >= 0);
-    cave.mobs.at(creeper).targetingPlayer = true;
+    cave.mobs.at(creeper).target = entity::kTargetPlayer;
     // A host gave it an id, so its guests can be told it went off.
     cave.mobs.at(creeper).entityId = 77;
 
@@ -482,7 +482,7 @@ TEST(a_skeleton_shoots_from_ten_blocks_and_waits_thirty_ticks)
 
     const int skeleton = cave.add(MobType::Skeleton, 0.5, 0.5);
     CHECK(skeleton >= 0);
-    cave.mobs.at(skeleton).targetingPlayer = true;
+    cave.mobs.at(skeleton).target = entity::kTargetPlayer;
 
     MobSurroundings around = hunted(&harm, 6.5, 0.5);
     around.shootArrow = &Bow::shoot;
@@ -523,7 +523,7 @@ TEST(a_skeletons_arrow_does_not_shoot_the_skeleton_that_fired_it)
 
     const int skeleton = cave.add(MobType::Skeleton, 0.5, 0.5);
     CHECK(skeleton >= 0);
-    cave.mobs.at(skeleton).targetingPlayer = true;
+    cave.mobs.at(skeleton).target = entity::kTargetPlayer;
     const int health = cave.mobs[skeleton].health;
 
     MobSurroundings around = hunted(&harm, 6.5, 0.5);
@@ -687,7 +687,7 @@ TEST(a_zombie_does_not_hunt_an_untargetable_player)
     around.player.targetable = false;
     cave.run(120, around);
 
-    CHECK(!cave.mobs[zombie].targetingPlayer);
+    CHECK(!cave.mobs[zombie].targetsPlayer());
     // And standing on top of one does not get anybody hit, however long it is
     // given -- the fist is `attackEntity`'s, and `attackEntity` is only ever
     // reached through a target.
@@ -708,12 +708,12 @@ TEST(a_zombie_drops_the_chase_on_the_tick_the_player_stops_being_a_target)
     CHECK(zombie >= 0);
 
     cave.run(40, hunted(&harm, 5.5, 0.5));
-    CHECK(cave.mobs[zombie].targetingPlayer);
+    CHECK(cave.mobs[zombie].targetsPlayer());
 
     MobSurroundings safe = hunted(&harm, 5.5, 0.5);
     safe.player.targetable = false;
     cave.run(1, safe);
-    CHECK(!cave.mobs[zombie].targetingPlayer);
+    CHECK(!cave.mobs[zombie].targetsPlayer());
 }
 
 TEST(a_creeper_does_not_light_for_an_untargetable_player)
@@ -792,15 +792,73 @@ TEST(a_punch_that_does_not_provoke_still_lands)
     // the same hit; only the grudge is gone.
     CHECK(cave.mobs.attack(cave.w(), zombie, 2, true, 3.0, 0.5, true, false, false));
     CHECK(cave.mobs[zombie].health < before);
-    CHECK(!cave.mobs[zombie].targetingPlayer);
+    CHECK(!cave.mobs[zombie].targetsPlayer());
 
     // Past the ten-tick invulnerability window, with nobody about -- so the
     // target below can only have come from the punch. The default is still a
     // provocation, which is what an arrow and a Survival punch both take.
     cave.run(20, MobSurroundings{});
-    CHECK(!cave.mobs[zombie].targetingPlayer);
+    CHECK(!cave.mobs[zombie].targetsPlayer());
     CHECK(cave.mobs.attack(cave.w(), zombie, 2, true, 3.0, 0.5, true));
-    CHECK(cave.mobs[zombie].targetingPlayer);
+    CHECK(cave.mobs[zombie].targetsPlayer());
+}
+
+// ---------------------------------------------------------------------------
+// Monsters against monsters
+// ---------------------------------------------------------------------------
+
+TEST(a_monster_hit_by_a_mob_turns_on_that_mob_and_not_the_player)
+{
+    Cave cave;
+    const int zombie = cave.add(MobType::Zombie, 0.5, 0.5);
+    const int skeleton = cave.add(MobType::Skeleton, 6.5, 0.5);
+    CHECK(zombie >= 0 && skeleton >= 0);
+    const u32 shooter = cave.mobs[skeleton].handle;
+    CHECK(shooter != 0);
+
+    // `EntityMob`'s attackEntityFrom stores whatever hit it: an arrow from a
+    // skeleton makes the zombie go for the skeleton.
+    CHECK(cave.mobs.attack(cave.w(), zombie, 1, true, 6.5, 0.5, true, false, true, shooter));
+    CHECK_EQ(cave.mobs[zombie].target, shooter);
+    CHECK(!cave.mobs[zombie].targetsPlayer());
+
+    // Not its own handle, and not nothing.
+    const u32 self = cave.mobs[zombie].handle;
+    cave.run(20, MobSurroundings{});
+    CHECK(cave.mobs.attack(cave.w(), zombie, 1, true, 6.5, 0.5, true, false, true, self));
+    CHECK_EQ(cave.mobs[zombie].target, shooter);
+}
+
+TEST(a_monster_hunts_the_mob_that_hit_it_and_hurts_it)
+{
+    Cave cave;
+    const int zombie = cave.add(MobType::Zombie, 0.5, 0.5);
+    const int skeleton = cave.add(MobType::Skeleton, 3.5, 0.5);
+    CHECK(zombie >= 0 && skeleton >= 0);
+    const i16 before = cave.mobs[skeleton].health;
+    const u32 zombieHandle = cave.mobs[zombie].handle;
+    cave.mobs.attack(cave.w(), zombie, 1, true, 3.5, 0.5, true, false, true,
+                     cave.mobs[skeleton].handle);
+
+    // No player anywhere: the only thing it can be walking at is the skeleton.
+    cave.run(200, MobSurroundings{});
+    CHECK(cave.mobs[skeleton].health < before);
+    // The skeleton was hit by a mob in turn and has turned on it.
+    CHECK(cave.mobs[skeleton].target == zombieHandle || cave.mobs[skeleton].health <= 0);
+}
+
+TEST(a_target_that_is_dead_is_dropped)
+{
+    Cave cave;
+    const int zombie = cave.add(MobType::Zombie, 0.5, 0.5);
+    const int skeleton = cave.add(MobType::Skeleton, 8.5, 0.5);
+    CHECK(zombie >= 0 && skeleton >= 0);
+    cave.mobs.attack(cave.w(), zombie, 1, true, 8.5, 0.5, true, false, true,
+                     cave.mobs[skeleton].handle);
+    CHECK(cave.mobs[zombie].target != 0);
+    cave.mobs.attack(cave.w(), skeleton, 100, true);
+    cave.run(2, MobSurroundings{});
+    CHECK_EQ(cave.mobs[zombie].target, 0u);
 }
 
 // ---------------------------------------------------------------------------
@@ -1501,7 +1559,7 @@ TEST(a_creeper_lit_by_a_guest_blasts_the_hosts_body_and_names_nothing_to_the_gue
     GuestBlows blows;
     const int creeper = cave.add(MobType::Creeper, 0.5, 0.5);
     CHECK(creeper >= 0);
-    cave.mobs.at(creeper).targetingPlayer = true;
+    cave.mobs.at(creeper).target = entity::kTargetPlayer;
     cave.mobs.at(creeper).entityId = 78;
 
     // The guest inside the three blocks that light it, the host further off

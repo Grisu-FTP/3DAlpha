@@ -167,3 +167,83 @@ TEST(worn_armour_is_drawn_over_the_body_from_its_own_sheet)
     CHECK_EQ(blues(-1), 0);
     CHECK(blues(0) > 0);
 }
+
+// **The head turns on top of the body** the same way round as the body does,
+// and the whole figure tips back when the cursor is above it: the face moves
+// toward the turn with the head alone, and a tip back pulls the face down the
+// screen as the top leans away.
+TEST(the_doll_turns_its_head_with_the_body_and_tips_toward_the_cursor)
+{
+    const std::vector<u8> sheet = markedSheet();
+    const auto faceCentre = [&](const gui::DollPose& pose, float* x, float* y) {
+        Canvas canvas;
+        gui::drawPlayerDoll(canvas.surface(), kFootX, kFootY, kScale, 0, 0, kW, kH,
+                            gui::DollSheets{sheet.data(), nullptr}, pose);
+        int count = 0;
+        float sx = 0.0f;
+        float sy = 0.0f;
+        for (int py = 0; py < kH; ++py) {
+            for (int px = 0; px < kW; ++px) {
+                if (isRed(canvas.at(px, py))) {
+                    sx += float(px);
+                    sy += float(py);
+                    ++count;
+                }
+            }
+        }
+        CHECK(count > 0);
+        *x = count > 0 ? sx / float(count) : 0.0f;
+        *y = count > 0 ? sy / float(count) : 0.0f;
+    };
+
+    float straightX = 0.0f;
+    float straightY = 0.0f;
+    faceCentre(gui::DollPose{}, &straightX, &straightY);
+
+    gui::DollPose turned;
+    turned.headYaw = 30.0f;
+    float turnedX = 0.0f;
+    float turnedY = 0.0f;
+    faceCentre(turned, &turnedX, &turnedY);
+    gui::DollPose bodyTurned;
+    bodyTurned.bodyYaw = 30.0f;
+    float bodyX = 0.0f;
+    float bodyY = 0.0f;
+    faceCentre(bodyTurned, &bodyX, &bodyY);
+    CHECK((turnedX - straightX) * (bodyX - straightX) > 0.0f);
+
+    // The top of the head, (8, 0) to (16, 8) on the skin page, in blue: a
+    // figure tipped back (positive) turns it away, one tipped forward shows it.
+    std::vector<u8> topped = sheet;
+    int pageX = 0;
+    int pageY = 0;
+    texture::skinOrigin(texture::EntitySkin::Player, &pageX, &pageY);
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 8; x < 16; ++x) {
+            u8* texel = &topped[(usize(pageY + y) * texture::kEntitySheetWidth
+                                 + usize(pageX + x)) * 4];
+            texel[0] = 0;
+            texel[1] = 0;
+            texel[2] = 255;
+        }
+    }
+    const auto blueCount = [&](float tilt) {
+        Canvas canvas;
+        gui::DollPose pose;
+        pose.tilt = tilt;
+        gui::drawPlayerDoll(canvas.surface(), kFootX, kFootY, kScale, 0, 0, kW, kH,
+                            gui::DollSheets{topped.data(), nullptr}, pose);
+        int count = 0;
+        for (int py = 0; py < kH; ++py) {
+            for (int px = 0; px < kW; ++px) {
+                const gui::Pixel c = canvas.at(px, py);
+                if ((c >> 11) == 0 && ((c >> 5) & 0x3F) == 0 && (c & 0x1F) > 8) {
+                    ++count;
+                }
+            }
+        }
+        return count;
+    };
+    CHECK_EQ(blueCount(30.0f), 0);
+    CHECK(blueCount(-30.0f) > 10);
+}

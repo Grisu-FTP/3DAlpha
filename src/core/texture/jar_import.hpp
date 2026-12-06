@@ -40,6 +40,9 @@ struct ImportResult {
     int copied = 0;   // png entries written
     int skipped = 0;  // entries that were not png, or whose name was unsafe
     int known = 0;    // how many of kA112Files came across
+    // Minecraft version the jar belongs to ("a1.1.2", hotfix dropped), also written into the
+    // pack as 3dalpha_version.txt. Empty when the jar does not say.
+    std::string version;
 
     bool ok() const { return error == PackError::Ok; }
 };

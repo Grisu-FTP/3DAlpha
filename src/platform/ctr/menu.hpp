@@ -232,6 +232,9 @@ struct PauseChoice {
     settings::Difficulty difficulty = settings::Difficulty::Normal;
     // The one Extra Setting that changes play rather than generation.
     bool improvedFencePlacement = false;
+    // And the other two placement settings, on the same terms.
+    bool improvedSlabPlacement = false;
+    bool bedrockBridging = false;
 
     // Multiplayer's Chat row: what was typed, for the caller to send. Empty
     // when nothing was.
@@ -375,6 +378,19 @@ public:
     // PauseChoice::atlasChanged says the pack was swapped.
     const texture::AtlasImage& atlas() const { return atlas_; }
 
+    // **The Graphics page's toggles and the version line**, as 3ds.ini holds
+    // them. The game reads them every frame, so a change on the pause menu's
+    // Graphics page shows as soon as the world is back. See
+    // `settings::GameSettings`.
+    struct Graphics {
+        bool viewBobbing = true;
+        bool entityShadows = true;
+        bool clouds = true;
+        bool vignette = true;
+        bool showVersion = false;
+    };
+    const Graphics& graphics() const { return graphics_; }
+
     // The pack's darkened dirt tile, as `buildBackground` produced it: 32 x 32
     // RGBA, or empty when the pack has none and the atlas could not supply one
     // either. **The bottom screen's HUD tiles it behind its panels**, which is
@@ -399,6 +415,13 @@ public:
     // the same pass and the same terms: always `kWaterOverlayBytes`, the
     // stand-in when the pack has none. See core/texture/water_overlay_image.hpp.
     const std::vector<u8>& waterOverlay() const { return waterOverlay_; }
+    // The pack's `misc/vignette.png` at 64 x 64, or empty for none.
+    const std::vector<u8>& vignette() const { return vignette_; }
+    // The pack's `shadow.png` at 64 x 64, or the stand-in disc.
+    const std::vector<u8>& shadowSheet() const { return shadowSheet_; }
+    // The pack's `clouds.png` and `snow.png`; empty for a pack without one.
+    const std::vector<u8>& cloudSheet() const { return cloudSheet_; }
+    const std::vector<u8>& snowSheet() const { return snowSheet_; }
 
     // **Multiplayer's pause menu**, which is a1.1.2's `ie` with a server behind
     // it: Resume, Chat, Options, Disconnect. World Settings is not offered,
@@ -429,6 +452,9 @@ private:
         Title,
         Worlds,
         Options,
+        // Options' Graphics row: the toggles a1.1.2 tied to fancy graphics and
+        // the version line. Shared with the pause menu like Options is.
+        Graphics,
         ConfirmDelete,
         TexturePacks,
         PickJar,
@@ -605,6 +631,7 @@ private:
     // The tooltip for each row, into `infoBody_`. Colour codes, not escapes:
     // it is drawn in the pack's font.
     void buildOptionsInfo(int row);
+    void buildGraphicsInfo(int row);
     void buildWorldSettingsInfo(int row);
     void buildExtraSettingsInfo(int row);
 
@@ -783,6 +810,7 @@ private:
     bool askServerText(const char* hint, const std::string& current, int maxChars,
                        std::string* out, bool numeric = false);
     void handleOptions(u32 down);
+    void handleGraphics(u32 down);
     void handleWorldSettings(u32 down);
     void handleExtraSettings(u32 down);
     void handleWorldPack(u32 down);
@@ -1050,6 +1078,7 @@ private:
     void drawConfirmDeleteServer();
     void drawDisconnected();
     void drawOptions();
+    void drawGraphics();
     void drawWorldSettings();
     void drawExtraSettings();
     void drawWorldPack();
@@ -1142,6 +1171,8 @@ private:
     std::string worldCursorName_;
     int optionsCursor_ = 0;
     int optionsScroll_ = 0;
+    int graphicsCursor_ = 0;
+    int graphicsScroll_ = 0;
     int worldSettingsCursor_ = 0;
     int worldSettingsScroll_ = 0;
     int extraCursor_ = 0;
@@ -1269,6 +1300,10 @@ private:
     texture::FontImage fontImage_;
     std::vector<u8> particleSheet_;
     std::vector<u8> waterOverlay_;
+    std::vector<u8> vignette_;
+    std::vector<u8> shadowSheet_;
+    std::vector<u8> cloudSheet_;
+    std::vector<u8> snowSheet_;
     std::vector<u8> backgroundTile_;
     // Which pack the two above came from, so a second visit to the menu costs
     // an upload and not three card reads.
@@ -1280,6 +1315,14 @@ private:
 
     BitmapFont font_;
     Background background_;
+
+    // **The title screen's splash.** The pack's `title/splashes.txt` when it has
+    // one, read with the rest of its art; 3DAlpha's own list otherwise. One is
+    // picked each time the title screen comes back, as a new `GuiMainMenu` does.
+    std::vector<std::string> splashes_;
+    std::string splash_;
+    void pickSplash();
+    void drawSplash(float logoRight, float logoBottom);
 
     // Bumped by every successful selectPack. The pause menu reports a changed
     // atlas by comparing this across the visit rather than by comparing
@@ -1306,6 +1349,7 @@ private:
     int maxDistance_ = 0;
     int autosaveSeconds_ = 0;
     int chunkCacheMB_ = 0;
+    Graphics graphics_;
 
     // 0..100, the original's own units. -1 from the settings file means "not
     // chosen yet" and is resolved to 100 on the way in, so nothing downstream

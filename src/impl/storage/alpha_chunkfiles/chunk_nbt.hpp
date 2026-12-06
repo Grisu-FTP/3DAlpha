@@ -23,9 +23,12 @@
 // payloads are raw zlib, and keeping the wrapper out of here is what lets both
 // share one decoder. See core/util/compress.hpp.
 //
-// Tags not listed above -- and Entities/TileEntities until there is an entity
-// system -- are carried through verbatim, so a load/save cycle never destroys
-// data written by a server, a tool, or a later game version.
+// `Entities` becomes `ChunkColumn::entities`, one raw record per compound, and
+// is always written back before `TileEntities` -- the jar's order. What the
+// records mean is core/entity/chunk_entities' business, not this slot's.
+//
+// Tags not listed above are carried through verbatim, so a load/save cycle
+// never destroys data written by a server, a tool, or a later game version.
 
 #include "core/util/span.hpp"
 #include "core/util/types.hpp"

@@ -283,6 +283,10 @@ private:
     {
         return effects_ != nullptr ? effects_->entities.arrows : nullptr;
     }
+    entity::SnowballSystem* snowballs() override
+    {
+        return effects_ != nullptr ? effects_->entities.snowballs : nullptr;
+    }
     void useItem(const UseRequest& request) override;
     entity::BoatSystem* boats() override
     {

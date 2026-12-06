@@ -33,6 +33,20 @@ bool parsePort(std::string_view text, u16* out)
     return true;
 }
 
+// The device-scoped shape every `u-` namespace shares: the prefix, then
+// `size` bytes as lowercase hex.
+std::string deviceIdentity(const char* prefix, const u8* bytes, usize size)
+{
+    static const char kHex[] = "0123456789abcdef";
+    std::string out = prefix;
+    out.reserve(out.size() + size * 2);
+    for (usize i = 0; i < size; ++i) {
+        out.push_back(kHex[(bytes[i] >> 4) & 0xF]);
+        out.push_back(kHex[bytes[i] & 0xF]);
+    }
+    return out;
+}
+
 }  // namespace
 
 u8 friendCodeChecksum(u32 principalId)
@@ -60,14 +74,54 @@ std::string identityFor(u32 principalId)
     return std::string("3ds:") + digits;
 }
 
+std::string wiiUIdentityFor(u32 principalId)
+{
+    if (principalId == 0) {
+        return std::string();
+    }
+    // Ten digits, zero-padded: the width of `u32::MAX`, which is what the
+    // server canonicalises to. See `canonical_principal_id` there.
+    char digits[16];
+    std::snprintf(digits, sizeof(digits), "%010lu", static_cast<unsigned long>(principalId));
+    return std::string("wiiu:") + digits;
+}
+
+std::string wiiUDeviceIdentity(const u8 bytes[kWiiUDeviceIdBytes])
+{
+    return deviceIdentity("wiiu:u-", bytes, kWiiUDeviceIdBytes);
+}
+
+std::string switchDeviceIdentity(const u8 bytes[kSwitchDeviceIdBytes])
+{
+    return deviceIdentity("switch:u-", bytes, kSwitchDeviceIdBytes);
+}
+
+std::string otherDeviceIdentity(const u8 bytes[kOtherDeviceIdBytes])
+{
+    return deviceIdentity("other:u-", bytes, kOtherDeviceIdBytes);
+}
+
 bool loadOrCreateIdentity(io::FileSystem& fs, const char* keyPath, u32 principalId,
                           RandomFn random, void* randomContext, Identity* out,
                           std::string* error)
 {
-    *out = Identity();
-    out->name = identityFor(principalId);
-    if (out->name.empty()) {
+    const std::string identity = identityFor(principalId);
+    if (identity.empty()) {
+        *out = Identity();
         *error = "This console has no friend code to play under.";
+        return false;
+    }
+    return loadOrCreateIdentityNamed(fs, keyPath, identity, random, randomContext, out, error);
+}
+
+bool loadOrCreateIdentityNamed(io::FileSystem& fs, const char* keyPath,
+                               const std::string& identity, RandomFn random,
+                               void* randomContext, Identity* out, std::string* error)
+{
+    *out = Identity();
+    out->name = identity;
+    if (out->name.empty()) {
+        *error = "This console has no account to play under.";
         return false;
     }
 

@@ -75,8 +75,9 @@ Thumbs.db
 /srv/
 *.jar
 
-# The ELF matching whatever is in build/ right now. It is a live pointer, not an
-# archived crash -- crashlogs/<dir>/*.elf are the pairs worth keeping, and this one
-# is replaced on every build. Tracking it added a 27 MB blob to history per rebuild.
+# Debug ELFs from builds (27-59 MB each). They are kept on the maintainer's disk beside the
+# Luma dumps they resolve, but are not tracked: each is a large blob nobody cloning the repo
+# can use against their own build. The resolved output (analysis.txt) is what is committed.
 # See crashlogs/README.md.
-/crashlogs/current-build.elf
+/crashlogs/*.elf
+/crashlogs/*/*.elf

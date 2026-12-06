@@ -1,9 +1,32 @@
-// The selection outline's geometry. See outline.hpp for why it is triangles.
+// The selection outline's geometry. See outline.hpp for why there are two
+// builders and which console uses which.
 
 #include "core/render/outline.hpp"
 
 namespace mc::render {
 namespace {
+
+// The original's expansion, then everything relative to the origin. The
+// subtraction is the last thing done in double.
+struct Corners {
+    double x0, y0, z0, x1, y1, z1;
+};
+
+Corners expanded(const AABB& box, double originX, double originY, double originZ)
+{
+    return Corners{
+        box.minX - kOutlineExpand - originX, box.minY - kOutlineExpand - originY,
+        box.minZ - kOutlineExpand - originZ, box.maxX + kOutlineExpand - originX,
+        box.maxY + kOutlineExpand - originY, box.maxZ + kOutlineExpand - originZ,
+    };
+}
+
+void emitPoint(double x, double y, double z, OutlineVertex* out)
+{
+    out->x = float(x);
+    out->y = float(y);
+    out->z = float(z);
+}
 
 // One axis-aligned box, as six quads wound counter-clockwise when seen from
 // outside -- the winding the renderer culls against.
@@ -44,6 +67,47 @@ int emitBox(double minX, double minY, double minZ, double maxX, double maxY, dou
 
 }  // namespace
 
+int buildOutlineLines(const AABB& box, double originX, double originY, double originZ,
+                      OutlineVertex* out, int max)
+{
+    if (out == nullptr || max < kOutlineLineVertexCount) {
+        return 0;
+    }
+
+    const Corners c = expanded(box, originX, originY, originZ);
+    const double xs[2] = {c.x0, c.x1};
+    const double ys[2] = {c.y0, c.y1};
+    const double zs[2] = {c.z0, c.z1};
+
+    int n = 0;
+
+    // The four edges running along X, at each combination of the y and z faces.
+    for (const double y : ys) {
+        for (const double z : zs) {
+            emitPoint(c.x0, y, z, out + n++);
+            emitPoint(c.x1, y, z, out + n++);
+        }
+    }
+
+    // The four along Y.
+    for (const double x : xs) {
+        for (const double z : zs) {
+            emitPoint(x, c.y0, z, out + n++);
+            emitPoint(x, c.y1, z, out + n++);
+        }
+    }
+
+    // And the four along Z.
+    for (const double x : xs) {
+        for (const double y : ys) {
+            emitPoint(x, y, c.z0, out + n++);
+            emitPoint(x, y, c.z1, out + n++);
+        }
+    }
+
+    return n;
+}
+
 int buildOutline(const AABB& box, double originX, double originY, double originZ,
                  OutlineVertex* out, int max)
 {
@@ -51,40 +115,32 @@ int buildOutline(const AABB& box, double originX, double originY, double originZ
         return 0;
     }
 
-    // The original's expansion, then everything relative to the origin. The
-    // subtraction is the last thing done in double.
-    const double x0 = box.minX - kOutlineExpand - originX;
-    const double y0 = box.minY - kOutlineExpand - originY;
-    const double z0 = box.minZ - kOutlineExpand - originZ;
-    const double x1 = box.maxX + kOutlineExpand - originX;
-    const double y1 = box.maxY + kOutlineExpand - originY;
-    const double z1 = box.maxZ + kOutlineExpand - originZ;
-
+    const Corners c = expanded(box, originX, originY, originZ);
     const double t = kOutlineHalfThickness;
 
     int n = 0;
 
     // The four edges running along X, at each combination of the y and z faces.
-    const double ys[2] = {y0, y1};
-    const double zs[2] = {z0, z1};
+    const double ys[2] = {c.y0, c.y1};
+    const double zs[2] = {c.z0, c.z1};
     for (const double y : ys) {
         for (const double z : zs) {
-            n += emitBox(x0 - t, y - t, z - t, x1 + t, y + t, z + t, out + n);
+            n += emitBox(c.x0 - t, y - t, z - t, c.x1 + t, y + t, z + t, out + n);
         }
     }
 
     // The four along Y.
-    const double xs[2] = {x0, x1};
+    const double xs[2] = {c.x0, c.x1};
     for (const double x : xs) {
         for (const double z : zs) {
-            n += emitBox(x - t, y0 - t, z - t, x + t, y1 + t, z + t, out + n);
+            n += emitBox(x - t, c.y0 - t, z - t, x + t, c.y1 + t, z + t, out + n);
         }
     }
 
     // And the four along Z.
     for (const double x : xs) {
         for (const double y : ys) {
-            n += emitBox(x - t, y - t, z0 - t, x + t, y + t, z1 + t, out + n);
+            n += emitBox(x - t, y - t, c.z0 - t, x + t, y + t, c.z1 + t, out + n);
         }
     }
 

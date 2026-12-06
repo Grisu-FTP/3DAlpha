@@ -26,6 +26,7 @@ constexpr int withinChunk(i32 block)
 void PopulationView::reset(i32 originChunkX, i32 originChunkZ, int countX, int countZ,
                            u8* const* columns)
 {
+    live_ = LiveBlocks{};
     originChunkX_ = originChunkX;
     originChunkZ_ = originChunkZ;
     countX_ = countX < kMaxColumns ? countX : kMaxColumns;
@@ -164,8 +165,20 @@ u8* PopulationView::columnFor(i32 x, i32 z) const
     return columns_[usize(ix * kMaxColumns + iz)];
 }
 
+void PopulationView::resetLive(const LiveBlocks& live)
+{
+    live_ = live;
+    countX_ = 0;
+    countZ_ = 0;
+    refusedOutOfWindow_ = 0;
+    writtenColumns_ = 0;
+}
+
 u8 PopulationView::blockAt(i32 x, i32 y, i32 z) const
 {
+    if (live_.get != nullptr) {
+        return live_.get(live_.ctx, x, int(y), z);
+    }
     if (y < 0 || y >= 128) {
         return 0;
     }
@@ -185,6 +198,9 @@ bool PopulationView::setBlock(i32 x, i32 y, i32 z, u8 id)
     }
     if (y < 0 || y >= 128) {
         return false;
+    }
+    if (live_.set != nullptr) {
+        return live_.set(live_.ctx, x, int(y), z, id);
     }
 
     u8* column = columnFor(x, z);

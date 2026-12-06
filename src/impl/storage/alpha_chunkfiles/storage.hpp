@@ -15,6 +15,7 @@
 #include "impl/storage/alpha_chunkfiles/chunk_path.hpp"
 
 #include <string>
+#include <unordered_set>
 #include <string_view>
 #include <vector>
 
@@ -74,6 +75,12 @@ public:
     bool hasChunk(i32 x, i32 z);
     bool loadChunk(i32 x, i32 z, world::ChunkColumn* out);
     bool saveChunk(const world::ChunkColumn& chunk);
+    // **Where the last `saveChunk` that failed stopped**: 1 the world is not
+    // open, 2 no path for these coordinates, 3 the column would not encode, 4 the
+    // directory could not be made, 5 the compressor failed, 6 the write was
+    // refused -- and then `lastFsError` says why the card said no.
+    int lastSaveStage() const { return lastSaveStage_; }
+    int lastFsError() const { return fs_.lastWriteError(); }
     bool removeChunk(i32 x, i32 z);
 
     // Rewrites session.lock with a fresh timestamp and remembers it.
@@ -116,6 +123,7 @@ public:
     bool listChunkGroup(i32 x, i32 z, void* context, world::ChunkVisitor visit);
 
 private:
+    int lastSaveStage_ = 0;
     bool readAndInflate(const char* path, usize maxFile, usize maxNbt,
                         std::vector<u8>* out);
     bool deflateAndWrite(const char* path, ConstByteSpan nbt);
@@ -136,6 +144,18 @@ private:
     // where every file operation is an IPC round trip, that is the kind of
     // saving that actually shows up.
     std::string lastChunkDir_;
+
+    // **And remembering only the last one is not enough for a whole-world
+    // save.** Alpha scatters chunks over `x & 63` / `z & 63`, so a save that
+    // walks a loaded area in any order alternates between dozens of folders and
+    // the one-entry cache misses almost every time. Each miss is a
+    // `makeDirectories` walk -- on the Wii U seven `mkdir` round trips and a
+    // `stat`, none of which the card needs after the first -- which is most of
+    // what made Exit World look like a freeze on hardware. The set is bounded
+    // and simply cleared when it grows past that: a world big enough to fill it
+    // has already paid for the folders in it.
+    std::unordered_set<std::string> chunkDirs_;
+    static constexpr usize kMaxRememberedDirs = 512;
 };
 
 }  // namespace mc::alpha

@@ -24,6 +24,11 @@ struct ItemStack {
     // numbering is the save format's, not ours.
     i8 slot = 0;
 
+    // `ItemStack.animationsToGo`: set to 5 when an item is picked up into this
+    // stack and counted down once per player tick, which the hotbar draws as a
+    // squash-and-stretch of the icon. Transient: never saved or sent.
+    i8 animationsToGo = 0;
+
     // Per-stack tags we do not model. Empty for every real a1.1.2 file, kept so
     // that a world touched by a tool still round-trips.
     nbt::PreservedTags preserved;

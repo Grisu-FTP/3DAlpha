@@ -204,9 +204,8 @@ void notifySix(TickWorld& world, i32 x, int y, i32 z, BlockId self)
 // something to hang from.
 //
 // **A face the original does not test answers "still supported", and 6 is one
-// of them.** `BlockLever`'s method is a run of five tests of the form not a normal
-// cube and metadata equal to n lines, n from 1 to 5, each of which *sets* a
-// drop flag; a
+// of them.** `BlockLever.onNeighborBlockChange` is a run of five `if (!isBlockNormalCube(..) &&
+// meta == n)` lines, n from 1 to 5, each of which *sets* a drop flag; a
 // metadata the chain never names leaves the flag alone and the block stays.
 // A floor lever is 5 **or 6** -- `BlockLever.onBlockAdded` writes
 // 5 plus a draw below 2, which is which way round the handle lies -- so half of
@@ -319,6 +318,19 @@ bool canProvidePower(BlockId b)
     default:
         return false;
     }
+}
+
+void switchRemoved(TickWorld& world, i32 x, int y, i32 z, BlockId self)
+{
+    if ((int(world.dataAt(x, y, z)) & 8) == 0) return;
+    notifyAttached(world, x, y, z, self);
+}
+
+void plateRemoved(TickWorld& world, i32 x, int y, i32 z, BlockId self)
+{
+    if (world.dataAt(x, y, z) == 0) return;
+    world.notifyNeighbours(x, y, z, self);
+    world.notifyNeighbours(x, y - 1, z, self);
 }
 
 bool providesPowerTo(const TickWorld& world, i32 x, int y, i32 z, int side, BlockId self)
@@ -575,8 +587,7 @@ void pressurePlateSense(TickWorld& world, i32 x, int y, i32 z, BlockId self)
         double(float(x + 1) - kInset),    double(y) + 0.25,    double(float(z + 1) - kInset),
     };
 
-    // the non-empty test on the list. The list itself is never read, so the
-    // seam is a
+    // `list.size() > 0`. The list itself is never read, so the seam is a
     // predicate; see TickWorld::anyEntityIn.
     const bool armed = world.anyEntityIn(box, plateFilter(self));
 
@@ -772,8 +783,7 @@ void leverPlaced(TickWorld& world, i32 x, int y, i32 z, BlockId self)
     // * **5 plus a draw below 2**, which is which way round a floor lever's
     //     handle lies. Both `onBlockAdded` and `onBlockPlaced` roll it and a
     //     `(id, face)` table can carry neither, so the roll happens here. It is
-    // `World.rand` in the original and the world's own random generator here,
-    // which is the
+    //     `World.rand` in the original and `world.random()` here, which is the
     //     same source; the random tick's positions come out of the update LCG
     //     and are not disturbed by it.
     //

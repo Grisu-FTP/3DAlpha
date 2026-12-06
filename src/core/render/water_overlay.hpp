@@ -6,16 +6,8 @@
 // nothing over the screen; this is the sheet of `water.png` the original lays
 // over the world, the hand and the flames.
 //
-// One quad in camera space with the modelview at identity, and all of it is:
-//
-//     float b = player.getEntityBrightness(partialTicks);
-//     glColor4f(b, b, b, 0.5F);                       // blended
-//     float du = -player.rotationYaw / 64.0F;
-//     float dv = player.rotationPitch / 64.0F;
-//     (-1, -1, -0.5)  uv (4 + du, 4 + dv)
-//     ( 1, -1, -0.5)  uv (0 + du, 4 + dv)
-//     ( 1,  1, -0.5)  uv (0 + du, 0 + dv)
-//     (-1,  1, -0.5)  uv (4 + du, 0 + dv)
+// One quad in camera space with the modelview at identity, and all of it is: a 0.5-alpha
+// blend tinted by the player's brightness, textured with UVs scrolled by yaw/64 and pitch/64.
 //
 // Two units across at half a block from the eye is well past the edge of the
 // screen at any field of view the options offer, so the quad simply covers the

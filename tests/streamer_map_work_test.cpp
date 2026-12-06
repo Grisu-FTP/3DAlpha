@@ -90,6 +90,15 @@ int settle(WorldStreamer& streamer, ChunkRenderer& renderer, i32 cx, i32 cz,
     return n;
 }
 
+// **How long `settle` waits before it gives up.** A guard against looping for
+// ever, not a performance bound. The world held is the whole simulated square
+// (`loadRadiusFor`: the tick radius plus its ring, 21x21 columns) however small
+// the render distance, and the generation worker is the bottleneck: a
+// sanitised Debug build needs about 5600 frames on a fast desktop whatever the
+// per-frame budget is, and a hosted runner needs more. Not tied to the old
+// 7x7 square, which at 6000 left no room at all.
+constexpr int kSettleFrames = 30000;
+
 // Everything a test world needs, so the four cases below read as the thing they
 // are about rather than as setup.
 struct World {
@@ -148,7 +157,7 @@ struct World {
     void step(i32 cx, i32 cz) { frame(streamer, renderer, counter++, cx, cz, budget); }
     int settleAt(i32 cx, i32 cz)
     {
-        return settle(streamer, renderer, cx, cz, budget, &counter, 6000);
+        return settle(streamer, renderer, cx, cz, budget, &counter, kSettleFrames * mc::test::slowScale());
     }
 };
 
@@ -405,7 +414,7 @@ TEST(an_offer_made_while_the_world_is_still_being_generated_never_holds_generati
     // past. `settleAt` gives up rather than looping for ever, so a settled
     // world is the assertion and the frame count is only the guard on it.
     const int frames = w.settleAt(kChunkX, kChunkZ);
-    CHECK(frames < 6000);
+    CHECK(frames < kSettleFrames * mc::test::slowScale());
     CHECK(w.streamer.stats().pendingGeneration == 0);
     CHECK(w.streamer.generationIdle());
     CHECK(ran >= 0);

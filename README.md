@@ -38,6 +38,8 @@ from Options → Texture Pack. Put an original `resources/` folder in `sd:/alpha
 which a1.1.2 downloaded at runtime and never shipped. Without either, the game is complete and
 playable — placeholder textures, no audio.
 
+For more Information check out [The Wiki](https://github.com/Grisu-FTP/3DAlpha/wiki)
+
 Music also needs a DSP firmware, dump your own console's with Luma3DS's Rosalina menu → Miscellaneous options → Dump DSP firmware. Without it the game runs silently and Options → Sound says why. With both, background music starts on a1.1.2's
 own timer — once in the first ten minutes, then after every 20–40 minutes of quiet. See
 [docs/audio-a1.1.2.md](docs/audio-a1.1.2.md).

@@ -840,6 +840,7 @@ private:
     // rather than the entity sheet -- which is why it is a pass of its own.
     void drawMinecartBlocks(const C3D_Mtx& viewProjection, i32 originChunkX,
                             i32 originChunkZ);
+    void buildMobPasses(double eyeBlockX, double eyeBlockY, double eyeBlockZ);
     void drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ);
     void drawEntityFire(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ);
     void drawSigns(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ);
@@ -1016,6 +1017,34 @@ private:
     const mc::texture::FontImage* signFont_ = nullptr;
     // What every pool above is drawn from. See `setScene`.
     mc::play::EntityScene scene_;
+
+    // **How many vertices each entity buffer above holds this frame.** The
+    // geometry is about the camera's block and is culled by one frustum for
+    // both eyes; only the matrix it is drawn through differs. So the first eye
+    // builds and flushes it, and the second draws what is there.
+    struct BuiltEntities {
+        int particles[3] = {};  // terrain, particles, items: the sheets in draw order
+        int items[2] = {};      // terrain sheet, items sheet
+        int fallingBlocks = 0;
+        int primedTnt = 0;
+        int tntFlashes = 0;  // entities, not vertices
+        float tntFlashAlpha[mc::render::kPrimedTntFlashBudget] = {};
+        int paintings = 0;
+        int arrows = 0;
+        int boats = 0;
+        int minecarts = 0;
+        int minecartBlocks = 0;
+        int mobs = 0;  // with the spawners' miniatures and the players' bodies
+        int mobShells = 0;
+        int mobEyes = 0;
+        mc::render::PlayerPasses players;
+        int fire = 0;
+        int signs[2] = {};  // boards, text
+        int shadows = 0;
+    };
+    BuiltEntities built_;
+    // True while the first eye is drawn.
+    bool buildEntities_ = false;
     void* heldVerts_ = nullptr;
     // Eight vertices, 128 bytes, written once at init: the overlay has no
     // inputs, and the flames move because the tiles they sample do.

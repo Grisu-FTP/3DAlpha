@@ -620,7 +620,7 @@ bool Renderer::buildOutlinePipeline(const void* shbin, u32 shbinSize)
         }
         GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * 4);
     }
-    // 16 KB for the shadows, rebuilt in each eye as the entity flames are.
+    // 16 KB for the shadows, rebuilt each frame as the entity flames are.
     // See core/render/shadow_mesh.hpp.
     shadowVerts_ = linearAlloc(sizeof(mesh::DetailVertex) * usize(kMaxShadowVertices));
     // 56 KB for the snow, rebuilt once a frame. See core/render/snow_mesh.hpp.
@@ -692,6 +692,16 @@ bool Renderer::buildOutlinePipeline(const void* shbin, u32 shbinSize)
            && chatStrips_ != nullptr;
 }
 
+// What was just built, out of the data cache for the GPU. An empty pass makes no
+// system call.
+template <class Vertex>
+static void flushVertices(const Vertex* verts, int count)
+{
+    if (count > 0) {
+        GSPGPU_FlushDataCache(verts, sizeof(Vertex) * u32(count));
+    }
+}
+
 void Renderer::setScene(const mc::play::EntityScene& scene, const Camera& camera, float partial,
                         const mc::texture::FontImage* font)
 {
@@ -744,7 +754,6 @@ void Renderer::drawParticles(const C3D_Mtx& viewProjection, i32 originChunkX,
     const double eyeBlockX = std::floor(particleEyeX_);
     const double eyeBlockY = std::floor(particleEyeY_);
     const double eyeBlockZ = std::floor(particleEyeZ_);
-    const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
 
     auto* verts = static_cast<mesh::DetailVertex*>(particleVerts_);
 
@@ -761,40 +770,39 @@ void Renderer::drawParticles(const C3D_Mtx& viewProjection, i32 originChunkX,
     //
     // The three share one `DrawCutoff`, settled by the first -- which is handed
     // the whole buffer, as `draw_budget.hpp` requires.
-    struct Span {
-        mc::entity::ParticleSheet sheet;
-        int count;
-    };
-    Span spans[3] = {
-        {mc::entity::ParticleSheet::Terrain, 0},
-        {mc::entity::ParticleSheet::Particles, 0},
-        {mc::entity::ParticleSheet::Items, 0},
+    static constexpr mc::entity::ParticleSheet kSheets[3] = {
+        mc::entity::ParticleSheet::Terrain,
+        mc::entity::ParticleSheet::Particles,
+        mc::entity::ParticleSheet::Items,
     };
 
-    render::DrawCutoff cutoff;
-    int built = 0;
-    for (Span& span : spans) {
-        // A pack with no `gui/items.png` cannot draw the two breaking kinds,
-        // and neither can a console that had no memory for `particles.png`.
-        // Both are a missing sprite rather than a lie, which is the same call
-        // `drawItemEntities` makes for a dropped item.
-        const bool haveSheet =
-            span.sheet == mc::entity::ParticleSheet::Items    ? atlas_.hasItems()
-            : span.sheet == mc::entity::ParticleSheet::Particles ? atlas_.hasParticles()
-                                                                : true;
-        if (!haveSheet) {
-            continue;
+    if (buildEntities_) {
+        const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
+        render::DrawCutoff cutoff;
+        int built = 0;
+        for (int i = 0; i < 3; ++i) {
+            // A pack with no `gui/items.png` cannot draw the two breaking kinds,
+            // and neither can a console that had no memory for `particles.png`.
+            // Both are a missing sprite rather than a lie, which is the same call
+            // `drawItemEntities` makes for a dropped item.
+            const bool haveSheet =
+                kSheets[i] == mc::entity::ParticleSheet::Items       ? atlas_.hasItems()
+                : kSheets[i] == mc::entity::ParticleSheet::Particles ? atlas_.hasParticles()
+                                                                     : true;
+            if (!haveSheet) {
+                continue;
+            }
+            built_.particles[i] = render::buildParticles(
+                *scene_.particles, particleCamera_, eyeBlockX, eyeBlockY, eyeBlockZ,
+                particlePartial_, kSheets[i], verts + built, kMaxParticleVertices - built,
+                &cutoff, &view);
+            built += built_.particles[i];
         }
-        span.count = render::buildParticles(*scene_.particles, particleCamera_, eyeBlockX,
-                                            eyeBlockY, eyeBlockZ, particlePartial_,
-                                            span.sheet, verts + built,
-                                            kMaxParticleVertices - built, &cutoff, &view);
-        built += span.count;
+        flushVertices(verts, built);
     }
-    if (built < 4) {
+    if (built_.particles[0] + built_.particles[1] + built_.particles[2] < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(built));
 
     bindPipeline(detailPipeline_);
 
@@ -813,15 +821,16 @@ void Renderer::drawParticles(const C3D_Mtx& viewProjection, i32 originChunkX,
 
     bool rebound = false;
     int base = 0;
-    for (const Span& span : spans) {
-        if (span.count < 4) {
-            base += span.count;
+    for (int i = 0; i < 3; ++i) {
+        const int count = built_.particles[i];
+        if (count < 4) {
+            base += count;
             continue;
         }
-        if (span.sheet == mc::entity::ParticleSheet::Particles) {
+        if (kSheets[i] == mc::entity::ParticleSheet::Particles) {
             atlas_.bindParticles(0);
             rebound = true;
-        } else if (span.sheet == mc::entity::ParticleSheet::Items) {
+        } else if (kSheets[i] == mc::entity::ParticleSheet::Items) {
             atlas_.bindItems(0);
             rebound = true;
         }
@@ -836,11 +845,11 @@ void Renderer::drawParticles(const C3D_Mtx& viewProjection, i32 originChunkX,
         // Four vertices a quad through the shared index buffer, exactly as a
         // section's detail range is drawn -- which is why no new index buffer
         // and no new shader were needed for any of this.
-        const int quads = span.count / 4;
+        const int quads = count / 4;
         C3D_DrawElements(GPU_TRIANGLES, quads * 6, C3D_UNSIGNED_SHORT, indices_);
         ++frameStats_.drawCalls;
         frameStats_.quads += usize(quads);
-        base += span.count;
+        base += count;
     }
 
     // **Put the block atlas back**, for the reason `drawItemEntities` gives:
@@ -862,7 +871,6 @@ void Renderer::drawItemEntities(const C3D_Mtx& viewProjection, i32 originChunkX,
     const double eyeBlockX = std::floor(itemEyeX_);
     const double eyeBlockY = std::floor(itemEyeY_);
     const double eyeBlockZ = std::floor(itemEyeZ_);
-    const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
 
     bindPipeline(detailPipeline_);
 
@@ -895,43 +903,45 @@ void Renderer::drawItemEntities(const C3D_Mtx& viewProjection, i32 originChunkX,
     // The two spans cannot overflow between them, because every entity belongs
     // to exactly one sheet and both passes charge the one `itemCutoff`, which
     // the first settles against the whole buffer.
-    render::DrawCutoff itemCutoff;
-    const int terrainCount = render::buildItemEntities(*scene_.items, itemViewYaw_, eyeBlockX,
-                                                       eyeBlockY, eyeBlockZ, itemPartial_,
-                                                       item::IconSheet::Terrain, verts,
-                                                       kMaxItemVertices, &itemCutoff, &view);
-    // A pack with no gui/items.png. The bottom screen falls back to a terrain
-    // tile for these; here there is nothing to fall back to that would not be a
-    // lie, so they are not drawn. See core/texture/atlas_image.hpp.
-    int itemCount =
-        atlas_.hasItems() ? render::buildItemEntities(*scene_.items, itemViewYaw_, eyeBlockX,
-                                                      eyeBlockY, eyeBlockZ, itemPartial_,
-                                                      item::IconSheet::Items,
-                                                      verts + terrainCount,
-                                                      kMaxItemVertices - terrainCount,
-                                                      &itemCutoff, &view)
-                          : 0;
-    // **Snowballs go on the end of the items-sheet span**: they are
-    // `gui/items.png` quads like the dropped sprites and need no pass of their
-    // own.
-    if (anySnowballs && atlas_.hasItems()) {
-        const int used = terrainCount + itemCount;
-        itemCount += render::buildSnowballs(*scene_.snowballs, itemViewYaw_, itemViewPitch_,
-                                            eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
-                                            verts + used, kMaxItemVertices - used, &view);
+    if (buildEntities_) {
+        const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
+        render::DrawCutoff itemCutoff;
+        const int terrainCount = render::buildItemEntities(
+            *scene_.items, itemViewYaw_, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+            item::IconSheet::Terrain, verts, kMaxItemVertices, &itemCutoff, &view);
+        // A pack with no gui/items.png. The bottom screen falls back to a terrain
+        // tile for these; here there is nothing to fall back to that would not be a
+        // lie, so they are not drawn. See core/texture/atlas_image.hpp.
+        int itemCount = 0;
+        if (atlas_.hasItems()) {
+            itemCount = render::buildItemEntities(
+                *scene_.items, itemViewYaw_, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+                item::IconSheet::Items, verts + terrainCount, kMaxItemVertices - terrainCount,
+                &itemCutoff, &view);
+        }
+        // **Snowballs go on the end of the items-sheet span**: they are
+        // `gui/items.png` quads like the dropped sprites and need no pass of their
+        // own.
+        if (anySnowballs && atlas_.hasItems()) {
+            const int used = terrainCount + itemCount;
+            itemCount += render::buildSnowballs(*scene_.snowballs, itemViewYaw_, itemViewPitch_,
+                                                eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+                                                verts + used, kMaxItemVertices - used, &view);
+        }
+        flushVertices(verts, terrainCount + itemCount);
+        built_.items[0] = terrainCount;
+        built_.items[1] = itemCount;
     }
-    if (terrainCount + itemCount < 4) {
+    if (built_.items[0] + built_.items[1] < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(terrainCount + itemCount));
 
     // Terrain first, because the atlas is already bound from the passes above
     // and the sheet swap is then paid at most once.
-    const int counts[2] = {terrainCount, itemCount};
-    const bool reboundItems = itemCount >= 4;
+    const bool reboundItems = built_.items[1] >= 4;
     int base = 0;
     for (int pass = 0; pass < 2; ++pass) {
-        const int written = counts[pass];
+        const int written = built_.items[pass];
         if (written < 4) {
             base += written;
             continue;
@@ -979,16 +989,18 @@ void Renderer::drawFallingBlocks(const C3D_Mtx& viewProjection, i32 originChunkX
     const double eyeBlockX = std::floor(itemEyeX_);
     const double eyeBlockY = std::floor(itemEyeY_);
     const double eyeBlockZ = std::floor(itemEyeZ_);
-    const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
-
-    auto* verts = static_cast<mesh::DetailVertex*>(fallingVerts_);
-    const int written = render::buildFallingBlocks(*scene_.fallingBlocks, eyeBlockX, eyeBlockY,
-                                                   eyeBlockZ, itemPartial_, verts,
-                                                   kMaxFallingVertices, &view);
+    if (buildEntities_) {
+        const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
+        auto* verts = static_cast<mesh::DetailVertex*>(fallingVerts_);
+        built_.fallingBlocks =
+            render::buildFallingBlocks(*scene_.fallingBlocks, eyeBlockX, eyeBlockY, eyeBlockZ,
+                                       itemPartial_, verts, kMaxFallingVertices, &view);
+        flushVertices(verts, built_.fallingBlocks);
+    }
+    const int written = built_.fallingBlocks;
     if (written < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(written));
 
     bindPipeline(detailPipeline_);
 
@@ -1043,15 +1055,18 @@ void Renderer::drawPrimedTnt(const C3D_Mtx& viewProjection, i32 originChunkX,
     const double eyeBlockX = std::floor(itemEyeX_);
     const double eyeBlockY = std::floor(itemEyeY_);
     const double eyeBlockZ = std::floor(itemEyeZ_);
-    const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
-
-    auto* verts = static_cast<mesh::DetailVertex*>(tntVerts_);
-    const int written = render::buildPrimedTnt(*scene_.primedTnt, eyeBlockX, eyeBlockY, eyeBlockZ,
-                                               itemPartial_, verts, kMaxPrimedTntVertices, &view);
+    if (buildEntities_) {
+        const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
+        auto* verts = static_cast<mesh::DetailVertex*>(tntVerts_);
+        built_.primedTnt =
+            render::buildPrimedTnt(*scene_.primedTnt, eyeBlockX, eyeBlockY, eyeBlockZ,
+                                   itemPartial_, verts, kMaxPrimedTntVertices, &view);
+        flushVertices(verts, built_.primedTnt);
+    }
+    const int written = built_.primedTnt;
     if (written < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(written));
 
     // The same chunk-relative fold the falling blocks use: the eye's block is
     // folded into the matrix so the vertices stay inside a 16-bit range.
@@ -1088,22 +1103,37 @@ void Renderer::drawPrimedTntFlash(const C3D_Mtx& mvp)
         return;
     }
 
-    // Count first: binding the outline pipeline and tearing the world state
-    // down for a frame with nothing flashing would be a waste on every other
-    // group of five ticks.
-    int flashing = 0;
-    for (int i = 0; i < scene_.primedTnt->count() && flashing == 0; ++i) {
-        if (render::primedTntFlashing((*scene_.primedTnt)[i].fuse)) {
-            ++flashing;
+    // **Every flash is built before any is drawn, each into its own part of the
+    // buffer**, for the reason `drawItemEntities` gives: the GPU reads the
+    // vertices at `C3D_FrameEnd`, so one part shared by them all put every
+    // flash on the last TNT.
+    //
+    // Built first also because binding the outline pipeline and tearing the
+    // world state down for a frame with nothing flashing would be a waste on
+    // every other group of five ticks.
+    auto* verts = static_cast<render::OutlineVertex*>(tntFlashVerts_);
+    constexpr int kEach = render::kPrimedTntFlashVerticesEach;
+    if (buildEntities_) {
+        const double eyeBlockX = std::floor(itemEyeX_);
+        const double eyeBlockY = std::floor(itemEyeY_);
+        const double eyeBlockZ = std::floor(itemEyeZ_);
+        int& flashes = built_.tntFlashes;
+        for (int i = 0;
+             i < scene_.primedTnt->count() && flashes < render::kPrimedTntFlashBudget; ++i) {
+            const mc::entity::PrimedTnt& e = (*scene_.primedTnt)[i];
+            if (render::buildPrimedTntFlash(e, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+                                            verts + flashes * kEach, kEach)
+                == 0) {
+                continue;
+            }
+            built_.tntFlashAlpha[flashes] = render::primedTntFlashAlpha(e.fuse, itemPartial_);
+            ++flashes;
         }
+        flushVertices(verts, built_.tntFlashes * kEach);
     }
-    if (flashing == 0) {
+    if (built_.tntFlashes == 0) {
         return;
     }
-
-    const double eyeBlockX = std::floor(itemEyeX_);
-    const double eyeBlockY = std::floor(itemEyeY_);
-    const double eyeBlockZ = std::floor(itemEyeZ_);
 
     bindPipeline(outlinePipeline_);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, outlinePipeline_.uLocMvp, &mvp);
@@ -1137,28 +1167,16 @@ void Renderer::drawPrimedTntFlash(const C3D_Mtx& mvp)
     C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
     C3D_CullFace(GPU_CULL_NONE);
 
-    auto* verts = static_cast<render::OutlineVertex*>(tntFlashVerts_);
-    int drawn = 0;
-    for (int i = 0; i < scene_.primedTnt->count() && drawn < render::kPrimedTntFlashBudget; ++i) {
-        const mc::entity::PrimedTnt& e = (*scene_.primedTnt)[i];
-        const int written = render::buildPrimedTntFlash(
-            e, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_, verts,
-            render::kPrimedTntFlashVerticesEach);
-        if (written == 0) {
-            continue;
-        }
-        GSPGPU_FlushDataCache(verts, sizeof(render::OutlineVertex) * u32(written));
-
+    for (int i = 0; i < built_.tntFlashes; ++i) {
         // `glColor4f(1.0F, 1.0F, 1.0F, f1)`.
         C3D_FVUnifSet(GPU_VERTEX_SHADER, outlinePipeline_.uLocTint, 1.0f, 1.0f, 1.0f,
-                      render::primedTntFlashAlpha(e.fuse, itemPartial_));
+                      built_.tntFlashAlpha[i]);
 
         C3D_BufInfo* buf = C3D_GetBufInfo();
         BufInfo_Init(buf);
-        BufInfo_Add(buf, verts, sizeof(render::OutlineVertex), 1, 0x0);
-        C3D_DrawArrays(GPU_TRIANGLES, 0, written);
+        BufInfo_Add(buf, verts + i * kEach, sizeof(render::OutlineVertex), 1, 0x0);
+        C3D_DrawArrays(GPU_TRIANGLES, 0, kEach);
         ++frameStats_.drawCalls;
-        ++drawn;
     }
 
     // **Put the world back, and put all of it back.** Unlike `drawSelection`,
@@ -1202,15 +1220,18 @@ void Renderer::drawPaintings(const C3D_Mtx& viewProjection, i32 originChunkX,
     const double eyeBlockX = std::floor(itemEyeX_);
     const double eyeBlockY = std::floor(itemEyeY_);
     const double eyeBlockZ = std::floor(itemEyeZ_);
-    const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
-
-    auto* verts = static_cast<mesh::DetailVertex*>(paintingVerts_);
-    const int written = render::buildPaintings(*scene_.paintings, eyeBlockX, eyeBlockY, eyeBlockZ,
-                                               verts, kMaxPaintingVertices, &view);
+    if (buildEntities_) {
+        const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
+        auto* verts = static_cast<mesh::DetailVertex*>(paintingVerts_);
+        built_.paintings =
+            render::buildPaintings(*scene_.paintings, eyeBlockX, eyeBlockY, eyeBlockZ, verts,
+                                   kMaxPaintingVertices, &view);
+        flushVertices(verts, built_.paintings);
+    }
+    const int written = built_.paintings;
     if (written < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(written));
 
     bindPipeline(detailPipeline_);
 
@@ -1254,15 +1275,18 @@ void Renderer::drawArrows(const C3D_Mtx& viewProjection, i32 originChunkX, i32 o
     const double eyeBlockX = std::floor(itemEyeX_);
     const double eyeBlockY = std::floor(itemEyeY_);
     const double eyeBlockZ = std::floor(itemEyeZ_);
-    const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
-
-    auto* verts = static_cast<mesh::DetailVertex*>(arrowVerts_);
-    const int written = render::buildArrows(*scene_.arrows, eyeBlockX, eyeBlockY, eyeBlockZ,
-                                            itemPartial_, verts, kMaxArrowVertices, &view);
+    if (buildEntities_) {
+        const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
+        auto* verts = static_cast<mesh::DetailVertex*>(arrowVerts_);
+        built_.arrows =
+            render::buildArrows(*scene_.arrows, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+                                verts, kMaxArrowVertices, &view);
+        flushVertices(verts, built_.arrows);
+    }
+    const int written = built_.arrows;
     if (written < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(written));
 
     bindPipeline(detailPipeline_);
 
@@ -1304,15 +1328,18 @@ void Renderer::drawBoats(const C3D_Mtx& viewProjection, i32 originChunkX, i32 or
     const double eyeBlockX = std::floor(itemEyeX_);
     const double eyeBlockY = std::floor(itemEyeY_);
     const double eyeBlockZ = std::floor(itemEyeZ_);
-    const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
-
-    auto* verts = static_cast<mesh::DetailVertex*>(boatVerts_);
-    const int written = render::buildBoats(*scene_.boats, eyeBlockX, eyeBlockY, eyeBlockZ,
-                                           itemPartial_, verts, kMaxBoatVertices, &view);
+    if (buildEntities_) {
+        const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
+        auto* verts = static_cast<mesh::DetailVertex*>(boatVerts_);
+        built_.boats =
+            render::buildBoats(*scene_.boats, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+                               verts, kMaxBoatVertices, &view);
+        flushVertices(verts, built_.boats);
+    }
+    const int written = built_.boats;
     if (written < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(written));
 
     bindPipeline(detailPipeline_);
     atlas_.bindEntity(0);
@@ -1337,31 +1364,19 @@ void Renderer::drawBoats(const C3D_Mtx& viewProjection, i32 originChunkX, i32 or
     atlas_.bind(0, wireframe_);
 }
 
-void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ)
+// The building half of `drawMobs`, which runs for the first eye only.
+void Renderer::buildMobPasses(double eyeBlockX, double eyeBlockY, double eyeBlockZ)
 {
-    // Every quad in the pass indexes the one shared buffer, which a section's worth
-    // of quads sizes.
-    static_assert(kMaxMobVertices / 4 <= mesh::kMaxQuadsPerSection,
-                  "the players must not outgrow the shared index buffer");
     const int liveMobs = scene_.mobs != nullptr ? scene_.mobs->count() : 0;
     const int liveSpawners = scene_.spawners != nullptr ? scene_.spawners->count() : 0;
     const int livePlayers = scene_.players != nullptr ? scene_.players->playerCount() : 0;
-    if ((liveMobs == 0 && liveSpawners == 0 && livePlayers == 0 && scene_.self == nullptr)
-        || mobVerts_ == nullptr
-        || !atlas_.hasEntities()) {
-        return;
-    }
-
-    const double eyeBlockX = std::floor(itemEyeX_);
-    const double eyeBlockY = std::floor(itemEyeY_);
-    const double eyeBlockZ = std::floor(itemEyeZ_);
     const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
 
     auto* verts = static_cast<mesh::DetailVertex*>(mobVerts_);
     // Which animals the solid pass drew, for the shell and eye passes to draw
     // the same ones -- see `render::buildMobShells`.
     render::DrawCutoff mobsAdmitted;
-    int written = 0;
+    int& written = built_.mobs;
     if (liveMobs > 0) {
         written = render::buildMobs(*scene_.mobs, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
                                     verts, kMaxMobOnlyVertices, &view, &mobsAdmitted);
@@ -1377,7 +1392,7 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
     // ...and the players on the same terms again, for the same reason, with what
     // they carry and wear in buffers of their own: a different sheet is a different
     // draw. See core/render/remote_player_mesh.hpp.
-    render::PlayerPasses players;
+    render::PlayerPasses& players = built_.players;
     players.body = verts + written;
     players.bodyMax = kMaxMobVertices - written;
     players.armour = static_cast<mesh::DetailVertex*>(playerArmourVerts_);
@@ -1400,48 +1415,60 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
     // which is the one thing in the game that is neither opaque nor cut out.
     // Built here so the pass below can draw it with blending after everything
     // solid has gone down -- see core/render/mob_mesh.hpp.
-    int shellVertices = 0;
     if (liveMobs > 0 && mobShellVerts_ != nullptr) {
-        shellVertices = render::buildMobShells(*scene_.mobs, eyeBlockX, eyeBlockY, eyeBlockZ,
-                                               itemPartial_,
-                                               static_cast<mesh::DetailVertex*>(mobShellVerts_),
-                                               kMaxMobShellVertices, &view,
-                                               &mobsAdmitted);
+        built_.mobShells = render::buildMobShells(
+            *scene_.mobs, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+            static_cast<mesh::DetailVertex*>(mobShellVerts_), kMaxMobShellVertices, &view,
+            &mobsAdmitted);
     }
 
     // **`ok`'s render pass 0**: the spider's head from the eye page, in its own
     // buffer for the same reason the shell has one. See core/render/mob_mesh.hpp.
-    int eyeVertices = 0;
     if (liveMobs > 0 && mobEyeVerts_ != nullptr) {
-        eyeVertices = render::buildMobEyes(*scene_.mobs, eyeBlockX, eyeBlockY, eyeBlockZ,
-                                           itemPartial_,
-                                           static_cast<mesh::DetailVertex*>(mobEyeVerts_),
-                                           kMaxMobEyeVertices, &view,
-                                           &mobsAdmitted);
+        built_.mobEyes = render::buildMobEyes(
+            *scene_.mobs, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+            static_cast<mesh::DetailVertex*>(mobEyeVerts_), kMaxMobEyeVertices, &view,
+            &mobsAdmitted);
     }
 
+    flushVertices(verts, written);
+    flushVertices(players.armour, players.armourCount);
+    for (int sheet = 0; sheet < 2; ++sheet) {
+        flushVertices(players.held[sheet], players.heldCount[sheet]);
+    }
+    flushVertices(static_cast<mesh::DetailVertex*>(mobShellVerts_), built_.mobShells);
+    flushVertices(static_cast<mesh::DetailVertex*>(mobEyeVerts_), built_.mobEyes);
+}
+
+void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ)
+{
+    // Every quad in the pass indexes the one shared buffer, which a section's worth
+    // of quads sizes.
+    static_assert(kMaxMobVertices / 4 <= mesh::kMaxQuadsPerSection,
+                  "the players must not outgrow the shared index buffer");
+    const int liveMobs = scene_.mobs != nullptr ? scene_.mobs->count() : 0;
+    const int liveSpawners = scene_.spawners != nullptr ? scene_.spawners->count() : 0;
+    const int livePlayers = scene_.players != nullptr ? scene_.players->playerCount() : 0;
+    if ((liveMobs == 0 && liveSpawners == 0 && livePlayers == 0 && scene_.self == nullptr)
+        || mobVerts_ == nullptr
+        || !atlas_.hasEntities()) {
+        return;
+    }
+
+    const double eyeBlockX = std::floor(itemEyeX_);
+    const double eyeBlockY = std::floor(itemEyeY_);
+    const double eyeBlockZ = std::floor(itemEyeZ_);
+    if (buildEntities_) {
+        buildMobPasses(eyeBlockX, eyeBlockY, eyeBlockZ);
+    }
+    const int written = built_.mobs;
+    const int shellVertices = built_.mobShells;
+    const int eyeVertices = built_.mobEyes;
+    const render::PlayerPasses& players = built_.players;
     const bool carried =
         players.armourCount >= 4 || players.heldCount[0] >= 4 || players.heldCount[1] >= 4;
     if (written < 4 && shellVertices < 4 && eyeVertices < 4 && !carried) {
         return;
-    }
-    if (written > 0) {
-        GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(written));
-    }
-    if (players.armourCount > 0) {
-        GSPGPU_FlushDataCache(players.armour, sizeof(mesh::DetailVertex) * u32(players.armourCount));
-    }
-    for (int sheet = 0; sheet < 2; ++sheet) {
-        if (players.heldCount[sheet] > 0) {
-            GSPGPU_FlushDataCache(players.held[sheet],
-                                  sizeof(mesh::DetailVertex) * u32(players.heldCount[sheet]));
-        }
-    }
-    if (shellVertices > 0) {
-        GSPGPU_FlushDataCache(mobShellVerts_, sizeof(mesh::DetailVertex) * u32(shellVertices));
-    }
-    if (eyeVertices > 0) {
-        GSPGPU_FlushDataCache(mobEyeVerts_, sizeof(mesh::DetailVertex) * u32(eyeVertices));
     }
 
     bindPipeline(detailPipeline_);
@@ -1640,22 +1667,25 @@ void Renderer::drawEntityFire(const C3D_Mtx& viewProjection, i32 originChunkX,
     const double eyeBlockY = std::floor(itemEyeY_);
     const double eyeBlockZ = std::floor(itemEyeZ_);
 
-    render::FireScene scene;
-    scene.mobs = scene_.mobs;
-    scene.items = scene_.items;
-    scene.boats = scene_.boats;
-    scene.minecarts = scene_.minecarts;
-    scene.fallingBlocks = scene_.fallingBlocks;
-    scene.primedTnt = scene_.primedTnt;
+    if (buildEntities_) {
+        render::FireScene scene;
+        scene.mobs = scene_.mobs;
+        scene.items = scene_.items;
+        scene.boats = scene_.boats;
+        scene.minecarts = scene_.minecarts;
+        scene.fallingBlocks = scene_.fallingBlocks;
+        scene.primedTnt = scene_.primedTnt;
 
-    auto* verts = static_cast<mesh::DetailVertex*>(entityFireVerts_);
-    const int written =
-        render::buildEntityFires(scene, itemViewYaw_, eyeBlockX, eyeBlockY, eyeBlockZ,
-                                 itemPartial_, verts, kMaxEntityFireVertices);
+        auto* verts = static_cast<mesh::DetailVertex*>(entityFireVerts_);
+        built_.fire =
+            render::buildEntityFires(scene, itemViewYaw_, eyeBlockX, eyeBlockY, eyeBlockZ,
+                                     itemPartial_, verts, kMaxEntityFireVertices);
+        flushVertices(verts, built_.fire);
+    }
+    const int written = built_.fire;
     if (written < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(written));
 
     bindPipeline(detailPipeline_);
 
@@ -1697,19 +1727,20 @@ void Renderer::drawShadows(const C3D_Mtx& viewProjection, i32 originChunkX, i32 
     const double eyeBlockX = std::floor(itemEyeX_);
     const double eyeBlockY = std::floor(itemEyeY_);
     const double eyeBlockZ = std::floor(itemEyeZ_);
-    const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
-
-    const render::ShadowScene scene = mc::play::shadowCasters(scene_);
 
     auto* verts = static_cast<mesh::DetailVertex*>(shadowVerts_);
-    const int written = render::buildShadows(*scene_.world, scene, itemEyeX_, itemEyeY_,
-                                             itemEyeZ_, eyeBlockX, eyeBlockY, eyeBlockZ,
-                                             itemPartial_, verts, kMaxShadowVertices,
-                                             &view);
+    if (buildEntities_) {
+        const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
+        const render::ShadowScene scene = mc::play::shadowCasters(scene_);
+        built_.shadows = render::buildShadows(*scene_.world, scene, itemEyeX_, itemEyeY_,
+                                              itemEyeZ_, eyeBlockX, eyeBlockY, eyeBlockZ,
+                                              itemPartial_, verts, kMaxShadowVertices, &view);
+        flushVertices(verts, built_.shadows);
+    }
+    const int written = built_.shadows;
     if (written < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(written));
 
     bindPipeline(detailPipeline_);
     const float tx = float(eyeBlockX - double(originChunkX) * 16.0);
@@ -1949,16 +1980,18 @@ void Renderer::drawMinecarts(const C3D_Mtx& viewProjection, i32 originChunkX,
     const double eyeBlockX = std::floor(itemEyeX_);
     const double eyeBlockY = std::floor(itemEyeY_);
     const double eyeBlockZ = std::floor(itemEyeZ_);
-    const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
-
-    auto* verts = static_cast<mesh::DetailVertex*>(minecartVerts_);
-    const int written =
-        render::buildMinecarts(*scene_.minecarts, *scene_.world, eyeBlockX, eyeBlockY,
-                               eyeBlockZ, itemPartial_, verts, kMaxMinecartVertices, &view);
+    if (buildEntities_) {
+        const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
+        auto* verts = static_cast<mesh::DetailVertex*>(minecartVerts_);
+        built_.minecarts =
+            render::buildMinecarts(*scene_.minecarts, *scene_.world, eyeBlockX, eyeBlockY,
+                                   eyeBlockZ, itemPartial_, verts, kMaxMinecartVertices, &view);
+        flushVertices(verts, built_.minecarts);
+    }
+    const int written = built_.minecarts;
     if (written < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(written));
 
     bindPipeline(detailPipeline_);
     atlas_.bindEntity(0);
@@ -2000,16 +2033,19 @@ void Renderer::drawMinecartBlocks(const C3D_Mtx& viewProjection, i32 originChunk
     const double eyeBlockX = std::floor(itemEyeX_);
     const double eyeBlockY = std::floor(itemEyeY_);
     const double eyeBlockZ = std::floor(itemEyeZ_);
-    const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
-
-    auto* verts = static_cast<mesh::DetailVertex*>(minecartBlockVerts_);
-    const int written =
-        render::buildMinecartBlocks(*scene_.minecarts, *scene_.world, eyeBlockX, eyeBlockY,
-                                    eyeBlockZ, itemPartial_, verts, kMaxMinecartBlockVertices, &view);
+    if (buildEntities_) {
+        const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
+        auto* verts = static_cast<mesh::DetailVertex*>(minecartBlockVerts_);
+        built_.minecartBlocks =
+            render::buildMinecartBlocks(*scene_.minecarts, *scene_.world, eyeBlockX, eyeBlockY,
+                                        eyeBlockZ, itemPartial_, verts,
+                                        kMaxMinecartBlockVertices, &view);
+        flushVertices(verts, built_.minecartBlocks);
+    }
+    const int written = built_.minecartBlocks;
     if (written < 4) {
         return;  // no chest or furnace cart in range, which is the usual answer
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(written));
 
     bindPipeline(detailPipeline_);
 
@@ -2046,7 +2082,6 @@ void Renderer::drawSigns(const C3D_Mtx& viewProjection, i32 originChunkX, i32 or
     const double eyeBlockX = std::floor(itemEyeX_);
     const double eyeBlockY = std::floor(itemEyeY_);
     const double eyeBlockZ = std::floor(itemEyeZ_);
-    const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
 
     auto* verts = static_cast<mesh::DetailVertex*>(signVerts_);
 
@@ -2056,29 +2091,34 @@ void Renderer::drawSigns(const C3D_Mtx& viewProjection, i32 originChunkX, i32 or
     // and the GPU does not execute it until `C3D_FrameEnd`. Building one,
     // drawing it, and then building the other over the top is exactly the bug
     // that made dropped items invisible; see drawItemEntities.
-    render::DrawCutoff signCutoff;
-    const int boardCount =
-        atlas_.hasEntities() && liveSigns > 0
-            ? render::buildSignBoards(*scene_.signs, eyeBlockX, eyeBlockY, eyeBlockZ, verts,
-                                      kMaxSignVertices, &signCutoff, &view)
-            : 0;
-    const bool haveFont = atlas_.hasFont() && signFont_ != nullptr && !signFont_->empty();
-    int textCount =
-        haveFont && liveSigns > 0
-            ? render::buildSignText(*scene_.signs, *signFont_, eyeBlockX, eyeBlockY, eyeBlockZ,
-                                    verts + boardCount, kMaxSignVertices - boardCount,
-                                    &signCutoff, &view)
-            : 0;
-    if (haveFont && namedPlayers > 0) {
-        textCount += render::buildNameTags(*scene_.players, *signFont_, particleCamera_,
-                                           eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
-                                           verts + boardCount + textCount,
-                                           kMaxSignVertices - boardCount - textCount);
+    if (buildEntities_) {
+        const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
+        render::DrawCutoff signCutoff;
+        const int boardCount =
+            atlas_.hasEntities() && liveSigns > 0
+                ? render::buildSignBoards(*scene_.signs, eyeBlockX, eyeBlockY, eyeBlockZ, verts,
+                                          kMaxSignVertices, &signCutoff, &view)
+                : 0;
+        const bool haveFont = atlas_.hasFont() && signFont_ != nullptr && !signFont_->empty();
+        int textCount =
+            haveFont && liveSigns > 0
+                ? render::buildSignText(*scene_.signs, *signFont_, eyeBlockX, eyeBlockY,
+                                        eyeBlockZ, verts + boardCount,
+                                        kMaxSignVertices - boardCount, &signCutoff, &view)
+                : 0;
+        if (haveFont && namedPlayers > 0) {
+            textCount += render::buildNameTags(*scene_.players, *signFont_, particleCamera_,
+                                               eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+                                               verts + boardCount + textCount,
+                                               kMaxSignVertices - boardCount - textCount);
+        }
+        flushVertices(verts, boardCount + textCount);
+        built_.signs[0] = boardCount;
+        built_.signs[1] = textCount;
     }
-    if (boardCount + textCount < 4) {
+    if (built_.signs[0] + built_.signs[1] < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(boardCount + textCount));
 
     bindPipeline(detailPipeline_);
 
@@ -2091,10 +2131,9 @@ void Renderer::drawSigns(const C3D_Mtx& viewProjection, i32 originChunkX, i32 or
 
     // Boards off the entity sheet, text off the font -- two textures, so two
     // draws with two base pointers into one buffer.
-    const int counts[2] = {boardCount, textCount};
     int base = 0;
     for (int pass = 0; pass < 2; ++pass) {
-        const int written = counts[pass];
+        const int written = built_.signs[pass];
         if (written < 4) {
             base += written;
             continue;
@@ -4386,6 +4425,12 @@ void Renderer::drawEye(int eye, const Camera& camera, float iod)
     // reserve before it records a section, so it too has space for its late
     // passes even when the first eye consumed most of the frame budget.
     commandTailReserve_ = kCommandWordsPerLatePasses;
+    // The entities are built for the first eye and only drawn for the second.
+    // Emptied here, so nothing of the last frame's is left for either.
+    buildEntities_ = eye == 0;
+    if (buildEntities_) {
+        built_ = BuiltEntities{};
+    }
     C3D_RenderTargetClear(eye_[eye], C3D_CLEAR_ALL, clearColour_, 0);
     C3D_FrameDrawOn(eye_[eye]);
 

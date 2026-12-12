@@ -8,7 +8,7 @@ together. The summary is the first sentence of the file's header comment, so if 
 row here is unhelpful, the fix is in that comment. Line counts say where the
 weight is, not what is important.
 
-**26 directories, 325 modules, 169,196 lines.**
+**26 directories, 325 modules, 169,629 lines.**
 
 ## `AlphaCore/src/core/audio/`
 
@@ -35,8 +35,8 @@ weight is, not what is important.
 | `collision.{hpp,cpp}` | 287 | What a block is shaped like to something walking into it -- the collision boxes for a (block, metadata) pair, with no world and no allocation. |
 | `fluid_flow.hpp` | 323 | **Which way a fluid is going, and what that does to anything standing in it.** `BlockFluid`'s method -- BlockFluid.getFlowVector -- and the two callers that turn its answer into something visible. |
 | `model.{hpp,cpp}` | 267 | What shape a block is **to look at** -- as a list of boxes. |
-| `registry.hpp` | 108 | Block lookup. |
-| `side_rule.hpp` | 96 | **`Block`'s method -- shouldSideBeRendered**, the question the mesher asks before it emits a face, as one function over the block table. |
+| `registry.hpp` | 129 | Block lookup. |
+| `side_rule.hpp` | 107 | **`Block`'s method -- shouldSideBeRendered**, the question the mesher asks before it emits a face, as one function over the block table. |
 | `world_texture.hpp` | 180 | **Face textures that are a question about the neighbours**, which is the one thing the generated `faces` row cannot carry: it is a table, and this is a branch on the cells around the block. |
 
 ## `AlphaCore/src/core/diag/` -- Diagnostics: section timers and self-checks
@@ -93,9 +93,9 @@ weight is, not what is important.
 | `creative_layout.{hpp,cpp}` | 248 | **Where the Creative palette's window puts things, and where its cursor goes next.** The arithmetic behind platform/cafe/creative.hpp, in core for exactly the reason container_art.hpp and container_layout.hpp are: it decides outcomes, it needs no GPU, and a host test can reach it here. |
 | `gui_scale.hpp` | 40 | **How many screen pixels one GUI pixel is**: a1.1.2's `ScaledResolution`, and the GUI scale setting on top of it (settings/settings_file.hpp, a percentage of what the original would pick). |
 | `hold_chord.hpp` | 48 | **A button that does one thing alone and another with a second button.** The debug menu opens on two buttons held together, and on the Wii U one of the two (`-`) already swaps the screens. |
-| `item_icon.{hpp,cpp}` | 666 | What one item looks like in a slot: a flat sprite for most things, and a **cube seen from the corner** for anything that is a plain block. |
+| `item_icon.{hpp,cpp}` | 707 | What one item looks like in a slot: a flat sprite for most things, and a **cube seen from the corner** for anything that is a plain block. |
 | `overlay_effects.{hpp,cpp}` | 73 | The two moving parts of `GuiIngame`'s overlay that are arithmetic rather than drawing: how dark the vignette is this frame, and how far a picked-up stack's icon has popped. |
-| `paint.{hpp,cpp}` | 369 | Drawing into a software framebuffer: the bottom screen's UI, and the arrow that marks a player on the map. |
+| `paint.{hpp,cpp}` | 410 | Drawing into a software framebuffer: the bottom screen's UI, and the arrow that marks a player on the map. |
 | `player_doll.{hpp,cpp}` | 293 | The player in the inventory, drawn on the CPU onto a software page. a1.1.2 draws the player in its inventory window (`GuiInventory`), turned toward the mouse and lit with `RenderHelper.enableStandardItemLighting`. |
 | `progress.{hpp,cpp}` | 256 | The two pictures the game draws while the player is waiting: a bar that fills, and the square that shows a world being made one chunk at a time. |
 | `record_message.{hpp,cpp}` | 107 | **"Now playing: C418 - 13"** -- `GuiIngame`'s record message, which a jukebox sets through `RenderGlobal.playRecord` and the overlay draws over the hotbar. |
@@ -149,7 +149,7 @@ weight is, not what is important.
 | `cube_atlas.hpp` | 280 | The cube atlas: every tile a cube face can show, each stored as a 3x3 repeat of itself inside a gutter, so a merged face can repeat its tile without the GPU's help. |
 | `fluid.{hpp,cpp}` | 416 | Water and lava. 2.73 % of the blocks in the measured 660-chunk world and 99.8 % of everything that is not a cube, so this is the one non-cube render type a world visibly misses. |
 | `mesh_pool.{hpp,cpp}` | 349 | Section meshing on a worker thread. |
-| `mesher.{hpp,cpp}` | 973 | Turning a section into quads. |
+| `mesher.{hpp,cpp}` | 991 | Turning a section into quads. |
 | `scratch.{hpp,cpp}` | 186 | The read window a section is meshed through. |
 | `shapes.{hpp,cpp}` | 1185 | The shapes that are not cubes, not crosses, not fluid and not torches: the ten render types that had no emitter at all and were therefore **drawn as nothing**. |
 | `torch.{hpp,cpp}` | 259 | Torches, and the two redstone torches that share their shape. |
@@ -309,7 +309,7 @@ weight is, not what is important.
 
 | Module | Lines | What it is |
 |---|--:|---|
-| `behaviour.{hpp,cpp}` | 1921 | What each kind of block does when the world ticks it, and when a neighbour changes under it. |
+| `behaviour.{hpp,cpp}` | 1924 | What each kind of block does when the world ticks it, and when a neighbour changes under it. |
 | `display.{hpp,cpp}` | 421 | **`Block.randomDisplayTick`, and the loop that drives it** -- `World.randomDisplayUpdates`, which `Minecraft.i()` calls once a tick round the player. |
 | `drop.{hpp,cpp}` | 329 | **What a block leaves on the ground when it goes** -- `Block`'s method, which is `dropBlockAsItem`, and the two generated methods it reads. |
 | `fire.{hpp,cpp}` | 218 | Fire: how it ages out, what it sets alight, and how far it jumps. |
@@ -326,9 +326,9 @@ weight is, not what is important.
 | Module | Lines | What it is |
 |---|--:|---|
 | `aabb.hpp` | 73 | An axis-aligned box in doubles, and the geometry that does not need a world. |
-| `chunk_queue.{hpp,cpp}` | 266 | A list of chunk coordinates waiting for something to be done to them, which holds each coordinate **once** however many times it is offered. |
+| `chunk_queue.{hpp,cpp}` | 271 | A list of chunk coordinates waiting for something to be done to them, which holds each coordinate **once** however many times it is offered. |
 | `clock.hpp` | 32 | Monotonic milliseconds, for the session code that paces itself by the wall of real time rather than by world ticks: link keep-alives, retransmission, the world server's entity updates, login timeouts. |
-| `compress.{hpp,cpp}` | 151 | Deflate wrappers. |
+| `compress.{hpp,cpp}` | 199 | Deflate wrappers. |
 | `console_text.{hpp,cpp}` | 78 | Fitting text to a fixed-width character console, escape sequences and all. |
 | `coord_text.{hpp,cpp}` | 216 | Parsing a coordinate triple that a person typed. |
 | `crc32.{hpp,cpp}` | 64 | CRC-32, the one zlib and zip and gzip all mean by the name. |
@@ -361,10 +361,10 @@ weight is, not what is important.
 | `chunk_cache.{hpp,cpp}` | 2159 | The world's chunks in RAM, and the only thing in the process that touches the storage slot. |
 | `daylight.{hpp,cpp}` | 311 | a1.1.2's day/night, transcribed from the client jar rather than eyeballed. |
 | `level_data.hpp` | 123 | World-level state: the contents of level.dat, minus its encoding. |
-| `light_update.{hpp,cpp}` | 617 | Sky and block light repaired after a block changes, a few cells at a time. |
+| `light_update.{hpp,cpp}` | 651 | Sky and block light repaired after a block changes, a few cells at a time. |
 | `lighting.{hpp,cpp}` | 496 | Sky and block light, matching a1.1.2 exactly and computed the fast way. |
-| `nibble_array.{hpp,cpp}` | 176 | One 4-bit plane of a 16^3 section: metadata, block light, or sky light. |
-| `section.{hpp,cpp}` | 727 | A 16^3 section: the unit of block storage, meshing and lighting. |
+| `nibble_array.{hpp,cpp}` | 181 | One 4-bit plane of a 16^3 section: metadata, block light, or sky light. |
+| `section.{hpp,cpp}` | 752 | A 16^3 section: the unit of block storage, meshing and lighting. |
 | `sign_store.{hpp,cpp}` | 325 | **The text on a sign** -- `ob`, which is `TileEntitySign`. "Signs don't render and don't open the keyboard on placing" is one bug with three halves, and the first is why the other two were invisible: **a sign is render type -1 in a1.1.2.** The mesher is asked to draw block 63 and answers with nothing, correctly, because the whole of a sign -- board, post and text -- is drawn by `in` (TileEntitySignRenderer) from a tile entity. |
 | `size_scan.{hpp,cpp}` | 201 | **A world's size, measured off the frame.** `worldSize` walks the whole tree, and on a folder world that is a stat per chunk file across up to 4,096 leaf directories -- seconds on a card, for a world big enough to be worth asking about. |
 | `spawn_point.{hpp,cpp}` | 213 | **Where a brand new world starts the player**, which in a1.1.2 is not (0, 64, 0) and is not the ground under it either. |
@@ -405,7 +405,7 @@ weight is, not what is important.
 
 | Module | Lines | What it is |
 |---|--:|---|
-| `alpha_chunkfiles/chunk_nbt.{hpp,cpp}` | 628 | The Alpha chunk NBT layout <-> ChunkColumn. |
+| `alpha_chunkfiles/chunk_nbt.{hpp,cpp}` | 660 | The Alpha chunk NBT layout <-> ChunkColumn. |
 | `alpha_chunkfiles/chunk_path.{hpp,cpp}` | 256 | Alpha chunk file paths. <world>/<b36(x & 63)>/<b36(z & 63)>/c.<b36(x)>.<b36(z)>.dat Two different base36 encodings appear in one path, and mixing them up is the classic way to write a world PC Minecraft cannot open: * The directory components mask with 63 first. |
 | `alpha_chunkfiles/codec.hpp` | 84 | The version's payload codecs, named so a storage backend that is *not* this slot can still speak this version's chunk and level bytes. |
 | `alpha_chunkfiles/item_nbt.{hpp,cpp}` | 74 | One `ItemStack` -- ItemStack -- as NBT, which is the same four tags everywhere it appears in an Alpha file. |
@@ -418,13 +418,13 @@ weight is, not what is important.
 | Module | Lines | What it is |
 |---|--:|---|
 | `alpha_nobiome/big_tree.{hpp,cpp}` | 561 | a1.1.2's `WorldGenBigTree` -- WorldGenBigTree, the tall branching one the driver picks on a one-in-ten roll. |
-| `alpha_nobiome/caves.{hpp,cpp}` | 324 | a1.1.2's cave carver -- `kk` (MapGenCaves) over `cy` (MapGenBase). |
+| `alpha_nobiome/caves.{hpp,cpp}` | 392 | a1.1.2's cave carver -- `kk` (MapGenCaves) over `cy` (MapGenBase). |
 | `alpha_nobiome/chunk_generator.{hpp,cpp}` | 1287 | `ChunkProviderLoadOrGenerate` -- ChunkProviderLoadOrGenerate -- the driver that turns "there is no chunk here" into a finished column, and the last piece of M4. |
 | `alpha_nobiome/chunk_provider.{hpp,cpp}` | 577 | a1.1.2's ChunkProviderGenerate -- terrain shape and the surface pass. |
 | `alpha_nobiome/dungeon.{hpp,cpp}` | 384 | a1.1.2's `WorldGenDungeons` -- WorldGenDungeons, the mossy room with a spawner and one or two chests. |
 | `alpha_nobiome/flowers.{hpp,cpp}` | 153 | a1.1.2's `WorldGenFlowers` (WorldGenFlowers), which plants **four different things**: dandelions (37), roses (38), brown mushrooms (39) and red mushrooms (40). |
 | `alpha_nobiome/liquids.{hpp,cpp}` | 122 | a1.1.2's liquid springs -- `WorldGenLiquids` (WorldGenLiquids), the source blocks that appear in cave walls and hillsides. |
-| `alpha_nobiome/noise.{hpp,cpp}` | 523 | a1.1.2's two noise generators, transcribed from the client jar. |
+| `alpha_nobiome/noise.{hpp,cpp}` | 530 | a1.1.2's two noise generators, transcribed from the client jar. |
 | `alpha_nobiome/ore.{hpp,cpp}` | 263 | WorldGenMinable -- class `WorldGenMinable`. |
 | `alpha_nobiome/plants.{hpp,cpp}` | 231 | a1.1.2's reeds (`WorldGenReed`, WorldGenReed) and cactus (`WorldGenCactus`, WorldGenCactus). |
 | `alpha_nobiome/populate.{hpp,cpp}` | 336 | `ChunkProviderGenerate`'s method -- the population driver, which runs every generator in `src/impl/worldgen/alpha_nobiome/` in one fixed order over one chunk. |
@@ -453,7 +453,7 @@ weight is, not what is important.
 | `probe.{hpp,cpp}` | 955 | The M0 hardware probe, reachable by holding SELECT at boot. |
 | `progress_screen.{hpp,cpp}` | 578 | The screen the player watches while the game is busy: a green bar on the top screen, and -- while a world is being made -- a square on the bottom one that shows the chunks arriving. |
 | `radio_session.{hpp,cpp}` | 149 | The 3DS's local wireless under the core's two session objects. |
-| `renderer.{hpp,cpp}` | 6156 | The GPU half of the world renderer: citro3d state, the two eyes, and the draw loop that walks ChunkRenderer's list. |
+| `renderer.{hpp,cpp}` | 6230 | The GPU half of the world renderer: citro3d state, the two eyes, and the draw loop that walks ChunkRenderer's list. |
 | `splash_defaults.{hpp,cpp}` | 70 | 3DAlpha's own splash texts, for a pack that carries no `title/splashes.txt`. |
 | `textures.{hpp,cpp}` | 1386 | The three things the world shader samples: the block atlas, the lightmap, and the fog LUT. |
 | `world_transfer.{hpp,cpp}` | 330 | One console handing a world to another, over the same local wireless a session runs on. |

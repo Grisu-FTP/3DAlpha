@@ -138,8 +138,8 @@ So a1.1.2's own terrain never triggers the quirk. A faithful generator still has
 transposed buffer still looks like noise.
 
 Object sizes, since the 3DS build has an 8 KB stack-usage ceiling and this project has already lost a
-launch to a large local: a `PerlinNoise` is 2,072 bytes and an `OctaveNoise` is **33,160**. The chunk
-provider's eight come to roughly 265 KB. Heap, once, never a stack local.
+launch to a large local: a `PerlinNoise` is 536 bytes and an `OctaveNoise` is **8,584** (the permutation is
+bytes; as ints they were 2,072 and 33,160). The provider's eight come to roughly 69 KB. Heap, once, never a stack local.
 
 ## Terrain, transcribed
 

@@ -1660,6 +1660,60 @@ refresh rate either way. Loading the start took 51 s before and 55 s after, so n
 **The spawn of a new world is random, and the seed does not fix it.** An earlier pair of runs started at the spawn and
 read -31 % over new ground, because the two flew over different places. Compare builds from a fixed coordinate.
 
+### Sixteen more small costs, before and after (2026-12-12, New 3DS, distance 6, 3D off)
+
+The same flight, then each routine alone on fixed input, on core 0 with the game stopped. One run of each build. The
+checksums of all fourteen results were equal in both builds.
+
+| Routine | Before | After | |
+|---|---|---|---|
+| Terrain, a column | 8,605 us | 8,500 us | -1 % |
+| Caves, a column | 3,508 us | 2,719 us | -22 % |
+| Mesh scratch fill, a section | 239 us | 219 us | -8 % |
+| Mesh, a section | 1,756 us | 1,066 us | -39 % |
+| Encode a column's NBT | 1,656 us | 1,362 us | -18 % |
+| Inflate a column | 2,067 us | 1,767 us | -15 % |
+| Decode a column's NBT | 1,396 us | 965 us | -31 % |
+| Light, an edit | 351 us | 359 us | +2 % |
+| Tick of nine columns | 33.8 us | 28.6 us | -15 % |
+| `fillRect`, 320x240 | 1,679 us | 295 us | 5.7 times faster |
+| `tilePattern`, 320x240 | 8,434 us | 779 us | 10.8 times faster |
+| Cube icon, 20 px | 157 us | 130 us | -17 % |
+| Flat icon, 20 px | 59.5 us | 45.6 us | -23 % |
+
+**The flight hardly shows it.** The "before" here is the same game code as the "after" of the nine costs above, so
+those two runs give the spread between runs of one build:
+
+| New ground | One build, run 1 | The same, run 2 | With the sixteen |
+|---|---|---|---|
+| Work, average | 13.35 ms | 12.83 | 12.38 |
+| Frame, 99 % | 47.82 ms | 47.69 | 37.29 |
+| Frames over 34 ms | 9.7 % | 8.5 % | 6.2 % |
+| Tick, average | 5.50 ms | 5.21 | 4.80 |
+
+The average work is inside that spread. The slow frames are better than in either earlier run, by one run's evidence.
+Standing is unchanged (6.46 and 6.55 ms of work), though the streamer's share rose 0.3 ms as the tick's fell 0.25; the
+two earlier runs agreed to 0.03 ms there, and the reason is not known. Flying back cannot be compared: the "after"
+run drew 13 % more quads.
+
+### Entities built once for both eyes (2026-12-12, New 3DS, distance 6, 3D on)
+
+The player held still at 2008, 2008 in a new world of seed 187, 20 s a scene, one run of each build. The slider stood at
+0.30 before and 0.50 after; any setting above zero draws both eyes in full, and both runs drew the same 61,000 to 63,000
+quads.
+
+| Scene | Submit, average | Work, average | Frame, median | GPU |
+|---|---|---|---|---|
+| No animals | 5.47 -> 4.01 ms | 21.11 -> 19.00 | 33.42 -> 33.35 | 20.6 -> 20.5 ms |
+| 12 animals | 9.42 -> 6.19 ms | 25.72 -> 21.87 | 33.47 -> 33.40 | 21.2 -> 21.1 |
+| 24 animals | 13.46 -> 8.13 ms | 36.33 -> 24.16 | **50.10 -> 33.41** | 21.1 -> 21.3 |
+| 24 and five lit TNT | 14.40 -> 8.65 ms | 37.84 -> 24.90 | 50.11 -> 33.44 | 21.8 -> 21.5 |
+
+What 24 animals add to the submit is halved, 7.99 -> 4.12 ms, as the change predicts. The empty scene's 1.5 ms is more
+than it predicts and is not explained. With 24 animals the old build missed the second refresh and waited for the third;
+at 50 ms a frame also owes three ticks and not two, so the work fell by more than the submit. The GPU needs 21 ms for
+both eyes here, so 30 fps is the ceiling of this view whatever the CPU does.
+
 ### Fragment pipeline (M0b overdraw pass, New 3DS, two textures bound)
 
 A screen-filling quad drawn N times with the depth test off, so the fragment count is exactly

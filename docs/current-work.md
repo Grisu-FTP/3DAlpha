@@ -3,9 +3,66 @@
 Last verified: 2026-12-12. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
 
+## Entities are built once for both eyes (2026-12-12)
+
+**Uncommitted, in this repo only.** On a New 3DS with 24 animals in view and 3D on, submit 13.5 -> 8.1 ms and the frame
+50 -> 33 ms (`3ds-performance.md`, *Entities built once for both eyes*). With the 3D slider up, every entity pass in `Renderer`
+built and flushed the same vertices once per eye; only the matrix differs. The first eye now builds them
+(`buildEntities_`, counts in `built_`, emptied at the start of every frame) and the second draws them.
+
+* Checked in Azahar by a build whose second eye built everything again: 3,297 frames with up to 24 animals and five lit
+  TNT, and no buffer differed. Dropped items, signs, carts, boats, paintings, arrows, falling blocks and other players
+  were not in that scene; they follow the same pattern.
+* In Azahar the share of `submit` that 24 animals add fell from 9.2 to 4.6 ms. With the slider down nothing changes.
+* **Fixed: with several TNT lit, every white flash landed on the last one.** `drawPrimedTntFlash` built each flash over
+  the one before, and the GPU reads the buffer only at the end of the frame. Each has its own part of it now.
+* The held item, the overlays and the crack are still built in each eye.
+
+## Caves, noise and the bottom screen's fills (2026-12-12)
+
+**Uncommitted, in this repo and in `AlphaCore/`.** On a New 3DS (`3ds-performance.md`, *Sixteen more small costs*) caves
+take 22 % less time, a full-screen fill 5.7 times less and the pattern 10.8 times less, icons 17 to 23 % less.
+**The Perlin changes gave 1 % on terrain**, so they are worth their memory and little else. Old and new core gave equal digests of 4,800
+generated columns (5 seeds, 4 places, the Far Lands among them), 900 columns of caves in solid ground, 3,000 octave
+fills, 6,000 clipped fills and patterns in both framebuffer layouts, and every item icon at 16 sizes.
+
+* Caves: the ellipsoid's squares are tabled per axis (`carveEllipsoid`), **15,258 -> 3,012 double divisions a column**.
+  The sum stays in the order x + y + z: folding x and z together would round differently.
+* Perlin: the permutation is bytes, so sixteen octaves are 8.6 KB and not 33; the slab differences are worked out once
+  a slab. Neither these nor the caves show on the host.
+* `fillRect` and `tilePattern` go along the axis that is contiguous in memory, which on the 3DS is the column; the
+  pattern's phase is counted. Full-screen pattern 203 -> 23 us on the host, fill unchanged there (19 -> 18).
+* Item icons: the flat scale is counted, the cube divides once per row and column. Cube 2.14 -> 1.73 us; **flat 1.13 ->
+  1.24 us, slower on the host**, where a division is cheap. The ARM11 calls a library routine for each one.
+* Checked: 2406/2406 host tests under ASan/UBSan, the noise, terrain, cave, paint and icon tests on big-endian PowerPC, and
+  the 3DS, Wii U and Switch builds (the last two in scratch copies).
+
+## Ten more small costs: meshing, light, chunk files (2026-12-12)
+
+**Uncommitted, in this repo and in `AlphaCore/`.** On a New 3DS (`3ds-performance.md`, *Sixteen more small costs*)
+meshing takes 39 % less time, decoding 31 %, encoding 18 %, inflating 15 % and the block ticks 15 %; **light edits gained
+nothing** (+2 %). In flight only the slowest frames moved by more than two runs of one build differ. Output is the same as before: old and new
+core gave equal digests of meshes, saved NBT, the `sectionLit` calls, final light, 1,500 ticks and the queue, over 288
+generated columns plus rubble of every block id. Times are the host's, at -O2.
+
+* Mesher: a cube with six opaque neighbours is skipped before the face loop. 46 -> 19 us a section, filling the scratch 15 % faster. **Not a double
+  slab**: its side rule draws the top even in solid stone (`block::hiddenWhenEnclosed`). `isOpaque` reads a packed
+  byte table. Masks of opaque cells were 10 % faster still in rock and slower in airy sections, so they are not used.
+* `encodeChunk` reserves its output: 32 -> 13 us a column. `decompress` inflates a gzip stream in one call at the size
+  its trailer gives, 17.2 -> 16.0 us; the trailer is only a hint, believed up to 512 KB. `decodeChunk` 30 -> 19.5 us,
+  from the uniform-plane check and the four-bit palette going a byte or a word at a time.
+* The uniform check is a `memcmp` of the plane with itself four bytes on: GCC for the ARM11 does not turn four shifted
+  bytes into one load.
+* `Section::mayTickRandomly` is a flag kept with the palette; `grassTick` reads its light once; `blockChanged` skips
+  sections of one sky value; `noteSectionLit` tries the last cell's section first (an index checked against the list,
+  because every drain empties it); `ChunkQueue` wraps without dividing. None of these five shows on the host.
+* Checked: 2404/2404 host tests under ASan/UBSan, the related tests on big-endian PowerPC (AlphaU's `test-be` image),
+  and the 3DS, Wii U and Switch builds, the last two in scratch copies; their pointers are not moved. TSan was not
+  run: no data is shared between threads that was not before.
+
 ## Nine small CPU costs (2026-12-12)
 
-**Uncommitted, in this repo and in `AlphaCore/`.** On a New 3DS, CPU work per frame over new ground went from 15.4 to
+On a New 3DS, CPU work per frame over new ground went from 15.4 to
 13.4 ms (`3ds-performance.md`, *Nine small CPU costs, before and after*); an old 3DS has not been timed. The counts
 below are from the host harness and the 3DS binary's disassembly. Every answer is meant to be the same as before, and
 the tests compare each with the old formula.

@@ -340,8 +340,8 @@ so a test can assert the count stays zero.
 One bug worth recording because the failure mode was silent. `MathHelper`'s table is built lazily,
 and the ore generator did not build it — so `sin` returned **0 everywhere** and veins came out at
 eight blocks against the jar's hundred and eight. A zeroed lookup table is a wrong answer, not a
-crash. `sin` and `cos` now call `ensureBuilt()` themselves; the cost is one predictable branch, and
-it removes the whole category.
+crash. `sin` and `cos` now build it themselves if it is missing; the cost is one inline test of the
+table pointer, and it removes the whole category.
 
 **Lighting is not a Stage 4 afterthought; it is a Stage 3 dependency.** Established against the jar
 by reading each generator's `canBlockStay`, not assumed:

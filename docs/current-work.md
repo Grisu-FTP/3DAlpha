@@ -3,6 +3,27 @@
 Last verified: 2026-12-12. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
 
+## Nine small CPU costs (2026-12-12)
+
+**Uncommitted, in this repo and in `AlphaCore/`.** On a New 3DS, CPU work per frame over new ground went from 15.4 to
+13.4 ms (`3ds-performance.md`, *Nine small CPU costs, before and after*); an old 3DS has not been timed. The counts
+below are from the host harness and the 3DS binary's disassembly. Every answer is meant to be the same as before, and
+the tests compare each with the old formula.
+
+* World generation, per terrain column: 11,400 sines no longer call `MathHelper::ensureBuilt` (the table pointer is
+  the flag, published last); 38,000 `nextInt` calls, 33,000 of them the bedrock roll, have a constant rejection limit,
+  and the roll's remainder is not worked out above y = 4; `nextDouble` has no long-to-double library call;
+  `javaToInt` asks "in range" first.
+* Frame, over new ground: `WorldStreamer::cellIndex` does not divide (10,700 a frame at distance 6, most of them
+  block ticks); `computeVisibility` floods bytes filled by `Section::readOpaque`, 2.5 to 3 times faster on the host;
+  `Frustum::testSection` has one compare per plane; a `TickWorld::blockAt` whose column is cached needs no stack frame.
+* `clipAxis` takes a `SolidBlocks`, gathered once per move (24 boxes on the stack; with more it walks the blocks).
+* **`blockAt` is deliberately not inline:** that cost 122 KB of code. The whole set costs 5 KB.
+* Left alone: the ARM convert instruction already clamps the way Java does, so `javaToInt` could have no compares at
+  all. It needs architecture code in the core and a check on a console.
+* Checked: 2395/2395 host tests, TSan on the streamer, generator, worker, server and link tests and a `--fly`, and the
+  3DS build. The Switch and Wii U builds were not run.
+
 ## World creation waits for a fixed square (2026-12-12)
 
 **Uncommitted, in this repo and in `AlphaCore/`.** "Generating world" makes 21x21 columns at every render distance

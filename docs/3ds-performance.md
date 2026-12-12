@@ -1641,6 +1641,25 @@ Fill in as milestones land. Estimates are worthless once hardware disagrees.
 | SD free | ~24.3 GB | |
 | 1024² block world, unpacked | 64 MB | 4,096 chunks × 16 KB |
 
+### Nine small CPU costs, before and after (2026-12-12, New 3DS, distance 6, 3D off)
+
+One run of each build, flown by the program itself: a new world of seed 187, a fixed start at 2008, 2008 once its
+ground had loaded, 30 s standing, 60 s east over new ground at 8 blocks a second, 60 s back. "Work" is the frame less
+the wait in `C3D_FrameBegin`. Both runs generated the same ground (653 and 651 columns) and drew the same picture
+(26,900 and 27,000 quads, 9.1 and 9.2 ms GPU, over new ground).
+
+| | Work, average | Work, 95 % | Frame, average | Frame, 95 % | Frames over 34 ms |
+|---|---|---|---|---|---|
+| Standing | 6.71 -> 6.61 ms | 13.60 -> 13.39 | 16.75 -> 16.71 | 16.83 -> 16.85 | 0 -> 0 |
+| New ground | 15.43 -> 13.35 ms | 32.29 -> 27.94 | 24.33 -> 22.96 | 36.41 -> 35.91 | 11.0 % -> 9.7 % |
+| Flying back | 8.17 -> 7.63 ms | 16.86 -> 15.53 | 17.71 -> 17.13 | 31.13 -> 19.18 | 0.5 % -> 0.1 % |
+
+Over new ground the streamer went from 3.74 to 2.79 ms and the tick from 6.68 to 5.50. Standing still is at the
+refresh rate either way. Loading the start took 51 s before and 55 s after, so nothing here shows faster generation.
+
+**The spawn of a new world is random, and the seed does not fix it.** An earlier pair of runs started at the spawn and
+read -31 % over new ground, because the two flew over different places. Compare builds from a fixed coordinate.
+
 ### Fragment pipeline (M0b overdraw pass, New 3DS, two textures bound)
 
 A screen-filling quad drawn N times with the depth test off, so the fragment count is exactly

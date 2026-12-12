@@ -8,7 +8,7 @@ together. The summary is the first sentence of the file's header comment, so if 
 row here is unhelpful, the fix is in that comment. Line counts say where the
 weight is, not what is important.
 
-**26 directories, 325 modules, 168,945 lines.**
+**26 directories, 325 modules, 169,196 lines.**
 
 ## `AlphaCore/src/core/audio/`
 
@@ -79,7 +79,7 @@ weight is, not what is important.
 | `server_track.{hpp,cpp}` | 324 | Where a body the server owns should be drawn this tick: the last place the server said, plus a guess at how far it has gone since, taken back when the guess turns out wrong. |
 | `snowball.{hpp,cpp}` | 535 | **A thrown snowball** -- `EntitySnowball` (`ao`) and the right click that makes one (`ItemSnowball.onItemRightClick`, `bp`), read from the a1.1.2 jar. |
 | `sprint_gesture.hpp` | 105 | Double-tap the stick forward to sprint, and let go to stop. |
-| `sweep.{hpp,cpp}` | 222 | **The collision sweep every moving box shares** -- the half of `Entity.moveEntity` that asks the world what is in the way: the blocks in the swept volume, and then the two entities a1.1.2 makes solid. |
+| `sweep.{hpp,cpp}` | 286 | **The collision sweep every moving box shares** -- the half of `Entity.moveEntity` that asks the world what is in the way: the blocks in the swept volume, and then the two entities a1.1.2 makes solid. |
 | `water_entry.hpp` | 188 | **The splash an entity makes the moment it touches water** -- the water branch of `Entity`'s method (Entity.onEntityUpdate). |
 | `wire_settle.hpp` | 73 | **A body placed from a position that crossed the link, lifted back onto the floor it was resting on.** Entity positions cross in thirty-seconds of a block, floored -- a1.1.2's own `floor(posX * 32)`, which `toWirePosition` keeps. |
 
@@ -154,7 +154,7 @@ weight is, not what is important.
 | `shapes.{hpp,cpp}` | 1185 | The shapes that are not cubes, not crosses, not fluid and not torches: the ten render types that had no emitter at all and were therefore **drawn as nothing**. |
 | `torch.{hpp,cpp}` | 259 | Torches, and the two redstone torches that share their shape. |
 | `vertex.hpp` | 566 | The world vertex format, the face numbering, and the cube geometry every render type builds on. |
-| `visibility.{hpp,cpp}` | 190 | Per-section "can you see from face A through to face B" masks. |
+| `visibility.{hpp,cpp}` | 172 | Per-section "can you see from face A through to face B" masks. |
 
 ## `AlphaCore/src/core/nbt/` -- NBT reader, writer and tag preservation
 
@@ -262,7 +262,7 @@ weight is, not what is important.
 | `vbo_pool.{hpp,cpp}` | 742 | The bounded pool of vertex memory that section meshes live in. |
 | `visible_set.{hpp,cpp}` | 764 | Deciding what to draw, and -- the part the measurement forced -- what to mesh. |
 | `water_overlay.{hpp,cpp}` | 122 | **The water over the view while the head is under it** -- `ItemRenderer`'s method, the last of `ItemRenderer.renderOverlays` (`ItemRenderer`'s method), which runs it when `player.isInsideOfMaterial(Material.water)`. |
-| `world_streamer.{hpp,cpp}` | 5843 |  |
+| `world_streamer.{hpp,cpp}` | 5881 |  |
 
 ## `AlphaCore/src/core/settings/` -- INI settings, console-wide and per-world
 
@@ -319,7 +319,7 @@ weight is, not what is important.
 | `redstone.{hpp,cpp}` | 1075 | Redstone: the wire that carries a signal, and the torch that inverts one. |
 | `tick_scheduler.{hpp,cpp}` | 323 | Blocks that have asked to be updated at a stated tick, in the order the original would reach them. |
 | `tick_timer.{hpp,cpp}` | 116 | The 20 Hz clock: how many whole world ticks a rendered frame owes, and how far between two of them the frame is being drawn. |
-| `tick_world.{hpp,cpp}` | 1695 | The world as a block tick sees it: read a block, write a block, wake the neighbours, come back later. |
+| `tick_world.{hpp,cpp}` | 1724 | The world as a block tick sees it: read a block, write a block, wake the neighbours, come back later. |
 
 ## `AlphaCore/src/core/util/` -- Small shared utilities
 
@@ -334,12 +334,12 @@ weight is, not what is important.
 | `crc32.{hpp,cpp}` | 64 | CRC-32, the one zlib and zip and gzip all mean by the name. |
 | `ed25519.{hpp,cpp}` | 496 | Ed25519 signatures, RFC 8032, enough of them to prove this console is the one that claimed its identity. |
 | `fat_name.{hpp,cpp}` | 79 | Making a string safe to be a file or directory name on a FAT card. |
-| `frustum.{hpp,cpp}` | 187 | Frustum culling for axis-aligned boxes, which on this project means sections. |
+| `frustum.{hpp,cpp}` | 224 | Frustum culling for axis-aligned boxes, which on this project means sections. |
 | `game_version.{hpp,cpp}` | 187 | A Minecraft version ("a1.1.2", "b1.2") as a value: parsed, ordered, packed into a u32 and compared with the version this build is. |
-| `java_cast.hpp` | 104 | Java's narrowing conversion from floating point to `int`, which is **not** C++'s and is load-bearing at the edge of the world. |
-| `java_random.hpp` | 181 | java.util.Random, reimplemented exactly. |
+| `java_cast.hpp` | 101 | Java's narrowing conversion from floating point to `int`, which is **not** C++'s and is load-bearing at the edge of the world. |
+| `java_random.hpp` | 223 | java.util.Random, reimplemented exactly. |
 | `math.hpp` | 54 | The small amount of linear algebra core needs. |
-| `math_helper.{hpp,cpp}` | 154 | a1.1.2's MathHelper -- class `eo` -- for the parts this project uses. |
+| `math_helper.{hpp,cpp}` | 161 | a1.1.2's MathHelper -- class `eo` -- for the parts this project uses. |
 | `memory.{hpp,cpp}` | 120 | How much heap is left, asked of the platform. |
 | `memory_plan.{hpp,cpp}` | 142 | How the heap is shared out between the things that want it, for a render distance. |
 | `nibble.hpp` | 38 | Packed 4-bit accessors, in Minecraft's packing order. |
@@ -364,7 +364,7 @@ weight is, not what is important.
 | `light_update.{hpp,cpp}` | 617 | Sky and block light repaired after a block changes, a few cells at a time. |
 | `lighting.{hpp,cpp}` | 496 | Sky and block light, matching a1.1.2 exactly and computed the fast way. |
 | `nibble_array.{hpp,cpp}` | 176 | One 4-bit plane of a 16^3 section: metadata, block light, or sky light. |
-| `section.{hpp,cpp}` | 679 | A 16^3 section: the unit of block storage, meshing and lighting. |
+| `section.{hpp,cpp}` | 727 | A 16^3 section: the unit of block storage, meshing and lighting. |
 | `sign_store.{hpp,cpp}` | 325 | **The text on a sign** -- `ob`, which is `TileEntitySign`. "Signs don't render and don't open the keyboard on placing" is one bug with three halves, and the first is why the other two were invisible: **a sign is render type -1 in a1.1.2.** The mesher is asked to draw block 63 and answers with nothing, correctly, because the whole of a sign -- board, post and text -- is drawn by `in` (TileEntitySignRenderer) from a tile entity. |
 | `size_scan.{hpp,cpp}` | 201 | **A world's size, measured off the frame.** `worldSize` walks the whole tree, and on a folder world that is a stat per chunk file across up to 4,096 leaf directories -- seconds on a card, for a world big enough to be worth asking about. |
 | `spawn_point.{hpp,cpp}` | 213 | **Where a brand new world starts the player**, which in a1.1.2 is not (0, 64, 0) and is not the ground under it either. |
@@ -420,7 +420,7 @@ weight is, not what is important.
 | `alpha_nobiome/big_tree.{hpp,cpp}` | 561 | a1.1.2's `WorldGenBigTree` -- WorldGenBigTree, the tall branching one the driver picks on a one-in-ten roll. |
 | `alpha_nobiome/caves.{hpp,cpp}` | 324 | a1.1.2's cave carver -- `kk` (MapGenCaves) over `cy` (MapGenBase). |
 | `alpha_nobiome/chunk_generator.{hpp,cpp}` | 1287 | `ChunkProviderLoadOrGenerate` -- ChunkProviderLoadOrGenerate -- the driver that turns "there is no chunk here" into a finished column, and the last piece of M4. |
-| `alpha_nobiome/chunk_provider.{hpp,cpp}` | 570 | a1.1.2's ChunkProviderGenerate -- terrain shape and the surface pass. |
+| `alpha_nobiome/chunk_provider.{hpp,cpp}` | 577 | a1.1.2's ChunkProviderGenerate -- terrain shape and the surface pass. |
 | `alpha_nobiome/dungeon.{hpp,cpp}` | 384 | a1.1.2's `WorldGenDungeons` -- WorldGenDungeons, the mossy room with a spawner and one or two chests. |
 | `alpha_nobiome/flowers.{hpp,cpp}` | 153 | a1.1.2's `WorldGenFlowers` (WorldGenFlowers), which plants **four different things**: dandelions (37), roses (38), brown mushrooms (39) and red mushrooms (40). |
 | `alpha_nobiome/liquids.{hpp,cpp}` | 122 | a1.1.2's liquid springs -- `WorldGenLiquids` (WorldGenLiquids), the source blocks that appear in cave walls and hillsides. |

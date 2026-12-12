@@ -191,6 +191,7 @@ bool MenuPreview::init(bool isNew3DS)
     shaderProgramSetVsh(&program_, &dvlb_->DVLE[0]);
     uMvp_ = shaderInstanceGetUniformLocation(program_.vertexShader, "mvp");
     uFog_ = shaderInstanceGetUniformLocation(program_.vertexShader, "fogparam");
+    uUnitSeams_ = shaderInstanceGetUniformLocation(program_.vertexShader, "unitseams");
 
     // mesh::DetailVertex, 16 bytes -- the loaders Renderer::buildPipeline
     // installs for the same shader, in the same order.
@@ -1283,6 +1284,11 @@ void MenuPreview::bindPipeline()
     }
     lightmap_.bind(1);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog_, 0.0f, 0.0f, 0.0f, 0.0f);
+    // Nothing here is in the entity encoding, so both seams go past the end of any
+    // short. Left at zero the shader counts in 1/64 of a block and everything is
+    // drawn sixteen times too big. See detail.v.pica.
+    constexpr float kNoUnitSeam = 65536.0f;
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uUnitSeams_, kNoUnitSeam, kNoUnitSeam, 0.0f, 0.0f);
 }
 
 void MenuPreview::setView(float yaw, float pitch, float pixelsPerBlock, float centreX,

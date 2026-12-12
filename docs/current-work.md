@@ -3,6 +3,19 @@
 Last verified: 2026-12-12. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
 
+## The menu's bottom-screen previews are the right size again (2026-12-13)
+
+**Uncommitted, in this repo only.** When `detail.v.pica` swapped its `entityunits` bool for the `unitseams` uniform, only
+`Renderer` was taught to set it. `MenuPreview` draws with the same shader and left it at zero, so the world panorama, the
+skins and the pack scene were decoded at 1/64 of a block, sixteen times too big. `bindPipeline` sets it now.
+**Anything else that binds the detail shader has to set `unitseams`.**
+
+## A stack hanging from the stick's pointer shows its count (2026-12-13)
+
+**Uncommitted, in this repo only; the 3DSX builds, not on hardware.** `drawPointerOver` drew the bare icon. It now goes
+through `hud::drawHangingStack`, count and wear bar included, and the hotbar band no longer draws a second copy of the
+stack under the pointer.
+
 ## Closing the pause menu no longer puts an online host in Spectator (2026-12-13)
 
 **Uncommitted, in this repo only; the 3DSX builds, not on hardware.** `handleOnlineHost` read the world's

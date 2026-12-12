@@ -1652,11 +1652,7 @@ bool Overlay::drawPointerOver(const gui::Surface& surface)
     savePointerPixels(surface, x - kPointerSaveEdge / 2, y - kPointerSaveEdge / 2);
     // **A held stack hangs from it.** Whatever is on the cursor goes where the pointer
     // is rather than on the slot under it.
-    if (!session_.cursor().empty()) {
-        constexpr int kHanging = hud::kIconPixels;
-        gui::drawItemIcon(surface, x - kHanging / 2, y - kHanging / 2, kHanging, sheets_,
-                          item::ItemId(session_.cursor().id));
-    }
+    hud::drawHangingStack(surface, x, y, sheets_, session_.cursor());
     hud::drawPointer(surface, x, y);
     return true;
 }
@@ -2416,7 +2412,7 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
         }
         if (hotbarDirty_ || bodyDirty_) {
             hud::drawContainerBand(screen, layout_, session_, *inventory_, sheets_,
-                                   containerCursor_, cursorShown());
+                                   containerCursor_, cursorShown(), !pointer_.shown());
             drewContainer = true;
         }
         if (repainting || cleared) {

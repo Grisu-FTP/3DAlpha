@@ -205,6 +205,7 @@ private:
     C3D_AttrInfo attrs_{};
     s8 uMvp_ = -1;
     s8 uFog_ = -1;
+    s8 uUnitSeams_ = -1;
     u16* indices_ = nullptr;
     C3D_Tex white_{};
     bool whiteReady_ = false;

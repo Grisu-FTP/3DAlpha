@@ -371,6 +371,8 @@ int hotbarSlotAt(int touchX, int touchY);
 // buttons. The page and the band are two calls for the reason the hotbar is
 // always its own: the hand is in the band, and a cursor moving between the two
 // has to redraw both while a furnace's arrow redraws neither.
+// `carriedOnCursor` is false while the stack hangs from the pointer instead, so
+// that it is on the screen once.
 void drawContainerPage(const gui::Surface& surface, const gui::ContainerLayout& layout,
                        const item::ContainerSession& session, const item::Inventory& inventory,
                        const gui::IconSheets& sheets, int cursor, bool showCursor,
@@ -378,9 +380,13 @@ void drawContainerPage(const gui::Surface& surface, const gui::ContainerLayout& 
 
 // The stick's pointer over a container window. See core/gui/stick_pointer.hpp.
 void drawPointer(const gui::Surface& surface, int x, int y);
+// The stack on the cursor, centred on the pointer, with its count and wear bar.
+void drawHangingStack(const gui::Surface& surface, int x, int y, const gui::IconSheets& sheets,
+                      const item::ItemStack& stack);
 void drawContainerBand(const gui::Surface& surface, const gui::ContainerLayout& layout,
                        const item::ContainerSession& session, const item::Inventory& inventory,
-                       const gui::IconSheets& sheets, int cursor, bool showCursor);
+                       const gui::IconSheets& sheets, int cursor, bool showCursor,
+                       bool carriedOnCursor = true);
 
 // **Only the furnace's arrow and flame**, which move on the world's ticks
 // rather than on a press -- a whole page of icons redrawn twenty times a second

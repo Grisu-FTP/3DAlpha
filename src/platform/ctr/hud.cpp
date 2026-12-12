@@ -1090,6 +1090,15 @@ void drawContainerPage(const gui::Surface& surface, const gui::ContainerLayout& 
     }
 }
 
+void drawHangingStack(const gui::Surface& surface, int x, int y, const gui::IconSheets& sheets,
+                      const item::ItemStack& stack)
+{
+    // `drawCarried` in a slot three pixels bigger than the icon on every side, all of
+    // which its lift takes up: the icon starts at the corner passed here.
+    constexpr int kSlot = kIconPixels + 6;
+    drawCarried(surface, x - kIconPixels / 2, y - kIconPixels / 2, kSlot, kSlot, sheets, stack);
+}
+
 void drawPointer(const gui::Surface& surface, int x, int y)
 {
     // A plus, white on a dark edge so it reads over a slot's grey and an icon alike.
@@ -1103,7 +1112,8 @@ void drawPointer(const gui::Surface& surface, int x, int y)
 
 void drawContainerBand(const gui::Surface& surface, const gui::ContainerLayout& layout,
                        const item::ContainerSession& session, const item::Inventory& inventory,
-                       const gui::IconSheets& sheets, int cursor, bool showCursor)
+                       const gui::IconSheets& sheets, int cursor, bool showCursor,
+                       bool carriedOnCursor)
 {
     const int first = layout.slots - item::kHotbarSlots;
     const int hand = cursor >= first && cursor < layout.slots ? cursor - first : -1;
@@ -1112,7 +1122,7 @@ void drawContainerBand(const gui::Surface& surface, const gui::ContainerLayout& 
     // holds its own stack. `carried` still names the cell, so its count gives
     // way to the one in hand.
     drawHotbar(surface, inventory, sheets, showCursor ? hand : -1, -1, carrying ? hand : -1);
-    if (carrying && hand >= 0) {
+    if (carriedOnCursor && carrying && hand >= 0) {
         drawCarried(surface, hotbarSlotX(hand), kHotbarSlotY, hotbarSlotWidth(hand),
                     kHotbarSlotHeight, sheets, session.cursor());
     }

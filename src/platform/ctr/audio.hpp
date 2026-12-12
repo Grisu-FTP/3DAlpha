@@ -279,7 +279,6 @@ private:
     LoadedSample samples_[kMaxSamples]{};
     int sampleCount_ = 0;
     ndspWaveBuf voices_[kEffectVoices]{};
-    int nextVoice_ = 0;
 
     // What each effect voice is playing, for choosing which to take and for
     // following a positional one. Main thread only, as `voices_` is.

@@ -13,6 +13,10 @@
 
 #include <string>
 
+namespace mc::play {
+class OnlinePlatform;
+}
+
 namespace mc::ctr {
 
 // Brings the SOC service up the first time it is asked, and leaves it up for
@@ -69,5 +73,9 @@ u32 principalId();
 // `PS_GenerateRandomBytes`, in the shape core/net/ac_identity.hpp asks for.
 // Called once in a console's life, when its key is made.
 bool randomBytes(void* context, u8* out, usize size);
+
+// **All of the above, as core/play/online.hpp asks for it**: what `play::Online`
+// is constructed with. One for the process.
+play::OnlinePlatform& onlinePlatform();
 
 }  // namespace mc::ctr

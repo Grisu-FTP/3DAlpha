@@ -96,7 +96,7 @@ out — so **a saved player rises 1.62 blocks on every save-and-reload cycle**. 
 is correct, because its fallback returns `spawnY`, which really is a block coordinate. A body that
 owns the feet and derives both the eye and `Pos[1]` from them fixes the two paths together.
 
-- [x] `--walk <world-dir> [distance] [ticks] [gen]` in `src/platform/host/main.cpp`. Walks a real
+- [x] `--walk <world-dir> [distance] [ticks] [gen]` in `AlphaCore/src/host/main.cpp`. Walks a real
       streamed world under the sanitizers and **exits non-zero** when the body falls through loaded
       ground, goes NaN, leaves the world, or never moves — a check, not a measurement, so none of
       its numbers belong in `status.md`'s measured table. It turns away after twenty ticks of no

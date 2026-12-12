@@ -2,6 +2,8 @@
 #include "platform/ctr/bottom_screen.hpp"
 
 #include "core/mesh/vertex.hpp"
+#include "core/play/view_matrix.hpp"
+#include "core/render/entity_units.hpp"
 #include "core/render/remote_player_mesh.hpp"
 #include "core/render/sky.hpp"
 #include "core/texture/dev_art.hpp"
@@ -44,29 +46,24 @@ void geoTrace(const char* what)
 
 namespace {
 
-// **`EntityRenderer.setupViewBobbing`** -- the walk's sway. In the jar it is
-// `glTranslatef(sin(w*PI)*a*0.5, -|cos(w*PI)*a|, 0)`, a roll of `sin(w*PI)*a*3`,
-// a pitch of `|cos(w*PI + 0.2)*a|*5` and a further pitch of `tilt`, all made
-// before the camera's own turn -- so an eye-space transform that premultiplies
-// the view. `walk` is the interpolated distance walked, `amp` the smoothed
-// sway and `tilt` the smoothed fall pitch, as `ctr::Camera` carries them.
-C3D_Mtx bobMatrix(float walk, float amp, float tilt)
+// **`hurtCameraEffect` and `setupViewBobbing`**: the lean a hit gives the view, the
+// roll of a dying player and the walk's sway, as one eye-space transform that goes
+// between the projection and the look. The core's own; see core/play/view_matrix.hpp.
+C3D_Mtx leanMatrix(const mc::ctr::Camera& camera)
 {
-    constexpr float kPi = 3.14159265358979f;
-    constexpr float kDeg = kPi / 180.0f;
-    const float tx = std::sin(walk * kPi) * amp * 0.5f;
-    const float ty = -std::fabs(std::cos(walk * kPi) * amp);
-    const float roll = std::sin(walk * kPi) * amp * 3.0f * kDeg;
-    const float pitch = std::fabs(std::cos(walk * kPi + 0.2f) * amp) * 5.0f * kDeg + tilt * kDeg;
-    const float cr = std::cos(roll), sr = std::sin(roll);
-    const float cp = std::cos(pitch), sp = std::sin(pitch);
-    // T * Rz(roll) * Rx(pitch), multiplied out. A C3D_FVec row stores x, y, z
-    // and w as the four columns.
+    mc::play::Camera view;
+    view.deathRoll = camera.deathRoll;
+    view.hurtRoll = camera.hurtRoll;
+    view.hurtYaw = camera.hurtYaw;
+    view.bobWalk = camera.bobWalk;
+    view.bobAmplitude = camera.bobAmplitude;
+    view.bobTilt = camera.bobTilt;
+    const mc::Mat4 lean = mc::play::cameraEffects(view);
+    // A C3D_FVec row stores x, y, z and w as the four columns.
     C3D_Mtx m;
-    Mtx_Identity(&m);
-    m.r[0].x = cr;   m.r[0].y = -sr * cp; m.r[0].z = sr * sp;  m.r[0].w = tx;
-    m.r[1].x = sr;   m.r[1].y = cr * cp;  m.r[1].z = -cr * sp; m.r[1].w = ty;
-    m.r[2].x = 0.0f; m.r[2].y = sp;       m.r[2].z = cp;       m.r[2].w = 0.0f;
+    for (int row = 0; row < 4; ++row) {
+        m.r[row] = FVec4_New(lean.m[row][0], lean.m[row][1], lean.m[row][2], lean.m[row][3]);
+    }
     return m;
 }
 
@@ -407,6 +404,10 @@ bool drainGpu(float seconds)
 // wedged the GPU is told rather than left holding a dead console.
 constexpr float kGpuDrainSeconds = 0.5f;
 
+// A seam past the end of any short: the detail shader's decode is 1/1024 of a
+// block throughout, as everything but an entity pass is written.
+constexpr float kNoUnitSeam = 65536.0f;
+
 // `viewProjection` with a translation by (tx, ty, tz) blocks put in front of
 // it: what a mesh in blocks, in detail units about some point, or in the entity
 // encoding about the eye's block needs. The last says so to the shader too;
@@ -431,6 +432,29 @@ bool beginFrameBounded(float seconds)
     // it can wedge, and only that is under the deadline.
     C3D_FrameSync();
     return pollFrameBegin(seconds);
+}
+
+Camera Camera::from(const mc::play::Camera& camera)
+{
+    constexpr float kRadiansPerDegree = 3.14159265358979f / 180.0f;
+    Camera out;
+    out.x = camera.x;
+    out.y = camera.y;
+    out.z = camera.z;
+    out.yaw = camera.yaw * kRadiansPerDegree;
+    // Just short of straight up and straight down: `Mtx_LookAt` has no answer for a look
+    // parallel to its up vector, and a level.dat or a server may name exactly that.
+    constexpr float kLookLimit = 1.5707963f - 0.01f;
+    const float pitch = camera.pitch * kRadiansPerDegree;
+    out.pitch = pitch > kLookLimit ? kLookLimit : (pitch < -kLookLimit ? -kLookLimit : pitch);
+    out.fovDegrees = camera.fovDegrees;
+    out.bobWalk = camera.bobWalk;
+    out.bobAmplitude = camera.bobAmplitude;
+    out.bobTilt = camera.bobTilt;
+    out.deathRoll = camera.deathRoll;
+    out.hurtRoll = camera.hurtRoll;
+    out.hurtYaw = camera.hurtYaw;
+    return out;
 }
 
 void Camera::look(float* dx, float* dy, float* dz) const
@@ -474,17 +498,8 @@ bool Renderer::buildPipeline(Pipeline* pipeline, const void* shbin, u32 shbinSiz
     pipeline->uLocSeam = shaderInstanceGetUniformLocation(pipeline->program.vertexShader, "seam");
     pipeline->uLocSeamDir =
         shaderInstanceGetUniformLocation(pipeline->program.vertexShader, "seamDir");
-    // libctru counts a uniform's location from the float registers' base (0x10),
-    // so a bool comes back offset by the bool registers' own base, 0x78, less
-    // that: `b0` is location 104. **Kept as libctru gives it**: citro3d's
-    // `C3D_BoolUnifSet` takes the location and subtracts the 0x68 itself
-    // (c3d/uniforms.h). Subtracting it here as well handed it -104, whose
-    // `BIT()` sets nothing -- the shader never decoded the entity encoding, and
-    // every mob past 16 blocks was drawn nearer than it stood.
-    constexpr int kBoolUniformBase = 0x78 - 0x10;
-    const int entityUnits =
-        shaderInstanceGetUniformLocation(pipeline->program.vertexShader, "entityunits");
-    pipeline->uBoolEntityUnits = entityUnits >= kBoolUniformBase ? entityUnits : -1;
+    pipeline->uLocUnitSeams =
+        shaderInstanceGetUniformLocation(pipeline->program.vertexShader, "unitseams");
 
     AttrInfo_Init(&pipeline->attrs);
     if (detail) {
@@ -677,16 +692,35 @@ bool Renderer::buildOutlinePipeline(const void* shbin, u32 shbinSize)
            && chatStrips_ != nullptr;
 }
 
-void Renderer::setParticles(const mc::entity::ParticleSystem* particles,
-                            const mc::render::Billboard& camera,
-                            double eyeX, double eyeY, double eyeZ, float partial)
+void Renderer::setScene(const mc::play::EntityScene& scene, const Camera& camera, float partial,
+                        const mc::texture::FontImage* font)
 {
-    particles_ = particles;
-    particleCamera_ = camera;
-    particleEyeX_ = eyeX;
-    particleEyeY_ = eyeY;
-    particleEyeZ_ = eyeZ;
+    scene_ = scene;
+    signFont_ = font;
+
+    // **The billboard basis.** `EntityFX.renderParticle` is handed five products of
+    // the camera's yaw and pitch; two vectors say the same thing and can be checked
+    // against the camera's own `look()` by eye -- both are perpendicular to it and to
+    // each other.
+    const float sy = std::sin(camera.yaw);
+    const float cy = std::cos(camera.yaw);
+    const float sp = std::sin(camera.pitch);
+    const float cp = std::cos(camera.pitch);
+    particleCamera_ = mc::render::Billboard{cy, 0.0f, sy, -sy * sp, cp, cy * sp};
+    particleEyeX_ = camera.x;
+    particleEyeY_ = camera.y;
+    particleEyeZ_ = camera.z;
     particlePartial_ = partial;
+
+    // The item sprites turn to face the camera about the vertical axis only --
+    // `playerViewY` in the original, in degrees -- and a snowball to its pitch too.
+    constexpr float kDegreesPerRadian = 180.0f / 3.14159265358979f;
+    itemViewYaw_ = camera.yaw * kDegreesPerRadian;
+    itemViewPitch_ = camera.pitch * kDegreesPerRadian;
+    itemEyeX_ = camera.x;
+    itemEyeY_ = camera.y;
+    itemEyeZ_ = camera.z;
+    itemPartial_ = partial;
 }
 
 // **Built every frame, and that is the point.** A particle moves on every tick
@@ -698,7 +732,7 @@ void Renderer::setParticles(const mc::entity::ParticleSystem* particles,
 void Renderer::drawParticles(const C3D_Mtx& viewProjection, i32 originChunkX,
                              i32 originChunkZ)
 {
-    if (particles_ == nullptr || particles_->count() == 0 || particleVerts_ == nullptr) {
+    if (scene_.particles == nullptr || scene_.particles->count() == 0 || particleVerts_ == nullptr) {
         return;
     }
 
@@ -751,7 +785,7 @@ void Renderer::drawParticles(const C3D_Mtx& viewProjection, i32 originChunkX,
         if (!haveSheet) {
             continue;
         }
-        span.count = render::buildParticles(*particles_, particleCamera_, eyeBlockX,
+        span.count = render::buildParticles(*scene_.particles, particleCamera_, eyeBlockX,
                                             eyeBlockY, eyeBlockZ, particlePartial_,
                                             span.sheet, verts + built,
                                             kMaxParticleVertices - built, &cutoff, &view);
@@ -816,24 +850,11 @@ void Renderer::drawParticles(const C3D_Mtx& viewProjection, i32 originChunkX,
     }
 }
 
-void Renderer::setItemEntities(const mc::entity::ItemEntitySystem* items,
-                              float viewYawDegrees, float viewPitchDegrees, double eyeX,
-                              double eyeY, double eyeZ, float partial)
-{
-    items_ = items;
-    itemViewYaw_ = viewYawDegrees;
-    itemViewPitch_ = viewPitchDegrees;
-    itemEyeX_ = eyeX;
-    itemEyeY_ = eyeY;
-    itemEyeZ_ = eyeZ;
-    itemPartial_ = partial;
-}
-
 void Renderer::drawItemEntities(const C3D_Mtx& viewProjection, i32 originChunkX,
                                 i32 originChunkZ)
 {
-    const bool anySnowballs = snowballs_ != nullptr && snowballs_->count() > 0;
-    if (items_ == nullptr || (items_->count() == 0 && !anySnowballs) || itemVerts_ == nullptr) {
+    const bool anySnowballs = scene_.snowballs != nullptr && scene_.snowballs->count() > 0;
+    if (scene_.items == nullptr || (scene_.items->count() == 0 && !anySnowballs) || itemVerts_ == nullptr) {
         return;
     }
 
@@ -875,7 +896,7 @@ void Renderer::drawItemEntities(const C3D_Mtx& viewProjection, i32 originChunkX,
     // to exactly one sheet and both passes charge the one `itemCutoff`, which
     // the first settles against the whole buffer.
     render::DrawCutoff itemCutoff;
-    const int terrainCount = render::buildItemEntities(*items_, itemViewYaw_, eyeBlockX,
+    const int terrainCount = render::buildItemEntities(*scene_.items, itemViewYaw_, eyeBlockX,
                                                        eyeBlockY, eyeBlockZ, itemPartial_,
                                                        item::IconSheet::Terrain, verts,
                                                        kMaxItemVertices, &itemCutoff, &view);
@@ -883,7 +904,7 @@ void Renderer::drawItemEntities(const C3D_Mtx& viewProjection, i32 originChunkX,
     // tile for these; here there is nothing to fall back to that would not be a
     // lie, so they are not drawn. See core/texture/atlas_image.hpp.
     int itemCount =
-        atlas_.hasItems() ? render::buildItemEntities(*items_, itemViewYaw_, eyeBlockX,
+        atlas_.hasItems() ? render::buildItemEntities(*scene_.items, itemViewYaw_, eyeBlockX,
                                                       eyeBlockY, eyeBlockZ, itemPartial_,
                                                       item::IconSheet::Items,
                                                       verts + terrainCount,
@@ -895,7 +916,7 @@ void Renderer::drawItemEntities(const C3D_Mtx& viewProjection, i32 originChunkX,
     // own.
     if (anySnowballs && atlas_.hasItems()) {
         const int used = terrainCount + itemCount;
-        itemCount += render::buildSnowballs(*snowballs_, itemViewYaw_, itemViewPitch_,
+        itemCount += render::buildSnowballs(*scene_.snowballs, itemViewYaw_, itemViewPitch_,
                                             eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
                                             verts + used, kMaxItemVertices - used, &view);
     }
@@ -950,7 +971,7 @@ void Renderer::drawItemEntities(const C3D_Mtx& viewProjection, i32 originChunkX,
 void Renderer::drawFallingBlocks(const C3D_Mtx& viewProjection, i32 originChunkX,
                                  i32 originChunkZ)
 {
-    if (fallingBlocks_ == nullptr || fallingBlocks_->count() == 0
+    if (scene_.fallingBlocks == nullptr || scene_.fallingBlocks->count() == 0
         || fallingVerts_ == nullptr) {
         return;
     }
@@ -961,7 +982,7 @@ void Renderer::drawFallingBlocks(const C3D_Mtx& viewProjection, i32 originChunkX
     const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
 
     auto* verts = static_cast<mesh::DetailVertex*>(fallingVerts_);
-    const int written = render::buildFallingBlocks(*fallingBlocks_, eyeBlockX, eyeBlockY,
+    const int written = render::buildFallingBlocks(*scene_.fallingBlocks, eyeBlockX, eyeBlockY,
                                                    eyeBlockZ, itemPartial_, verts,
                                                    kMaxFallingVertices, &view);
     if (written < 4) {
@@ -1015,7 +1036,7 @@ void Renderer::drawFallingBlocks(const C3D_Mtx& viewProjection, i32 originChunkX
 void Renderer::drawPrimedTnt(const C3D_Mtx& viewProjection, i32 originChunkX,
                              i32 originChunkZ)
 {
-    if (primedTnt_ == nullptr || primedTnt_->count() == 0 || tntVerts_ == nullptr) {
+    if (scene_.primedTnt == nullptr || scene_.primedTnt->count() == 0 || tntVerts_ == nullptr) {
         return;
     }
 
@@ -1025,7 +1046,7 @@ void Renderer::drawPrimedTnt(const C3D_Mtx& viewProjection, i32 originChunkX,
     const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
 
     auto* verts = static_cast<mesh::DetailVertex*>(tntVerts_);
-    const int written = render::buildPrimedTnt(*primedTnt_, eyeBlockX, eyeBlockY, eyeBlockZ,
+    const int written = render::buildPrimedTnt(*scene_.primedTnt, eyeBlockX, eyeBlockY, eyeBlockZ,
                                                itemPartial_, verts, kMaxPrimedTntVertices, &view);
     if (written < 4) {
         return;
@@ -1071,8 +1092,8 @@ void Renderer::drawPrimedTntFlash(const C3D_Mtx& mvp)
     // down for a frame with nothing flashing would be a waste on every other
     // group of five ticks.
     int flashing = 0;
-    for (int i = 0; i < primedTnt_->count() && flashing == 0; ++i) {
-        if (render::primedTntFlashing((*primedTnt_)[i].fuse)) {
+    for (int i = 0; i < scene_.primedTnt->count() && flashing == 0; ++i) {
+        if (render::primedTntFlashing((*scene_.primedTnt)[i].fuse)) {
             ++flashing;
         }
     }
@@ -1118,8 +1139,8 @@ void Renderer::drawPrimedTntFlash(const C3D_Mtx& mvp)
 
     auto* verts = static_cast<render::OutlineVertex*>(tntFlashVerts_);
     int drawn = 0;
-    for (int i = 0; i < primedTnt_->count() && drawn < render::kPrimedTntFlashBudget; ++i) {
-        const mc::entity::PrimedTnt& e = (*primedTnt_)[i];
+    for (int i = 0; i < scene_.primedTnt->count() && drawn < render::kPrimedTntFlashBudget; ++i) {
+        const mc::entity::PrimedTnt& e = (*scene_.primedTnt)[i];
         const int written = render::buildPrimedTntFlash(
             e, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_, verts,
             render::kPrimedTntFlashVerticesEach);
@@ -1173,7 +1194,7 @@ void Renderer::drawPrimedTntFlash(const C3D_Mtx& mvp)
 void Renderer::drawPaintings(const C3D_Mtx& viewProjection, i32 originChunkX,
                              i32 originChunkZ)
 {
-    if (paintings_ == nullptr || paintings_->count() == 0 || paintingVerts_ == nullptr
+    if (scene_.paintings == nullptr || scene_.paintings->count() == 0 || paintingVerts_ == nullptr
         || !atlas_.hasArt()) {
         return;
     }
@@ -1184,7 +1205,7 @@ void Renderer::drawPaintings(const C3D_Mtx& viewProjection, i32 originChunkX,
     const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
 
     auto* verts = static_cast<mesh::DetailVertex*>(paintingVerts_);
-    const int written = render::buildPaintings(*paintings_, eyeBlockX, eyeBlockY, eyeBlockZ,
+    const int written = render::buildPaintings(*scene_.paintings, eyeBlockX, eyeBlockY, eyeBlockZ,
                                                verts, kMaxPaintingVertices, &view);
     if (written < 4) {
         return;
@@ -1225,7 +1246,7 @@ void Renderer::drawPaintings(const C3D_Mtx& viewProjection, i32 originChunkX,
 
 void Renderer::drawArrows(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ)
 {
-    if (arrows_ == nullptr || arrows_->count() == 0 || arrowVerts_ == nullptr
+    if (scene_.arrows == nullptr || scene_.arrows->count() == 0 || arrowVerts_ == nullptr
         || !atlas_.hasEntities()) {
         return;
     }
@@ -1236,7 +1257,7 @@ void Renderer::drawArrows(const C3D_Mtx& viewProjection, i32 originChunkX, i32 o
     const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
 
     auto* verts = static_cast<mesh::DetailVertex*>(arrowVerts_);
-    const int written = render::buildArrows(*arrows_, eyeBlockX, eyeBlockY, eyeBlockZ,
+    const int written = render::buildArrows(*scene_.arrows, eyeBlockX, eyeBlockY, eyeBlockZ,
                                             itemPartial_, verts, kMaxArrowVertices, &view);
     if (written < 4) {
         return;
@@ -1275,7 +1296,7 @@ void Renderer::drawArrows(const C3D_Mtx& viewProjection, i32 originChunkX, i32 o
 
 void Renderer::drawBoats(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ)
 {
-    if (boats_ == nullptr || boats_->count() == 0 || boatVerts_ == nullptr
+    if (scene_.boats == nullptr || scene_.boats->count() == 0 || boatVerts_ == nullptr
         || !atlas_.hasEntities()) {
         return;
     }
@@ -1286,7 +1307,7 @@ void Renderer::drawBoats(const C3D_Mtx& viewProjection, i32 originChunkX, i32 or
     const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
 
     auto* verts = static_cast<mesh::DetailVertex*>(boatVerts_);
-    const int written = render::buildBoats(*boats_, eyeBlockX, eyeBlockY, eyeBlockZ,
+    const int written = render::buildBoats(*scene_.boats, eyeBlockX, eyeBlockY, eyeBlockZ,
                                            itemPartial_, verts, kMaxBoatVertices, &view);
     if (written < 4) {
         return;
@@ -1322,10 +1343,10 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
     // of quads sizes.
     static_assert(kMaxMobVertices / 4 <= mesh::kMaxQuadsPerSection,
                   "the players must not outgrow the shared index buffer");
-    const int liveMobs = mobs_ != nullptr ? mobs_->count() : 0;
-    const int liveSpawners = spawners_ != nullptr ? spawners_->count() : 0;
-    const int livePlayers = remotePlayers_ != nullptr ? remotePlayers_->playerCount() : 0;
-    if ((liveMobs == 0 && liveSpawners == 0 && livePlayers == 0 && selfPlayer_ == nullptr)
+    const int liveMobs = scene_.mobs != nullptr ? scene_.mobs->count() : 0;
+    const int liveSpawners = scene_.spawners != nullptr ? scene_.spawners->count() : 0;
+    const int livePlayers = scene_.players != nullptr ? scene_.players->playerCount() : 0;
+    if ((liveMobs == 0 && liveSpawners == 0 && livePlayers == 0 && scene_.self == nullptr)
         || mobVerts_ == nullptr
         || !atlas_.hasEntities()) {
         return;
@@ -1342,14 +1363,14 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
     render::DrawCutoff mobsAdmitted;
     int written = 0;
     if (liveMobs > 0) {
-        written = render::buildMobs(*mobs_, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+        written = render::buildMobs(*scene_.mobs, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
                                     verts, kMaxMobOnlyVertices, &view, &mobsAdmitted);
     }
     // **The miniatures append to the same buffer**, so a spawner costs no bind
     // and no draw call of its own -- see the note on `kMaxMobVertices`. They
     // take the room the animals did not, never the room they need.
     if (liveSpawners > 0) {
-        written += render::buildSpawnerMobs(*spawners_, eyeBlockX, eyeBlockY, eyeBlockZ,
+        written += render::buildSpawnerMobs(*scene_.spawners, eyeBlockX, eyeBlockY, eyeBlockZ,
                                             itemPartial_, verts + written,
                                             kMaxMobVertices - written, &view);
     }
@@ -1366,12 +1387,12 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
         players.heldMax[sheet] = players.held[sheet] != nullptr ? kMaxPlayerHeldVertices : 0;
     }
     if (livePlayers > 0) {
-        syncPlayerSkins(remotePlayers_->skins());
-        render::buildRemotePlayers(*remotePlayers_, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+        syncPlayerSkins(scene_.players->skins());
+        render::buildRemotePlayers(*scene_.players, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
                                    &players);
     }
-    if (selfPlayer_ != nullptr) {
-        render::buildSelfPlayer(*selfPlayer_, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
+    if (scene_.self != nullptr) {
+        render::buildSelfPlayer(*scene_.self, eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
                                 &players);
     }
     written += players.bodyCount;
@@ -1381,7 +1402,7 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
     // solid has gone down -- see core/render/mob_mesh.hpp.
     int shellVertices = 0;
     if (liveMobs > 0 && mobShellVerts_ != nullptr) {
-        shellVertices = render::buildMobShells(*mobs_, eyeBlockX, eyeBlockY, eyeBlockZ,
+        shellVertices = render::buildMobShells(*scene_.mobs, eyeBlockX, eyeBlockY, eyeBlockZ,
                                                itemPartial_,
                                                static_cast<mesh::DetailVertex*>(mobShellVerts_),
                                                kMaxMobShellVertices, &view,
@@ -1392,7 +1413,7 @@ void Renderer::drawMobs(const C3D_Mtx& viewProjection, i32 originChunkX, i32 ori
     // buffer for the same reason the shell has one. See core/render/mob_mesh.hpp.
     int eyeVertices = 0;
     if (liveMobs > 0 && mobEyeVerts_ != nullptr) {
-        eyeVertices = render::buildMobEyes(*mobs_, eyeBlockX, eyeBlockY, eyeBlockZ,
+        eyeVertices = render::buildMobEyes(*scene_.mobs, eyeBlockX, eyeBlockY, eyeBlockZ,
                                            itemPartial_,
                                            static_cast<mesh::DetailVertex*>(mobEyeVerts_),
                                            kMaxMobEyeVertices, &view,
@@ -1620,12 +1641,12 @@ void Renderer::drawEntityFire(const C3D_Mtx& viewProjection, i32 originChunkX,
     const double eyeBlockZ = std::floor(itemEyeZ_);
 
     render::FireScene scene;
-    scene.mobs = mobs_;
-    scene.items = items_;
-    scene.boats = boats_;
-    scene.minecarts = minecarts_;
-    scene.fallingBlocks = fallingBlocks_;
-    scene.primedTnt = primedTnt_;
+    scene.mobs = scene_.mobs;
+    scene.items = scene_.items;
+    scene.boats = scene_.boats;
+    scene.minecarts = scene_.minecarts;
+    scene.fallingBlocks = scene_.fallingBlocks;
+    scene.primedTnt = scene_.primedTnt;
 
     auto* verts = static_cast<mesh::DetailVertex*>(entityFireVerts_);
     const int written =
@@ -1668,7 +1689,7 @@ void Renderer::drawEntityFire(const C3D_Mtx& viewProjection, i32 originChunkX,
 // as a1.1.2's entity pass leaves it.
 void Renderer::drawShadows(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ)
 {
-    if (!shadowsEnabled_ || shadowWorld_ == nullptr || shadowVerts_ == nullptr
+    if (!shadowsEnabled_ || scene_.world == nullptr || shadowVerts_ == nullptr
         || !atlas_.hasShadow()) {
         return;
     }
@@ -1678,18 +1699,10 @@ void Renderer::drawShadows(const C3D_Mtx& viewProjection, i32 originChunkX, i32 
     const double eyeBlockZ = std::floor(itemEyeZ_);
     const render::EntityView view = entityView(eyeBlockX, eyeBlockY, eyeBlockZ);
 
-    render::ShadowScene scene;
-    scene.mobs = mobs_;
-    scene.items = items_;
-    scene.fallingBlocks = fallingBlocks_;
-    scene.primedTnt = primedTnt_;
-    scene.boats = boats_;
-    scene.minecarts = minecarts_;
-    scene.players = remotePlayers_;
-    scene.self = selfPlayer_;
+    const render::ShadowScene scene = mc::play::shadowCasters(scene_);
 
     auto* verts = static_cast<mesh::DetailVertex*>(shadowVerts_);
-    const int written = render::buildShadows(*shadowWorld_, scene, itemEyeX_, itemEyeY_,
+    const int written = render::buildShadows(*scene_.world, scene, itemEyeX_, itemEyeY_,
                                              itemEyeZ_, eyeBlockX, eyeBlockY, eyeBlockZ,
                                              itemPartial_, verts, kMaxShadowVertices,
                                              &view);
@@ -1792,7 +1805,7 @@ bool Renderer::buildCloudGrid()
 // is not, and it has the layer 99% fogged at the nearest it can be.
 void Renderer::drawClouds(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ)
 {
-    if (!cloudsEnabled_ || weatherWorld_ == nullptr || cloudPipeline_.dvlb == nullptr
+    if (!cloudsEnabled_ || scene_.world == nullptr || cloudPipeline_.dvlb == nullptr
         || !atlas_.hasClouds() || !atlas_.hasCloudRamp() || fogExp2_ > 0.0f
         || !buildCloudGrid()) {
         return;
@@ -1867,7 +1880,7 @@ void Renderer::drawClouds(const C3D_Mtx& viewProjection, i32 originChunkX, i32 o
 void Renderer::drawSnow(int eye, const C3D_Mtx& viewProjection, i32 originChunkX,
                         i32 originChunkZ)
 {
-    if (weatherWorld_ == nullptr || snowPipeline_.dvlb == nullptr || snowVerts_ == nullptr
+    if (scene_.world == nullptr || snowPipeline_.dvlb == nullptr || snowVerts_ == nullptr
         || !atlas_.hasSnow()) {
         return;
     }
@@ -1885,7 +1898,7 @@ void Renderer::drawSnow(int eye, const C3D_Mtx& viewProjection, i32 originChunkX
         view.originZ = oz;
         view.ticks = cloudTicks_;
         view.partial = itemPartial_;
-        snowVertices_ = render::buildSnow(*weatherWorld_, view, verts, render::kSnowMaxVertices);
+        snowVertices_ = render::buildSnow(*scene_.world, view, verts, render::kSnowMaxVertices);
         if (snowVertices_ >= 4) {
             GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(snowVertices_));
         }
@@ -1928,7 +1941,7 @@ void Renderer::drawSnow(int eye, const C3D_Mtx& viewProjection, i32 originChunkX
 void Renderer::drawMinecarts(const C3D_Mtx& viewProjection, i32 originChunkX,
                              i32 originChunkZ)
 {
-    if (minecarts_ == nullptr || minecartWorld_ == nullptr || minecarts_->count() == 0
+    if (scene_.minecarts == nullptr || scene_.world == nullptr || scene_.minecarts->count() == 0
         || minecartVerts_ == nullptr || !atlas_.hasEntities()) {
         return;
     }
@@ -1940,7 +1953,7 @@ void Renderer::drawMinecarts(const C3D_Mtx& viewProjection, i32 originChunkX,
 
     auto* verts = static_cast<mesh::DetailVertex*>(minecartVerts_);
     const int written =
-        render::buildMinecarts(*minecarts_, *minecartWorld_, eyeBlockX, eyeBlockY,
+        render::buildMinecarts(*scene_.minecarts, *scene_.world, eyeBlockX, eyeBlockY,
                                eyeBlockZ, itemPartial_, verts, kMaxMinecartVertices, &view);
     if (written < 4) {
         return;
@@ -1979,7 +1992,7 @@ void Renderer::drawMinecarts(const C3D_Mtx& viewProjection, i32 originChunkX,
 void Renderer::drawMinecartBlocks(const C3D_Mtx& viewProjection, i32 originChunkX,
                                   i32 originChunkZ)
 {
-    if (minecarts_ == nullptr || minecartWorld_ == nullptr || minecarts_->count() == 0
+    if (scene_.minecarts == nullptr || scene_.world == nullptr || scene_.minecarts->count() == 0
         || minecartBlockVerts_ == nullptr) {
         return;
     }
@@ -1991,7 +2004,7 @@ void Renderer::drawMinecartBlocks(const C3D_Mtx& viewProjection, i32 originChunk
 
     auto* verts = static_cast<mesh::DetailVertex*>(minecartBlockVerts_);
     const int written =
-        render::buildMinecartBlocks(*minecarts_, *minecartWorld_, eyeBlockX, eyeBlockY,
+        render::buildMinecartBlocks(*scene_.minecarts, *scene_.world, eyeBlockX, eyeBlockY,
                                     eyeBlockZ, itemPartial_, verts, kMaxMinecartBlockVertices, &view);
     if (written < 4) {
         return;  // no chest or furnace cart in range, which is the usual answer
@@ -2024,8 +2037,8 @@ void Renderer::drawSigns(const C3D_Mtx& viewProjection, i32 originChunkX, i32 or
     // one that already draws text in the world with the font bound -- so a
     // world with no signs in it still comes here when there is somebody to
     // name. See core/render/remote_player_mesh.hpp.
-    const int liveSigns = signs_ != nullptr ? signs_->count() : 0;
-    const int namedPlayers = remotePlayers_ != nullptr ? remotePlayers_->playerCount() : 0;
+    const int liveSigns = scene_.signs != nullptr ? scene_.signs->count() : 0;
+    const int namedPlayers = scene_.players != nullptr ? scene_.players->playerCount() : 0;
     if ((liveSigns == 0 && namedPlayers == 0) || signVerts_ == nullptr) {
         return;
     }
@@ -2046,18 +2059,18 @@ void Renderer::drawSigns(const C3D_Mtx& viewProjection, i32 originChunkX, i32 or
     render::DrawCutoff signCutoff;
     const int boardCount =
         atlas_.hasEntities() && liveSigns > 0
-            ? render::buildSignBoards(*signs_, eyeBlockX, eyeBlockY, eyeBlockZ, verts,
+            ? render::buildSignBoards(*scene_.signs, eyeBlockX, eyeBlockY, eyeBlockZ, verts,
                                       kMaxSignVertices, &signCutoff, &view)
             : 0;
     const bool haveFont = atlas_.hasFont() && signFont_ != nullptr && !signFont_->empty();
     int textCount =
         haveFont && liveSigns > 0
-            ? render::buildSignText(*signs_, *signFont_, eyeBlockX, eyeBlockY, eyeBlockZ,
+            ? render::buildSignText(*scene_.signs, *signFont_, eyeBlockX, eyeBlockY, eyeBlockZ,
                                     verts + boardCount, kMaxSignVertices - boardCount,
                                     &signCutoff, &view)
             : 0;
     if (haveFont && namedPlayers > 0) {
-        textCount += render::buildNameTags(*remotePlayers_, *signFont_, particleCamera_,
+        textCount += render::buildNameTags(*scene_.players, *signFont_, particleCamera_,
                                            eyeBlockX, eyeBlockY, eyeBlockZ, itemPartial_,
                                            verts + boardCount + textCount,
                                            kMaxSignVertices - boardCount - textCount);
@@ -2191,9 +2204,9 @@ void Renderer::drawCrosshair(const C3D_Mtx& viewProjection, const Camera& camera
                              i32 originChunkX, i32 originChunkZ)
 {
     // **None in third person**: the camera is not the player's eye there, and a
-    // cross at the screen's middle aims at nothing. `selfPlayer_` is set exactly
+    // cross at the screen's middle aims at nothing. `scene_.self` is set exactly
     // while one of the third-person views is.
-    if (crosshairVerts_ == nullptr || selfPlayer_ != nullptr) {
+    if (crosshairVerts_ == nullptr || scene_.self != nullptr) {
         return;
     }
 
@@ -2328,9 +2341,9 @@ void Renderer::drawHeldItem(float iod)
                         kHeldItemFocalBlocks, false);
     // `EntityRenderer.renderHand` calls `setupViewBobbing` before the hand and
     // not before `renderOverlays`, so the hand sways and the overlays do not.
-    if (hasBob_) {
+    if (hasLean_) {
         C3D_Mtx swayed;
-        Mtx_Multiply(&swayed, &projection, &bob_);
+        Mtx_Multiply(&swayed, &projection, &lean_);
         projection = swayed;
     }
 
@@ -3103,16 +3116,21 @@ void Renderer::bindPipeline(const Pipeline& pipeline)
     if (pipeline.uLocFog >= 0) {
         setFogParam(pipeline.uLocFog, fogStartBlocks(), fogEndBlocks());
     }
+
+    // Here for the same reason, and for the terrain's own detail meshes, which
+    // set their matrix a section at a time without `setDetailMvp`.
+    if (pipeline.uLocUnitSeams >= 0) {
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, pipeline.uLocUnitSeams, kNoUnitSeam, kNoUnitSeam, 0.0f,
+                      0.0f);
+    }
 }
 
 void Renderer::setDetailMvp(const C3D_Mtx& mvp, bool entityUnits)
 {
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, detailPipeline_.uLocMvp, &mvp);
-    // citro3d keeps its own copy of the bool uniforms and sends it again after
-    // every program bind, so this holds until the next call says otherwise.
-    if (detailPipeline_.uBoolEntityUnits >= 0) {
-        C3D_BoolUnifSet(GPU_VERTEX_SHADER, detailPipeline_.uBoolEntityUnits, entityUnits);
-    }
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, detailPipeline_.uLocUnitSeams,
+                  entityUnits ? float(render::kEntityNearUnits) : kNoUnitSeam,
+                  entityUnits ? float(render::kEntityMidUnits) : kNoUnitSeam, 0.0f, 0.0f);
 }
 
 // **`EntityRenderer.setupFog`'s two modes, as one uniform.** `GL_LINEAR` is a line in the
@@ -3192,7 +3210,7 @@ bool Renderer::init(const Config& config, bool isNew3DS)
         || !buildOutlinePipeline(outline_shader_shbin, outline_shader_shbin_size)
         || !buildPipeline(&detailPipeline_, detail_shader_shbin, detail_shader_shbin_size,
                           true)
-        || detailPipeline_.uBoolEntityUnits < 0
+        || detailPipeline_.uLocUnitSeams < 0
         || !buildQuadPipeline(quad_shader_shbin, quad_shader_shbin_size)) {
         return false;
     }
@@ -3600,9 +3618,9 @@ C3D_Mtx Renderer::skyViewProjection(const Camera& camera, float iod) const
     C3D_Mtx projection;
     Mtx_PerspStereoTilt(&projection, C3D_AngleFromDegrees(fovDegrees_), 400.0f / 240.0f,
                         kNearPlane, kSkyFarPlane, iod, focalBlocks_, false);
-    if (hasBob_) {
+    if (hasLean_) {
         C3D_Mtx swayed;
-        Mtx_Multiply(&swayed, &projection, &bob_);
+        Mtx_Multiply(&swayed, &projection, &lean_);
         projection = swayed;
     }
 
@@ -3815,9 +3833,9 @@ C3D_Mtx Renderer::viewProjection(const Camera& camera, float iod, float fovRadia
     // The walk's sway sits between the projection and the look, where GL put
     // it. Not for culling: the sway is a few hundredths of a block and a few
     // degrees, and the cull frustum is already drawn generously.
-    if (sway && hasBob_) {
+    if (sway && hasLean_) {
         C3D_Mtx swayed;
-        Mtx_Multiply(&swayed, &projection, &bob_);
+        Mtx_Multiply(&swayed, &projection, &lean_);
         projection = swayed;
     }
 
@@ -4524,7 +4542,7 @@ void Renderer::drawEye(int eye, const Camera& camera, float iod)
     // the screen while the world and the hand sway. This port draws it as
     // geometry in front of the eye, so the sway would carry it along unless
     // it is projected through the matrix without it.
-    if (hasBob_) {
+    if (hasLean_) {
         const C3D_Mtx steady =
             viewProjection(camera, iod, C3D_AngleFromDegrees(fovDegrees_), /*sway=*/false);
         drawCrosshair(steady, camera, originChunkX, originChunkZ);
@@ -4815,15 +4833,16 @@ void Renderer::drawFrame(const Camera& camera, void* overlayContext, Overlay2D o
     // frame -- see applyWorldState. Between two eyes there may now be a 2D
     // pass, and citro2d leaves the depth test, the culling and two combiner
     // stages set to its own taste.
-    // **The frame's angle and sway**, which every pass below reads rather than
+    // **The frame's angle and lean**, which every pass below reads rather than
     // the configured angle: the world, the sky, the hand and the overlays all
     // narrow underwater together, as the jar's do, and all but the overlays
     // sway with the walk (`renderOverlays` runs after the hand's matrix is
     // popped).
     fovDegrees_ = fovFor(camera);
-    hasBob_ = camera.bobAmplitude != 0.0f || camera.bobTilt != 0.0f;
-    if (hasBob_) {
-        bob_ = bobMatrix(camera.bobWalk, camera.bobAmplitude, camera.bobTilt);
+    hasLean_ = camera.bobAmplitude != 0.0f || camera.bobTilt != 0.0f || camera.hurtRoll != 0.0f
+               || camera.deathRoll != 0.0f;
+    if (hasLean_) {
+        lean_ = leanMatrix(camera);
     }
     const float fovRadians = C3D_AngleFromDegrees(fovDegrees_);
     const float interocular =

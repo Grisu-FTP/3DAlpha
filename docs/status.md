@@ -158,19 +158,20 @@ impl/storage/alpha_chunkfiles/   chunk paths, chunk NBT, level.dat, storage slot
 impl/worldgen/alpha_nobiome/     noise, terrain, caves, the nine population generators,
                   the pass driver, and ChunkGenerator -- `ft`, which decides what gets
                   generated and when it gets populated
+core/play/        the running world, shared by the three ports: game (the player), entities (the
+                  pools), net_play, host_play and guest_play, online (the login and its link)
 platform/ctr/     heap policy, VBO allocator, atlas/lightmap/fog, citro3d renderer,
                   citro2d main menu, the bottom screen (one per gamemode, plus the three
                   debug pages) and the spectator map's framebuffer half, game loop, M0 probe;
-                  the two networks -- network (SOC) and net_play for a Java server, local_link
-                  (UDS: the beacon, the scan, the frames) with host_play and guest_play for a
-                  session next door
-platform/host/    harness: --version, --mesh, --fly, --generate, --map
+                  the two networks -- network (SOC) and local_link (UDS: the beacon, the scan, the
+                  frames), with radio_session putting core's host and guest on the radio
+AlphaCore/src/host harness: --version, --mesh, --fly, --generate, --map (shared by every port)
 tools/            configure.py, extract_blocks.py, javap.py, nbtdiff.py, genref.java
 ```
 
 The split that matters: **everything deciding *what* to draw is in `core/render/` and host-tested.**
 `platform/ctr/renderer.cpp` is left with the part that genuinely needs a GPU — bind a buffer, set a
-matrix, draw — and `platform/host/main.cpp --fly` drives the same core code with no GPU at all.
+matrix, draw — and `AlphaCore/src/host/main.cpp --fly` drives the same core code with no GPU at all.
 
 ---
 
@@ -3174,27 +3175,24 @@ can put a pixel off the screen. The whole bottom-screen layout is `static_assert
 at compile time: overlaps and overruns are arithmetic, and checking them on the target is cheaper
 than checking them on a console.
 
-#### The generation wait now covers the whole render distance
+#### The generation wait covers the simulated area and one ring
 
-It used to stop at "geometry exists, or nine columns are resident" — the smallest thing that is not
-an empty screen, and also exactly what a player then walks straight off the edge of. **The target is
-every column inside the render distance published**, which is the streamer's word for "the renderer
-has it and it can be drawn". That in turn forces the ring one chunk further out to be generated,
-because a section cannot be meshed until its eight neighbours are in memory — so the world handed
-over reaches the horizon in every direction and one chunk past it. At distance 12 that is 625
-columns; at distance 6, 169.
+**Since 2026-12-12 the target is fixed: `WorldStreamer::pregenRadius()`, 10 chunks (21x21, 441 columns) at
+every render distance.** The world ticks and holds 19x19 chunks whatever the view is, so the wait is for those
+and the ring around them. It used to stop at "nine columns are resident", then at "every column inside the
+render distance is published"; the second left most of the simulated area to be generated during play at a
+short distance, and made the player wait for ground nothing simulates at a long one.
 
-The square and the bar both count at the render distance rather than at the load radius, and that is
-deliberate: the renderer's field is only as wide as the render distance, so the outer ring can never
-be published and a square drawn out to it would have a border that never turned green.
-`streamer_progress_test.cpp` asserts exactly that — the ring at the load radius settles on `Ready`
-and stays there.
+A column inside the render distance counts once it is published (the renderer has it and it can be drawn), one
+past it once it is in memory, because the renderer's field is only as wide as the view and nothing out there is
+ever published. If the memory budget has narrowed what is held below that radius, the wait narrows with it.
+The multiplayer "Downloading terrain" square still follows the render distance, which is all a guest holds.
 
 Three ways out, because "generating" must never become "hung":
 
 - the square fills;
 - the player presses START, which is why the hint is on both screens; or
-- nothing new becomes drawable for 45 seconds. That is a generator that has stopped rather than one
+- nothing new is finished for 45 seconds. That is a generator that has stopped rather than one
   that is slow — the first published column is the slowest, since nothing can publish until a 3x3 of
   columns exists and on an old 3DS the worker shares core 0 with this loop. The outer cap is six
   minutes and exists only in case the stall detector is itself wrong.
@@ -3208,7 +3206,7 @@ north-up orientation — all of it through both stride conventions, the row-majo
 console's own 240-down-a-column bottom-up.
 
 `tests/streamer_progress_test.cpp` covers the states against a real streamer rather than a mock: the
-square is black before a frame has run, fills to green out to the render distance and no further,
+square is black before a frame has run, fills to green out to the simulated area at any render distance,
 holds every colour on the ramp part way through with generation inline, never counts backwards while
 the centre is still, and shows nothing as owed in a world that generates nothing.
 
@@ -9823,7 +9821,7 @@ largest message it handles is a list of open sessions.
 **Nothing above the link changed.** `net::link::HostSession` and `GuestSession` run the session,
 `WorldServer` serves the world, guests still generate terrain for their host. What changed is what
 the frames travel on, and the seam that made it possible was already there: `net::link::Datagrams`.
-`platform/ctr/session_link.hpp` adds the three questions `HostPlay` and `GuestPlay` additionally
+`core/play/session_link.hpp` adds the three questions `HostPlay` and `GuestPlay` additionally
 wanted — is it up, take it down, rewrite the beacon — so `LocalLink` and `Online` drop into the same
 slot and everything above is untouched.
 
@@ -10150,7 +10148,7 @@ on an ARM11.
 
 #### The console
 
-`platform/ctr/online_share` runs a job on a `Net` worker — prepare, connect, run, and a `Stop` round
+`core/play/online_share` runs a job on a `Net` worker — prepare, connect, run, and a `Stop` round
 trip for a withdrawal — and the menu reads atomics. `Screen::OnlineTransfer` shows the code from
 the moment the server gives it, the bar, and "Shared. Keep this screen open"; B cancels, or
 withdraws a live share. The login is the Profile screen's `Online`, kept pumped, because the share

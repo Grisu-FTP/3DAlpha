@@ -1,5 +1,6 @@
 #include "platform/ctr/local_link.hpp"
 
+#include "core/net/local_beacon.hpp"
 #include "core/net/server_list.hpp"
 #include "core/net/session.hpp"
 
@@ -50,13 +51,6 @@ constexpr u8 kMaxNodes = u8(1 + net::link::kMaxGuests);
 constexpr usize kSharedMemSize = 0x10000;
 constexpr u32 kRecvBufferSize = 0xA000;
 
-// The beacon's payload is 200 bytes, so the two names in it are cut rather
-// than allowed to push each other out.
-constexpr usize kMaxAppData = 0xC8;
-constexpr usize kMaxAdvertisedName = 32;
-
-constexpr u8 kAppDataMagic[4] = {'3', 'D', 'A', 'L'};
-
 bool serviceUp = false;
 
 // **Links that are hosting or joined right now**, which is what decides whether
@@ -78,86 +72,6 @@ std::string wirelessError(const char* what, Result code)
     char text[128];
     std::snprintf(text, sizeof(text), "%s (0x%08lX)", what, static_cast<unsigned long>(code));
     return std::string(text);
-}
-
-void putShortString(std::vector<u8>* out, const std::string& text, usize limit)
-{
-    usize size = text.size() < limit ? text.size() : limit;
-    // Never cut a UTF-8 character in half: the name goes on another console's
-    // screen, and half a character there is a glyph nobody chose.
-    while (size > 0 && (text[size] & 0xC0) == 0x80) {
-        --size;
-    }
-    out->push_back(u8(size));
-    out->insert(out->end(), text.begin(), text.begin() + std::ptrdiff_t(size));
-}
-
-bool takeShortString(const u8* data, usize size, usize* pos, std::string* out)
-{
-    if (*pos >= size) {
-        return false;
-    }
-    const usize length = data[*pos];
-    ++*pos;
-    if (size - *pos < length) {
-        return false;
-    }
-    out->assign(reinterpret_cast<const char*>(data + *pos), length);
-    *pos += length;
-    return true;
-}
-
-// The beacon's payload: who is hosting what, and on which protocol.
-std::vector<u8> buildAppData(const std::string& worldName, const std::string& hostName,
-                             int players, LocalKind kind)
-{
-    std::vector<u8> out;
-    out.reserve(kMaxAppData);
-    out.insert(out.end(), kAppDataMagic, kAppDataMagic + sizeof(kAppDataMagic));
-    out.push_back(u8(net::link::kProtocol >> 8));
-    out.push_back(u8(net::link::kProtocol));
-    out.push_back(u8(players < 0 ? 0 : players));
-    out.push_back(kMaxNodes);
-    // The kind rides between the counts and the names, which is why adding it
-    // bumped `net::link::kProtocol` and the passphrase with it: a build that
-    // read it as the first byte of a name would put a control character on
-    // somebody's screen.
-    out.push_back(u8(kind));
-    putShortString(&out, worldName, kMaxAdvertisedName);
-    putShortString(&out, hostName, kMaxAdvertisedName);
-    if (out.size() > kMaxAppData) {
-        out.resize(kMaxAppData);
-    }
-    return out;
-}
-
-// False when the beacon is not one of ours at all, which is how a scan tells
-// another game's network from a 3DAlpha session running a protocol this build
-// does not speak.
-bool readAppData(const u8* data, usize size, LocalSession* out)
-{
-    if (size < sizeof(kAppDataMagic) + 5) {
-        return false;
-    }
-    if (std::memcmp(data, kAppDataMagic, sizeof(kAppDataMagic)) != 0) {
-        return false;
-    }
-    usize pos = sizeof(kAppDataMagic);
-    const u16 protocol = u16(u16(data[pos]) << 8 | data[pos + 1]);
-    pos += 2;
-    out->players = data[pos++];
-    out->maxPlayers = data[pos++];
-    const u8 kind = data[pos++];
-    out->kind = kind == u8(LocalKind::WorldOffer) ? LocalKind::WorldOffer : LocalKind::Session;
-    out->compatible = protocol == net::link::kProtocol;
-    if (!takeShortString(data, size, &pos, &out->worldName)
-        || !takeShortString(data, size, &pos, &out->hostName)) {
-        // A beacon of ours whose names did not survive the air is still a
-        // session; it just has nothing to put in the row.
-        out->worldName.clear();
-        out->hostName.clear();
-    }
-    return true;
 }
 
 }  // namespace
@@ -214,6 +128,14 @@ void setLinkPauseHook(LinkPauseFn hook, void* ctx)
     pauseCtx = ctx;
 }
 
+void clearLinkPauseHook(const void* ctx)
+{
+    if (pauseCtx == ctx) {
+        pauseHook = nullptr;
+        pauseCtx = nullptr;
+    }
+}
+
 void linkPausing(u32 expectedMs)
 {
     if (pauseHook != nullptr) {
@@ -253,13 +175,20 @@ bool scanLocalSessions(std::vector<LocalSession>* out, std::string* error)
         LocalSession session;
         session.network = networks[i].network;
 
-        u8 appdata[kMaxAppData];
+        u8 appdata[net::kMaxLocalBeacon];
         usize actual = 0;
         const Result read = udsGetNetworkStructApplicationData(&session.network, appdata,
                                                                sizeof(appdata), &actual);
-        if (R_FAILED(read) || !readAppData(appdata, actual, &session)) {
+        net::LocalBeacon beacon;
+        if (R_FAILED(read) || !net::decodeLocalBeacon(appdata, actual, &beacon)) {
             continue;  // somebody else's network on the same channel
         }
+        session.kind = beacon.kind;
+        session.worldName = std::move(beacon.worldName);
+        session.hostName = std::move(beacon.hostName);
+        session.players = beacon.players;
+        session.maxPlayers = beacon.maxPlayers;
+        session.compatible = beacon.compatible;
         if (session.worldName.empty()) {
             session.worldName = "a world";
         }
@@ -319,7 +248,14 @@ void LocalLink::advertise(int players)
     if (!active_ || !hosting_) {
         return;
     }
-    const std::vector<u8> appdata = buildAppData(worldName_, hostName_, players + 1, kind_);
+    net::LocalBeacon beacon;
+    beacon.kind = kind_;
+    beacon.worldName = worldName_;
+    beacon.hostName = hostName_;
+    beacon.players = u8(players < 0 ? 0 : players + 1);
+    beacon.maxPlayers = kMaxNodes;
+    std::vector<u8> appdata;
+    net::encodeLocalBeacon(beacon, &appdata);
     udsSetApplicationData(appdata.data(), appdata.size());
 }
 

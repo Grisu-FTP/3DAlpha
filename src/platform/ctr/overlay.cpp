@@ -2,6 +2,8 @@
 #include "platform/ctr/bottom_screen.hpp"
 
 #include "core/block/registry.hpp"
+#include "core/entity/player_body.hpp"
+#include "core/gui/text.hpp"
 #include "core/item/creative_palette.hpp"
 #include "core/item/registry.hpp"
 #include "core/util/console_text.hpp"
@@ -35,9 +37,7 @@ constexpr int kSamplesPerUpdate = 20;
 // OK, and gets to say "no, and here is why" without closing the keyboard.
 //
 // `ppMessage` is shown as-is and not freed, so every message written to it has
-// to outlive the call. parseCoordinateTriple only ever returns string
-// literals, which is the reason it returns `const char*` instead of filling a
-// buffer.
+// to outlive the call -- string literals, all of them.
 SwkbdCallbackResult validateCoordinates(void* user, const char** ppMessage, const char* text,
                                         size_t textlen)
 {
@@ -59,6 +59,11 @@ SwkbdCallbackResult validateCoordinates(void* user, const char** ppMessage, cons
     const char* error = mc::parseCoordinateTriple(buffer, &parsed);
     if (error != nullptr) {
         *ppMessage = error;
+        return SWKBD_CALLBACK_CONTINUE;
+    }
+    play::debug::TeleportTarget target;
+    if (!play::debug::parseTeleport(buffer, &target)) {
+        *ppMessage = "x y z, none past 30000000";
         return SWKBD_CALLBACK_CONTINUE;
     }
     return SWKBD_CALLBACK_OK;
@@ -159,13 +164,8 @@ void Overlay::begin(const char* worldName, const char* model)
     deathCursor_ = 0;
     deathChoice_ = DeathChoice::None;
 
-    // Emptied, not filled. **The world's own stacks arrive next**, through
-    // `setInventory`, and only a world with none of them falls back to the
-    // palette's opening nine -- see there. Filling here as well would put nine
-    // blocks in the hand of a player whose save says otherwise, for the one
-    // frame between the two calls.
-    inventory_.clear();
-    inventoryChanged_ = false;
+    // **Nobody's until `bindInventory` says whose**, and that comes next.
+    bindInventory(nullptr);
     // A screen or a queued drop from the last world belongs to it and not to
     // this one; closeContainerIntoInventory already put anything owed back.
     {
@@ -175,6 +175,9 @@ void Overlay::begin(const char* worldName, const char* model)
     closedCount_ = 0;
     throwCursor_ = false;
     containerWorld_ = nullptr;
+    drag_.reset();
+    pendingClick_ = -1;
+    debugCommand_ = play::debug::Command{};
     heldSlot_ = -1;
     // A throw the last world asked for and this one has not: the caller answers
     // the request on the frame after the press, and a world change can fall
@@ -265,7 +268,7 @@ void Overlay::setAnimatedItemsTile(int tile, const u8* texels)
     };
 
     for (int slot = 0; slot < item::kHotbarSlots; ++slot) {
-        if (shows(inventory_.main[slot].id)) {
+        if (shows(inventory_->main[slot].id)) {
             hotbarDirty_ = true;
             break;
         }
@@ -277,7 +280,7 @@ void Overlay::setAnimatedItemsTile(int tile, const u8* texels)
     if (session_.isOpen()) {
         bool visible = shows(item::ItemId(session_.cursor().id));
         for (int i = 0; i < session_.slotCount() && !visible; ++i) {
-            visible = shows(item::ItemId(session_.slotAt(inventory_, i).id));
+            visible = shows(item::ItemId(session_.slotAt(*inventory_, i).id));
         }
         if (visible) {
             bodyDirty_ = true;
@@ -287,13 +290,13 @@ void Overlay::setAnimatedItemsTile(int tile, const u8* texels)
     }
     if (playerPage_ == PlayerPage::Items) {
         for (int slot = item::kHotbarSlots; slot < item::kMainSlots; ++slot) {
-            if (shows(inventory_.main[slot].id)) {
+            if (shows(inventory_->main[slot].id)) {
                 bodyDirty_ = true;
                 return;
             }
         }
         for (int slot = 0; slot < item::kArmourSlots; ++slot) {
-            if (shows(inventory_.armour[slot].id)) {
+            if (shows(inventory_->armour[slot].id)) {
                 bodyDirty_ = true;
                 return;
             }
@@ -526,8 +529,11 @@ void Overlay::tickMap(render::WorldStreamer& world, const Camera& camera)
     map_.update(world, camera);
 }
 
-bool Overlay::handleInput(u32 down, u32 held, DebugSettings* settings, Camera* camera)
+bool Overlay::handleInput(u32 down, u32 held, DebugSettings* settings, const Camera& camera)
 {
+    downKeys_ = down;
+    heldKeys_ = held;
+
     // **The game-over screen takes every press on the player's half.** Its two
     // buttons are the only things a dead player can do; the tabs, the hotbar,
     // the focus and the map all wait until Respawn. The debug pages behind
@@ -554,16 +560,11 @@ bool Overlay::handleInput(u32 down, u32 held, DebugSettings* settings, Camera* c
         return false;
     }
 
-    // **A drag in a container goes on while the stylus stays down** and ends
-    // when it lifts, or when the screen it started on is gone.
-    if (dragActive_) {
-        if ((held & KEY_TOUCH) == 0 || !session_.isOpen()) {
-            dragActive_ = false;
-        } else if ((down & KEY_TOUCH) == 0) {
-            touchPosition touch;
-            hidTouchRead(&touch);
-            continueDrag(gui::containerSlotAt(layout_, int(touch.px), int(touch.py)));
-        }
+    // **The sign editor has the whole screen and every button**, and answers them in
+    // `tickFocus`, which is where the stick and the clock are.
+    if (sign_.isOpen()) {
+        uiTouchActive_ = (held & KEY_TOUCH) != 0;
+        return false;
     }
 
     // **The touch screen, before the buttons**, because a tap on a tab has to
@@ -599,12 +600,9 @@ bool Overlay::handleInput(u32 down, u32 held, DebugSettings* settings, Camera* c
             } else if (index >= 0) {
                 const bool moved = index != containerCursor_;
                 containerCursor_ = index;
-                const bool ones = (held & KEY_Y) != 0;
-                if (!session_.cursor().empty() && session_.takesOne(inventory_, index)) {
-                    startDrag(index, ones);
-                } else {
-                    clickContainer(index, ones ? 1 : 0);
-                }
+                pendingClick_ = index;
+                pendingOne_ = (held & KEY_Y) != 0;
+                pendingTouch_ = true;
                 // A tap in the band is a tap on a slot the player also holds,
                 // so the hand goes with it -- the same rule the d-pad follows.
                 selectUnderContainerCursor();
@@ -624,7 +622,7 @@ bool Overlay::handleInput(u32 down, u32 held, DebugSettings* settings, Camera* c
             // thing it is is decided by whether the player's hands are full.
             //
             // **The cursor comes to the band either way.** The band's cursor is
-            // `inventory_.selected` itself (see `drawPlayerPage`), so leaving
+            // `inventory_->selected` itself (see `drawPlayerPage`), so leaving
             // the grid is the whole of the move -- and it is what makes a stack
             // carried over from the backpack hover over the slot that was
             // tapped rather than over the cell it came out of.
@@ -634,8 +632,8 @@ bool Overlay::handleInput(u32 down, u32 held, DebugSettings* settings, Camera* c
             }
             if (heldSlot_ >= 0) {
                 touchSlot(slot);
-            } else if (slot != inventory_.selected) {
-                inventory_.selected = slot;
+            } else if (slot != inventory_->selected) {
+                inventory_->selected = slot;
                 hotbarDirty_ = true;
             }
             uiTouchActive_ = true;
@@ -688,7 +686,7 @@ bool Overlay::handleInput(u32 down, u32 held, DebugSettings* settings, Camera* c
     // Read before SELECT's page cycle, because nothing in that chord uses them
     // and a held SELECT should not take the hotbar away.
     if (hasHotbar() && (down & (KEY_ZL | KEY_ZR)) != 0) {
-        inventory_.cycle((down & KEY_ZR) != 0 ? 1 : -1);
+        inventory_->cycle((down & KEY_ZR) != 0 ? 1 : -1);
         selectionMoved();
         // **And the cursor goes with it.** On the inventory and the palette the
         // focused cursor is usually down in the grid, so a shoulder press used
@@ -778,11 +776,11 @@ bool Overlay::handleInput(u32 down, u32 held, DebugSettings* settings, Camera* c
             if (focus_ && pageHasGrid()) {
                 bool moved = false;
                 if (!focusGrid_) {
-                    moved = inventory_.quickMove(inventory_.selected);
+                    moved = inventory_->quickMove(inventory_->selected);
                 } else if (playerPage_ == PlayerPage::Items) {
-                    moved = inventory_.quickMove(hud::itemsSlotForCell(itemsCursor_));
+                    moved = inventory_->quickMove(hud::itemsSlotForCell(itemsCursor_));
                 } else {
-                    moved = inventory_.giveStack(item::paletteItem(paletteIndex()));
+                    moved = inventory_->giveStack(item::paletteItem(paletteIndex()));
                 }
                 if (moved) {
                     inventoryWritten();
@@ -874,13 +872,26 @@ bool Overlay::handleInput(u32 down, u32 held, DebugSettings* settings, Camera* c
         return true;
     }
 
-    // Teleport. Either direction opens it, because the row has no value to step
-    // through and refusing left would only be a way to be unhelpful.
-    //
-    // Returns false whatever happens: nothing in DebugSettings changed, so the
-    // caller has no pool to rebuild. The camera moved or it did not, and the
-    // next frame reads it either way.
-    teleportViaKeyboard(camera);
+    // **The rows that ask the world for something**, which is `play::Game`'s to do and
+    // not this screen's: they leave a command, and nothing in DebugSettings changed, so
+    // the caller has no pool to rebuild. Teleport opens its keyboard either way, since it
+    // has no value to step through.
+    if (cursor_ == 4) {
+        teleportViaKeyboard(camera);
+        return false;
+    }
+    if (cursor_ == 5) {
+        // Left picks which, right puts one where the player stands.
+        if (delta < 0) {
+            debugMob_ = (debugMob_ + 1) % entity::kMobTypeCount;
+        } else {
+            debugCommand_.kind = play::debug::Command::Kind::SpawnMob;
+            debugCommand_.mob = entity::MobType(debugMob_);
+        }
+        return false;
+    }
+    debugCommand_.kind = play::debug::Command::Kind::SetTime;
+    debugCommand_.timeOfDay = delta < 0 ? play::debug::kDayTime : play::debug::kNightTime;
     return false;
 }
 
@@ -896,94 +907,167 @@ bool Overlay::handleInput(u32 down, u32 held, DebugSettings* settings, Camera* c
 //
 // It must not be called between C3D_FrameBegin and C3D_FrameEnd. Input is
 // handled at the top of the loop, well before the frame opens, so it is not.
-bool Overlay::editSignViaKeyboard(world::SignStore* store, int index)
+void Overlay::typeSignLine()
 {
-    if (store == nullptr || index < 0 || index >= store->count()) {
-        return false;
+    const int at = signs_ != nullptr ? sign_.find(*signs_) : -1;
+    const int line = sign_.cursor();
+    if (at < 0 || line >= world::kSignLines) {
+        if (signs_ != nullptr) {
+            sign_.finishLine(*signs_, nullptr);
+        }
+        return;
     }
 
-    // Four lines of fifteen, plus the newlines between them and a terminator.
-    constexpr int kMaxText =
-        world::kSignLines * (world::kSignLineLength + 1) + 1;
-
-    // Prefilled with whatever is already on it, so editing a sign is editing
-    // rather than retyping.
-    char initial[kMaxText];
-    int at = 0;
-    for (int line = 0; line < world::kSignLines; ++line) {
-        const char* text = (*store)[index].lines[line];
-        for (int i = 0; text[i] != '\0' && at < kMaxText - 2; ++i) {
-            initial[at++] = text[i];
-        }
-        if (line + 1 < world::kSignLines && at < kMaxText - 2) {
-            initial[at++] = '\n';
-        }
-    }
-    initial[at] = '\0';
-
+    // Fifteen characters, each of which the keyboard may hand back as three bytes.
+    constexpr int kMaxText = world::kSignLineLength * 3 + 1;
     SwkbdState swkbd;
-    swkbdInit(&swkbd, SWKBD_TYPE_NORMAL, 2, kMaxText - 1);
-    swkbdSetInitialText(&swkbd, initial);
+    swkbdInit(&swkbd, SWKBD_TYPE_NORMAL, 2, world::kSignLineLength);
+    // **Over what the line already says**, so a line is rewritten rather than retyped.
+    swkbdSetInitialText(&swkbd, (*signs_)[at].lines[line]);
     swkbdSetHintText(&swkbd, "sign text");
-    swkbdSetFeatures(&swkbd, SWKBD_MULTILINE | SWKBD_DARKEN_TOP_SCREEN);
-    // **No validation.** A blank sign is a legal sign -- it is what every sign
-    // starts as -- so there is nothing here for a filter to refuse.
+    swkbdSetFeatures(&swkbd, SWKBD_DARKEN_TOP_SCREEN);
+    // **No validation.** A blank line is a legal line, which is what every one starts as.
 
-    char text[kMaxText];
-    // **The session is told before the applet starts, not after.** This
-    // suspends the whole application for as long as somebody is typing; see
-    // `ctr::linkPausing`.
+    char text[kMaxText] = {};
+    // **The session is told before the applet starts, not after.** This suspends the
+    // whole application for as long as somebody is typing; see `ctr::linkPausing`.
     linkPausing(net::link::kAppletAwayMs);
     const SwkbdButton pressed = swkbdInputText(&swkbd, text, sizeof(text));
 
-    // The same re-init `teleportViaKeyboard` documents at length: libctru's
-    // console caches a framebuffer address that an applet invalidates.
+    // The same re-init `teleportViaKeyboard` documents at length: libctru's console
+    // caches a framebuffer address that an applet invalidates.
     bottom::initConsole();
     dirty_ = true;
-    bodyDirty_ = true;
-    hotbarDirty_ = true;
 
-    if (pressed != SWKBD_BUTTON_CONFIRM) {
-        return false;
+    const std::string_view typed(text);
+    if (sign_.finishLine(*signs_, pressed == SWKBD_BUTTON_CONFIRM ? &typed : nullptr)) {
+        signWritten_ = true;
     }
-
-    // Split on newline into four lines, each truncated to fifteen characters.
-    // A player who types one long line gets it on the first row and three blank
-    // rows, which is what the original's editor would have made them do by
-    // hand.
-    int line = 0;
-    int start = 0;
-    for (int i = 0; i <= int(std::strlen(text)) && line < world::kSignLines; ++i) {
-        if (text[i] != '\n' && text[i] != '\0') {
-            continue;
-        }
-        store->setLine(index, line, std::string_view(text + start, usize(i - start)));
-        ++line;
-        start = i + 1;
-        if (text[i] == '\0') {
-            break;
-        }
-    }
-    // Anything the player deleted has to actually go.
-    for (; line < world::kSignLines; ++line) {
-        store->setLine(index, line, std::string_view());
-    }
-    return true;
 }
 
-bool Overlay::teleportViaKeyboard(Camera* camera)
+void Overlay::openSign(world::SignStore* signs, i32 x, int y, i32 z)
+{
+    if (signs == nullptr || dead_) {
+        return;
+    }
+    if (font_ == nullptr || font_->empty()) {
+        if (consoleFont_.empty()) {
+            const PrintConsole* console = consoleGetDefault();
+            gui::fontFromBitmap(console->font.gfx, console->font.asciiOffset,
+                                console->font.numChars, &consoleFont_);
+        }
+    }
+    // One screen at a time, and it is the player's half that this one is on.
+    closeContainer();
+    page_ = Page::Player;
+    signs_ = signs;
+    signCursorShown_ = -1;
+    // The stick as it is now, so one still held from walking up is not a pick.
+    circlePosition pad;
+    hidCircleRead(&pad);
+    sign_.open(x, y, z, float(pad.dx) / 156.0f, float(pad.dy) / 156.0f);
+    dirty_ = true;
+}
+
+void Overlay::closeSign()
+{
+    if (sign_.isOpen()) {
+        dirty_ = true;
+    }
+    sign_.close();
+    signs_ = nullptr;
+}
+
+void Overlay::tickSign(float dt)
+{
+    gui::SignEditorInput in;
+    in.back = (downKeys_ & KEY_B) != 0;
+    in.accept = (downKeys_ & KEY_A) != 0;
+    in.padY = (heldKeys_ & KEY_DUP) != 0 ? 1 : ((heldKeys_ & KEY_DDOWN) != 0 ? -1 : 0);
+    circlePosition pad;
+    hidCircleRead(&pad);
+    in.stickX = float(pad.dx) / 156.0f;
+    in.stickY = float(pad.dy) / 156.0f;
+    in.dt = dt;
+    if ((downKeys_ & KEY_TOUCH) != 0) {
+        touchPosition touch;
+        hidTouchRead(&touch);
+        in.touched = true;
+        in.touchX = int(touch.px);
+        in.touchY = int(touch.py);
+    }
+    const gui::SignEditorLayout layout =
+        gui::signEditorLayout(hud::kScreenWidth, hud::kScreenHeight);
+    switch (sign_.update(in, *signs_, layout)) {
+    case gui::SignEditor::Action::EditLine:
+        typeSignLine();
+        break;
+    case gui::SignEditor::Action::Closed:
+        closeSign();
+        dirty_ = true;
+        break;
+    case gui::SignEditor::Action::None:
+        break;
+    }
+    if (sign_.cursor() != signCursorShown_) {
+        bodyDirty_ = true;
+    }
+}
+
+// The editor's picture, written into the framebuffer: the bottom screen is no GPU
+// target, so the board is the plain wood one rather than the pack's own.
+void Overlay::drawSign(const gui::Surface& surface)
+{
+    const int at = sign_.find(*signs_);
+    if (at < 0) {
+        return;
+    }
+    const texture::FontImage& font =
+        font_ != nullptr && !font_->empty() ? *font_ : consoleFont_;
+    gui::SignEditorPicture picture;
+    gui::buildSignEditor(gui::signEditorLayout(hud::kScreenWidth, hud::kScreenHeight),
+                         (*signs_)[at], sign_.cursor(), false, font.widths, &picture);
+    for (int i = 0; i < picture.count; ++i) {
+        const gui::SignEditorItem& item = picture.items[i];
+        switch (item.kind) {
+        case gui::SignEditorItem::Kind::Text:
+            gui::drawText(surface, item.x, item.y, font, item.text, item.argb & 0xFFFFFFu,
+                          item.shadow, item.scale);
+            break;
+        case gui::SignEditorItem::Kind::Board:  // never asked for: there is no sheet here
+        case gui::SignEditorItem::Kind::Fill:
+            gui::fillRect(surface, item.x, item.y, item.w, item.h, gui::rgb565(item.argb));
+            break;
+        case gui::SignEditorItem::Kind::Button: {
+            hud::slot(surface, item.x, item.y, item.w, item.h);
+            if (item.selected) {
+                gui::frameRect(surface, item.x, item.y, item.w, item.h,
+                               gui::rgb565(0xFFFFFFu));
+            }
+            const int width = texture::textWidth(font.widths, item.text);
+            gui::drawText(surface, item.x + (item.w - width) / 2, item.y + (item.h - 8) / 2,
+                          font, item.text, item.selected ? 0xFFFFA0u : 0xE0E0E0u, true);
+            break;
+        }
+        }
+    }
+    signCursorShown_ = sign_.cursor();
+}
+
+void Overlay::teleportViaKeyboard(const Camera& camera)
 {
     // Long enough for three signed coordinates at full length with decimals,
     // and short enough that the whole thing sits on one keyboard line.
     constexpr int kMaxText = 48;
 
-    // Prefilled with where the camera is, so the common case is editing one
-    // number rather than typing three. Floored rather than truncated, so it
-    // names the block the camera is standing in on the negative side too --
-    // int(-3.7) is -3, which is the block next door.
+    // Prefilled with where the player's feet are, so the common case is editing one
+    // number rather than typing three. Floored rather than truncated, so it names the
+    // block they are standing in on the negative side too -- int(-3.7) is -3, which is
+    // the block next door.
     char initial[kMaxText];
-    std::snprintf(initial, sizeof(initial), "%d %d %d", int(std::floor(camera->x)),
-                  int(std::floor(camera->y)), int(std::floor(camera->z)));
+    std::snprintf(initial, sizeof(initial), "%d %d %d", int(std::floor(camera.x)),
+                  int(std::floor(camera.y - double(entity::kEyeHeight) + 0.01)),
+                  int(std::floor(camera.z)));
 
     SwkbdState swkbd;
     swkbdInit(&swkbd, SWKBD_TYPE_NORMAL, 2, kMaxText - 1);
@@ -1022,23 +1106,15 @@ bool Overlay::teleportViaKeyboard(Camera* camera)
     // what reprints the header and the page over the cleared screen.
     bottom::initConsole();
 
-    if (pressed != SWKBD_BUTTON_CONFIRM) {
-        return false;
-    }
-
     // Parsed a second time rather than smuggled out of the callback. The filter
     // has already guaranteed this succeeds; doing it again is a few microseconds
     // against a global, and the callback runs on text that the player may still
     // have edited afterwards in ways the filter is not called for.
-    CoordTriple target;
-    if (parseCoordinateTriple(text, &target) != nullptr) {
-        return false;
+    play::debug::TeleportTarget target;
+    if (pressed == SWKBD_BUTTON_CONFIRM && play::debug::parseTeleport(text, &target)) {
+        debugCommand_.kind = play::debug::Command::Kind::Teleport;
+        debugCommand_.target = target;
     }
-
-    camera->x = target.x;
-    camera->y = target.y;
-    camera->z = target.z;
-    return true;
 }
 
 void Overlay::draw(const Renderer& renderer, const render::WorldStreamer& world,
@@ -1198,10 +1274,16 @@ void Overlay::releaseFocus()
 
 void Overlay::tickFocus(float dt)
 {
-    if (uiCursorActive()) {
-        tickCursorStick(dt);
+    if (sign_.isOpen()) {
+        tickSign(dt);
         return;
     }
+    if (uiCursorActive()) {
+        tickCursorStick(dt);
+        tickDrag();
+        return;
+    }
+    tickDrag();
     // Centred as far as the cursor is concerned, so the next time a grid is
     // focused the first push is a fresh one rather than a repeat left over from
     // whatever the stick was doing on the way out.
@@ -1368,7 +1450,7 @@ bool Overlay::handleFocusedInput(u32 down)
                 bodyDirty_ = true;
             } else {
                 focusGrid_ = false;
-                inventory_.selected = paletteCursor_ % hud::kPaletteColumns;
+                inventory_->selected = paletteCursor_ % hud::kPaletteColumns;
                 bodyDirty_ = true;
                 hotbarDirty_ = true;
             }
@@ -1429,7 +1511,7 @@ bool Overlay::handleFocusedInput(u32 down)
                 // Off the top row is the hotbar, in the same column -- the
                 // same one cursor space with a gap in it that the palette has.
                 focusGrid_ = false;
-                inventory_.selected = onArmour ? 0 : itemsCursor_ % hud::kItemsColumns;
+                inventory_->selected = onArmour ? 0 : itemsCursor_ % hud::kItemsColumns;
                 bodyDirty_ = true;
                 hotbarDirty_ = true;
             }
@@ -1457,7 +1539,7 @@ bool Overlay::handleFocusedInput(u32 down)
     // The hotbar row. Left and right are the selection, which is what ZL and ZR
     // do and is the reason an old 3DS is not shut out of changing it.
     if ((down & (KEY_DLEFT | KEY_DRIGHT)) != 0) {
-        inventory_.cycle((down & KEY_DRIGHT) != 0 ? 1 : -1);
+        inventory_->cycle((down & KEY_DRIGHT) != 0 ? 1 : -1);
         selectionMoved();
     }
     const bool onItems = playerPage_ == PlayerPage::Items;
@@ -1467,9 +1549,9 @@ bool Overlay::handleFocusedInput(u32 down)
     if ((onBlocks || onItems) && (down & KEY_DDOWN) != 0) {
         focusGrid_ = true;
         if (onBlocks) {
-            paletteCursor_ = inventory_.selected;
+            paletteCursor_ = inventory_->selected;
         } else {
-            itemsCursor_ = inventory_.selected;
+            itemsCursor_ = inventory_->selected;
         }
         bodyDirty_ = true;
         hotbarDirty_ = true;
@@ -1478,14 +1560,14 @@ bool Overlay::handleFocusedInput(u32 down)
         // "Where did this come from" -- the cursor jumps to the held item's own
         // cell, paging the palette to find it. Useful precisely when the
         // palette is two pages and the item is on the other one.
-        showItemInPalette(inventory_.selectedItem());
+        showItemInPalette(inventory_->selectedItem());
     }
     if (onItems && (down & KEY_A) != 0) {
         // On the hotbar row of the Items page, A picks the held slot up or puts
         // the carried stack into it -- the same two lines the grid above uses,
         // so a stack can be moved between the band and the backpack without
         // leaving the row it started on.
-        touchSlot(inventory_.selected);
+        touchSlot(inventory_->selected);
     }
     if ((down & KEY_B) != 0 && heldSlot_ >= 0) {
         cancelHeld();
@@ -1649,11 +1731,10 @@ bool Overlay::handleContainerInput(u32 down)
             hotbarDirty_ = true;
         }
     }
-    if ((down & KEY_A) != 0) {
-        clickContainer(containerCursor_, 0);
-    }
-    if ((down & KEY_Y) != 0) {
-        clickContainer(containerCursor_, 1);
+    if ((down & (KEY_A | KEY_Y)) != 0 && pendingClick_ < 0) {
+        pendingClick_ = containerCursor_;
+        pendingOne_ = (down & KEY_A) == 0;
+        pendingTouch_ = false;
     }
     return true;
 }
@@ -1709,7 +1790,7 @@ bool Overlay::scrollAtChestEdge(int dy)
 
 void Overlay::clickContainer(int index, int button)
 {
-    const item::SlotClick click = session_.click(containerWorld_, inventory_, index, button);
+    const item::SlotClick click = session_.click(containerWorld_, *inventory_, index, button);
     if (click.changed) {
         // A click can land on the hand or the backpack, and those save.
         inventoryWritten();
@@ -1719,88 +1800,58 @@ void Overlay::clickContainer(int index, int button)
     hotbarDirty_ = true;
 }
 
-void Overlay::startDrag(int index, bool ones)
+// **Where this frame's press and whatever is still held are worked out**, once the
+// cursor has stopped moving. A press the drag does not want is the ordinary click.
+void Overlay::tickDrag()
 {
-    dragActive_ = true;
-    dragOnes_ = ones;
-    dragLast_ = index;
-    if (ones) {
-        // The press itself drops the first one, as a right-click would.
-        clickContainer(index, 1);
+    const int clicked = pendingClick_;
+    const bool one = pendingOne_;
+    const bool touched = pendingTouch_;
+    pendingClick_ = -1;
+    pendingOne_ = false;
+    pendingTouch_ = false;
+    if (!session_.isOpen()) {
+        drag_.reset();
         return;
     }
-    dragCount_ = 1;
-    dragSlots_[0] = index;
-    dragPlaced_[0] = 0;
-    dragProto_ = session_.cursor();
-    dragTotal_ = session_.cursor().count;
-    rebalanceDrag();
-}
 
-void Overlay::continueDrag(int index)
-{
-    if (dragOnes_) {
-        if (index < 0) {
-            dragLast_ = -1;
-        } else if (index != dragLast_) {
-            if (!session_.cursor().empty() && session_.takesOne(inventory_, index)) {
-                clickContainer(index, 1);
-            }
-            dragLast_ = index;
-        }
-        return;
+    gui::StackDrag::Frame frame;
+    frame.clicked = clicked;
+    frame.one = one;
+    frame.touched = touched;
+    frame.touchHeld = (heldKeys_ & KEY_TOUCH) != 0;
+    if (frame.touchHeld) {
+        touchPosition touch;
+        hidTouchRead(&touch);
+        frame.here = gui::containerSlotAt(layout_, int(touch.px), int(touch.py));
+    } else if (focus_ && (!pointer_.shown() || pointerHovering_)) {
+        frame.here = containerCursor_;
     }
-    if (index < 0 || dragCount_ >= kMaxDragSlots) {
-        return;
-    }
-    for (int i = 0; i < dragCount_; ++i) {
-        if (dragSlots_[i] == index) {
-            return;
-        }
-    }
-    if (!session_.accepts(inventory_, index, dragProto_)) {
-        return;
-    }
-    dragSlots_[dragCount_] = index;
-    dragPlaced_[dragCount_] = 0;
-    ++dragCount_;
-    rebalanceDrag();
-}
+    // Unfocused, the buttons are the player's and not this screen's -- but a touch with
+    // Y held is still the right button.
+    frame.placeHeld = focus_ && (heldKeys_ & KEY_A) != 0;
+    frame.placePressed = clicked >= 0 && !touched && !one;
+    frame.oneHeld = (focus_ || frame.touchHeld) && (heldKeys_ & KEY_Y) != 0;
+    frame.onePressed = clicked >= 0 && !touched && one;
 
-// **The live split**: every slot in the drag should hold `dragTotal_ / n` of
-// what it carries, the remainder staying on the cursor. Slots give back first,
-// so the cursor has the items to hand out.
-void Overlay::rebalanceDrag()
-{
-    const int n = dragCount_;
-    if (n <= 0) {
-        return;
-    }
-    const int each = dragTotal_ / n;
-    bool any = false;
-    for (int pass = 0; pass < 2; ++pass) {
-        for (int i = 0; i < n; ++i) {
-            const int delta = each - dragPlaced_[i];
-            if (delta == 0 || (pass == 0) != (delta < 0)) {
-                continue;
-            }
-            const int moved =
-                session_.adjustDrag(containerWorld_, inventory_, dragSlots_[i], dragProto_, delta);
-            dragPlaced_[i] += moved;
-            any = any || moved != 0;
-        }
-    }
-    if (any) {
+    const gui::StackDrag::Result drag =
+        drag_.update(frame, session_, containerWorld_, *inventory_);
+    if (drag.changed) {
         inventoryWritten();
         ++containerClicks_;
     }
-    bodyDirty_ = true;
-    hotbarDirty_ = true;
+    if (drag.changed || drag.tookClick) {
+        bodyDirty_ = true;
+        hotbarDirty_ = true;
+    }
+    if (clicked >= 0 && !drag.tookClick) {
+        clickContainer(clicked, one ? 1 : 0);
+    }
 }
 
 void Overlay::quickMoveContainer(int index)
 {
-    const item::SlotClick click = session_.quickMove(containerWorld_, inventory_, index);
+    const item::SlotClick click = session_.quickMove(containerWorld_, *inventory_, index);
     if (click.changed) {
         inventoryWritten();
         ++containerClicks_;
@@ -1900,7 +1951,7 @@ void Overlay::closeSession()
         } else {
             // No room left in the queue, which takes more closes in one frame
             // than there are screens: into the inventory instead.
-            inventory_.addStack(item::ItemId(dropped[i].id), int(dropped[i].count),
+            inventory_->addStack(item::ItemId(dropped[i].id), int(dropped[i].count),
                                 dropped[i].damage);
             inventoryWritten();
         }
@@ -1970,7 +2021,7 @@ void Overlay::finishClosedStack(bool spawned)
     }
     item::ItemStack& stack = closed_[closedCount_ - 1];
     if (!spawned && !stack.empty()) {
-        inventory_.addStack(item::ItemId(stack.id), int(stack.count), stack.damage);
+        inventory_->addStack(item::ItemId(stack.id), int(stack.count), stack.damage);
         inventoryWritten();
     }
     stack = item::ItemStack{};
@@ -1991,7 +2042,7 @@ void Overlay::touchSlot(int slot)
         // Nothing to put down, so this is a pick-up -- and an empty slot is not
         // something to pick up. Refusing rather than lifting nothing is what
         // stops a mistap arming a move the player did not ask for.
-        if (inventory_.at(slot).empty()) {
+        if (inventory_->at(slot).empty()) {
             return;
         }
         heldSlot_ = slot;
@@ -2008,12 +2059,12 @@ void Overlay::touchSlot(int slot)
         // back at the slot they took it from and it is empty. Holding on is
         // also the original's behaviour: a cursor that a container slot refuses
         // stays full.
-        if (!item::Inventory::accepts(slot, inventory_.at(heldSlot_).id)
-            || !item::Inventory::accepts(heldSlot_, inventory_.at(slot).id)) {
+        if (!item::Inventory::accepts(slot, inventory_->at(heldSlot_).id)
+            || !item::Inventory::accepts(heldSlot_, inventory_->at(slot).id)) {
             bodyDirty_ = true;
             return;
         }
-        inventory_.swap(heldSlot_, slot);
+        inventory_->swap(heldSlot_, slot);
         heldSlot_ = -1;
         inventoryWritten();
     }
@@ -2024,31 +2075,6 @@ void Overlay::touchSlot(int slot)
 void Overlay::cancelHeld()
 {
     heldSlot_ = -1;
-    bodyDirty_ = true;
-    hotbarDirty_ = true;
-}
-
-void Overlay::setInventory(const std::vector<item::ItemStack>& stacks)
-{
-    inventory_.load(stacks);
-    heldSlot_ = -1;
-    throwSlot_ = -1;
-    if (inventory_.empty() && gamemode_ == settings::Gamemode::Creative) {
-        // **A player who has never carried anything gets the opening hand**,
-        // which is what makes a brand new Creative world usable. It counts as a
-        // change, so the next save writes it: an empty inventory and one that
-        // happens to hold the first nine palette entries are different states
-        // and the file should say which this is.
-        //
-        // **Creative only.** a1.1.2 starts every player with nothing, and
-        // Survival means it: nine free blocks are the difference between
-        // mining the first tree and not having to. Spectator is left out for
-        // the same reason from the other side -- it carries nothing, has no
-        // hotbar to show it in, and a hand filled here would follow the player
-        // into Survival the moment the pause menu changed the mode.
-        inventory_.fillHandFromPalette();
-        inventoryChanged_ = true;
-    }
     bodyDirty_ = true;
     hotbarDirty_ = true;
 }
@@ -2088,10 +2114,10 @@ void Overlay::selectUnderContainerCursor()
         return;
     }
     const int slot = containerCursor_ - (session_.slotCount() - item::kHotbarSlots);
-    if (slot < 0 || slot >= item::kHotbarSlots || slot == inventory_.selected) {
+    if (slot < 0 || slot >= item::kHotbarSlots || slot == inventory_->selected) {
         return;
     }
-    inventory_.selected = slot;
+    inventory_->selected = slot;
     hotbarDirty_ = true;
 }
 
@@ -2101,7 +2127,7 @@ void Overlay::cursorToHand()
         // `lo`, `hx`, `id` and `ea` all end with the nine slots of the hand,
         // which is the numbering `container_layout` lays out and `ee` clicks.
         const int first = session_.slotCount() - item::kHotbarSlots;
-        const int wanted = first + inventory_.selected;
+        const int wanted = first + inventory_->selected;
         if (wanted != containerCursor_ && wanted >= 0 && wanted < session_.slotCount()) {
             containerCursor_ = wanted;
             bodyDirty_ = true;
@@ -2112,16 +2138,42 @@ void Overlay::cursorToHand()
     if (!focusGrid_ || playerPage_ == PlayerPage::Map) {
         return;
     }
-    // The band's cursor is `inventory_.selected` itself -- see `drawPlayerPage`
+    // The band's cursor is `inventory_->selected` itself -- see `drawPlayerPage`
     // -- so leaving the grid is the whole of the move.
     focusGrid_ = false;
     bodyDirty_ = true;
     hotbarDirty_ = true;
 }
 
+void Overlay::bindInventory(item::Inventory* inventory)
+{
+    none_.clear();
+    closeSign();
+    inventory_ = inventory != nullptr ? inventory : &none_;
+    inventoryChanged_ = false;
+    inventorySerial_ = 0;
+    heldSlot_ = -1;
+    throwSlot_ = -1;
+    bodyDirty_ = true;
+    hotbarDirty_ = true;
+}
+
+void Overlay::followInventory(u32 serial)
+{
+    if (serial != inventorySerial_) {
+        inventorySerial_ = serial;
+        inventoryRedraw();
+    }
+}
+
 void Overlay::inventoryWritten()
 {
     inventoryChanged_ = true;
+    inventoryRedraw();
+}
+
+void Overlay::inventoryRedraw()
+{
     hotbarDirty_ = true;
     // The two pages that are a view of the inventory rather than of the world:
     // the backpack grid draws all forty slots, and the palette's caption names
@@ -2141,18 +2193,8 @@ void Overlay::takeFromPalette()
     // is what Creative means by "as many as you want" without an infinite-stack
     // concept the save format has nowhere to put.
     const item::ItemId id = item::paletteItem(paletteIndex());
-    inventory_.set(inventory_.selected, id, i8(item::def(id).stack));
+    inventory_->set(inventory_->selected, id, i8(item::def(id).stack));
     inventoryWritten();
-}
-
-item::ItemId Overlay::dropHeldItem()
-{
-    const item::ItemId dropped = inventory_.dropOne();
-    if (dropped == 0) {
-        return 0;
-    }
-    inventoryWritten();
-    return dropped;
 }
 
 const item::ItemStack* Overlay::throwRequest() const
@@ -2163,7 +2205,7 @@ const item::ItemStack* Overlay::throwRequest() const
     if (throwSlot_ < 0) {
         return nullptr;
     }
-    const item::ItemStack& stack = inventory_.at(throwSlot_);
+    const item::ItemStack& stack = inventory_->at(throwSlot_);
     // Emptied between the press and the answer -- there is no path that does
     // that today, and a throw of nothing is still not something to hand back.
     return stack.empty() ? nullptr : &stack;
@@ -2186,7 +2228,7 @@ void Overlay::finishThrow()
     }
     // The whole stack, so the slot empties rather than counting down: this is
     // `windowClick`'s spill of the cursor and not `dropOneItem`.
-    inventory_.set(throwSlot_, item::ItemId(0), 0);
+    inventory_->set(throwSlot_, item::ItemId(0), 0);
     if (heldSlot_ == throwSlot_) {
         heldSlot_ = -1;
     }
@@ -2204,17 +2246,6 @@ void Overlay::cancelThrow()
     throwCursor_ = false;
 }
 
-void Overlay::replaceHeldItem(item::ItemId id)
-{
-    const int slot = inventory_.selected;
-    const item::ItemStack& stack = inventory_.at(slot);
-    if (id == 0 || stack.empty() || stack.id == i16(id)) {
-        return;
-    }
-    inventory_.set(slot, id, stack.count);
-    inventoryWritten();
-}
-
 void Overlay::setDead(bool dead, int score)
 {
     if (dead == dead_) {
@@ -2227,9 +2258,10 @@ void Overlay::setDead(bool dead, int score)
     // Whatever the screen was doing is over: a stack in hand has already been
     // dropped with the rest, and a focus left on would come back pointing at
     // a page that was never redrawn under it.
-    // An open screen shuts with the death, as `au` replacing it does, and its
-    // cursor and grid go on the ground with everything else.
+    // An open screen shuts with the death, as `GuiGameOver` replacing it does, and
+    // its cursor and grid go on the ground with everything else.
     closeSession();
+    closeSign();
     heldSlot_ = -1;
     throwSlot_ = -1;
     if (focus_) {
@@ -2244,28 +2276,6 @@ Overlay::DeathChoice Overlay::takeDeathChoice()
     const DeathChoice choice = deathChoice_;
     deathChoice_ = DeathChoice::None;
     return choice;
-}
-
-int Overlay::collectArrows(mc::entity::ArrowSystem& arrows, const AABB& playerBox)
-{
-    const int taken = arrows.collect(playerBox, inventory_);
-    if (taken > 0) {
-        inventoryWritten();
-    }
-    return taken;
-}
-
-int Overlay::collectItems(mc::entity::ItemEntitySystem& items, const AABB& playerBox)
-{
-    const int taken = items.collect(playerBox, inventory_);
-    if (taken > 0) {
-        // **This is the one that made the open backpack look frozen.** Walking
-        // over a dropped item writes whichever of the thirty-six slots it
-        // merges into, and marking only the band left the grid above showing
-        // the inventory as it was when the page was opened.
-        inventoryWritten();
-    }
-    return taken;
 }
 
 void Overlay::showItemInPalette(item::ItemId id)
@@ -2308,7 +2318,7 @@ void Overlay::carriedPosition(int* itemsCell, int* hotbarSlot) const
     if (focusGrid_ && playerPage_ == PlayerPage::Items) {
         *itemsCell = itemsCursor_;
     } else if (!focusGrid_ && playerPage_ != PlayerPage::Map) {
-        *hotbarSlot = inventory_.selected;
+        *hotbarSlot = inventory_->selected;
     } else if (heldSlot_ < item::kHotbarSlots) {
         *hotbarSlot = heldSlot_;
     } else {
@@ -2321,13 +2331,13 @@ void Overlay::drawBlocks(const gui::Surface& surface)
     // The caption names whatever the player is pointing at: the cursor's cell
     // while the grid is focused, and what is in the hand otherwise.
     const item::ItemId named =
-        focusGrid_ ? item::paletteItem(paletteIndex()) : inventory_.selectedItem();
+        focusGrid_ ? item::paletteItem(paletteIndex()) : inventory_->selectedItem();
     char caption[40];
     itemCaption(named, caption, sizeof caption);
 
     hud::drawBlocksPage(surface, sheets_, palettePage_,
                         cursorShown() && focusGrid_ ? paletteCursor_ : -1,
-                        inventory_.selectedItem(), caption);
+                        inventory_->selectedItem(), caption);
 }
 
 bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
@@ -2347,7 +2357,10 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
         // erase the panels.
         clearScreen();
         hud::drawBackdrop(screen, haveBackdrop_ ? backdrop_ : nullptr);
-        hud::drawTabs(screen, tabs());
+        // A sign's board has the whole screen, foot included.
+        if (!sign_.isOpen()) {
+            hud::drawTabs(screen, tabs());
+        }
         dirty_ = false;
         // The pages below all key off "has this moved", and after a clear
         // nothing on the screen is theirs any more.
@@ -2369,6 +2382,17 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
         return cleared;
     }
 
+    if (sign_.isOpen()) {
+        const bool repaint = bodyDirty_;
+        if (repaint) {
+            // Over the last one: the markers move between lines, and a glyph does not
+            // paint the pixels it leaves clear. The board's own fill takes them away.
+            drawSign(screen);
+        }
+        bodyDirty_ = false;
+        return repaint || cleared;
+    }
+
     // **A container screen is the page and the band both**, since the hand is
     // nine of its slots. The furnace's arrow has a cheaper redraw of its own.
     if (session_.isOpen()) {
@@ -2383,7 +2407,7 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
             restorePointerPixels(screen);
         }
         if (bodyDirty_) {
-            hud::drawContainerPage(screen, layout_, session_, inventory_, sheets_,
+            hud::drawContainerPage(screen, layout_, session_, *inventory_, sheets_,
                                    containerCursor_, cursorShown(), !pointer_.shown());
             drewContainer = true;
         } else if (progressDirty_) {
@@ -2391,7 +2415,7 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
             drewContainer = true;
         }
         if (hotbarDirty_ || bodyDirty_) {
-            hud::drawContainerBand(screen, layout_, session_, inventory_, sheets_,
+            hud::drawContainerBand(screen, layout_, session_, *inventory_, sheets_,
                                    containerCursor_, cursorShown());
             drewContainer = true;
         }
@@ -2423,7 +2447,7 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
     case PlayerPage::Items:
         // Nothing on it changes, so once drawn it stays drawn.
         if (bodyDirty_) {
-            hud::drawItemsPage(screen, inventory_, sheets_,
+            hud::drawItemsPage(screen, *inventory_, sheets_,
                                cursorShown() && focusGrid_ ? itemsCursor_ : -1, heldSlot_,
                                carriedCell, dollSheets_);
             drew = true;
@@ -2447,7 +2471,7 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
     // covers it up rather than what gets covered.
     // A pickup pop is drawn at the frame's partial tick, so the band repaints
     // every frame while one runs -- five ticks, then it is still again.
-    if (hud::hotbarPopping(inventory_)) {
+    if (hud::hotbarPopping(*inventory_)) {
         hotbarDirty_ = true;
     }
     if (hasHotbar() && hotbarDirty_) {
@@ -2456,8 +2480,8 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
         // moves -- which is worse than not marking one at all.
         const bool cursorOnHotbar =
             cursorShown() && !focusGrid_ && playerPage_ != PlayerPage::Map;
-        hud::drawHotbar(screen, inventory_, sheets_,
-                        cursorOnHotbar ? inventory_.selected : -1, heldSlot_, carriedSlot,
+        hud::drawHotbar(screen, *inventory_, sheets_,
+                        cursorOnHotbar ? inventory_->selected : -1, heldSlot_, carriedSlot,
                         tickPartial_);
         hotbarDirty_ = false;
         drew = true;
@@ -2572,12 +2596,12 @@ int Overlay::drawInfo(const Renderer& renderer, const render::WorldStreamer& wor
     // movement rather than the world is. `pk` is the most searches any single
     // tick has run, which is the number the removed per-tick cap used to hold
     // at one. `hurt` is what a monster has cost the player so far.
-    if (mobStats_.animals != 0 || mobStats_.monsters != 0 || mobStats_.hits != 0) {
-        row(r++, "  mobs %3d + %3d  path %5u/%u pk %d", mobStats_.animals,
+    if (mobStats_.animals != 0 || mobStats_.monsters != 0 || mobStats_.hitsTaken != 0) {
+        row(r++, "  mobs %3d + %3d  path %5d/%d pk %d", mobStats_.animals,
             mobStats_.monsters, mobStats_.searches, mobStats_.exhausted,
             mobStats_.peakSearches);
-        if (mobStats_.hits != 0) {
-            row(r++, "  hurt %4d over %d hit(s)", mobStats_.taken, mobStats_.hits);
+        if (mobStats_.hitsTaken != 0) {
+            row(r++, "  hurt %4d over %d hit(s)", mobStats_.damageTaken, mobStats_.hitsTaken);
         }
     }
 
@@ -2588,14 +2612,14 @@ int Overlay::drawInfo(const Renderer& renderer, const render::WorldStreamer& wor
     // stand, which is under two per hundred in any real world and is where
     // `SpawnerAnimals`'s whole yield goes; `spawn` is what survived the light and the box.
     if (mobStats_.chunksTried != 0) {
-        row(r++, "  spawn %4d  floor %5u  chunk %6u", mobStats_.spawned, mobStats_.floors,
-            mobStats_.chunksTried);
+        row(r++, "  spawn %4d  floor %5d  chunk %6d", int(mobStats_.spawned),
+            int(mobStats_.floors), int(mobStats_.chunksTried));
     }
     // The dungeon cages, which are the other spawner and have their own version
-    // of the same report -- see MobStats.
+    // of the same report -- see play::EntityStats.
     if (mobStats_.cages != 0) {
-        row(r++, "  cage %4d  fire %5d  made %5d", mobStats_.cages, mobStats_.cagesFired,
-            mobStats_.cagesSpawned);
+        row(r++, "  cage %4d  fire %5d  made %5d", mobStats_.cages,
+            int(mobStats_.cagesFired), int(mobStats_.cagesSpawned));
     }
 
     blank(r++);
@@ -2922,7 +2946,7 @@ int Overlay::drawStorage(const render::WorldStreamer& world)
 int Overlay::drawSettings(const Renderer& renderer, const DebugSettings& settings,
                           const Camera& camera)
 {
-    const char* cursor[kSettingCount] = {"  ", "  ", "  ", "  ", "  "};
+    const char* cursor[kSettingCount] = {"  ", "  ", "  ", "  ", "  ", "  ", "  "};
     cursor[cursor_] = "\x1b[33m> \x1b[0m";
 
     int r = kBodyRow;
@@ -2966,7 +2990,11 @@ int Overlay::drawSettings(const Renderer& renderer, const DebugSettings& setting
     // extra state to keep. Integers because newlib's printf here has no float
     // support -- see the note on tenths().
     row(r++, "%steleport          %d %d %d", cursor[4], int(std::floor(camera.x)),
-        int(std::floor(camera.y)), int(std::floor(camera.z)));
+        int(std::floor(camera.y - double(entity::kEyeHeight) + 0.01)),
+        int(std::floor(camera.z)));
+    row(r++, "%sspawn mob    <next  %-8s  spawn>", cursor[5],
+        entity::mobDef(entity::MobType(debugMob_)).saveId);
+    row(r++, "%sset time     <day            night>", cursor[6]);
     blank(r++);
     row(r++, "d-pad up/down choose, l/r change");
     // Every setting here is honest about what it costs, because all three are
@@ -2994,13 +3022,6 @@ int Overlay::drawSettings(const Renderer& renderer, const DebugSettings& setting
     row(r++, "Gate: 30 fps at %d, 3D on, so GPU", kGateDistanceNew3DS);
     row(r++, "draw under 32 ms both eyes.");
     blank(r++);
-    row(r++, "Wireframe is a texture, not lines.");
-    // **Wireframe gave up a line of explanation for these.** The
-    // budget is rows 4..27 and it was already exactly full, so the teleport row
-    // and its hint had to come from somewhere. Wireframe was the cheapest to
-    // shorten: you switch it on and the screen tells you what it does, which is
-    // not true of either of the other two settings or of this one -- nothing on
-    // the console would ever hint that the interesting coordinate is 12,550,824.
     row(r++, "Teleport: type x y z. The Far Lands");
     row(r++, "are at 12550824 70 0.");
     return r;

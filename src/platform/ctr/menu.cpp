@@ -16,7 +16,9 @@
 #include "core/settings/world_settings.hpp"
 #include "core/texture/background.hpp"
 #include "core/texture/jar_import.hpp"
+#include "core/gui/version_dot.hpp"
 #include "core/texture/splash_text.hpp"
+#include "core/util/clock.hpp"
 #include "core/texture/cloud_image.hpp"
 #include "core/texture/shadow_image.hpp"
 #include "core/texture/snow_image.hpp"
@@ -376,13 +378,15 @@ const char* profileTitle(int row)
 // nothing on the top screen**: it is where everything that is a fact about the
 // world rather than a choice goes, and its explanation on the bottom screen is
 // those facts. In game there is a world open and streaming behind this, so
-// copying, deleting and converting it are not on offer -- the three of them
-// all mean rewriting files something else holds.
+// copying, deleting, renaming and converting it are not on offer -- all of them
+// mean rewriting files something else holds.
 enum WorldSettingsRow {
     kRowInfo = 0,
     kRowGamemode,
     kRowDifficulty,
     kRowFormat,
+    // Out of a game for the same reason: the folder it moves is the world's name.
+    kRowRename,
     kRowCopy,
     // **Copy, to another console.** It sits under Copy rather than under the
     // format rows because that is what it is: the same file-for-file duplicate,
@@ -396,9 +400,9 @@ enum WorldSettingsRow {
     kRowCount,
 };
 constexpr u8 kWorldSettingsRows[] = {kRowInfo,   kRowGamemode, kRowDifficulty, kRowFormat,
-                                     kRowCopy,   kRowExport,   kRowDelete,     kRowExtra,
-                                     kRowBack};
-constexpr u8 kWorldSettingsGroups[] = {0, 1, 1, 2, 2, 2, 2, 3, 4};
+                                     kRowRename, kRowCopy,     kRowExport,     kRowDelete,
+                                     kRowExtra,  kRowBack};
+constexpr u8 kWorldSettingsGroups[] = {0, 1, 1, 2, 2, 2, 2, 2, 3, 4};
 constexpr u8 kWorldSettingsRowsInGame[] = {kRowInfo, kRowGamemode, kRowDifficulty, kRowBack};
 constexpr u8 kWorldSettingsGroupsInGame[] = {0, 1, 1, 3};
 
@@ -591,6 +595,7 @@ const char* worldSettingsTitle(int row)
     case kRowGamemode:   return "Gamemode";
     case kRowDifficulty: return "Difficulty";
     case kRowFormat:     return "Format";
+    case kRowRename:     return "Rename";
     case kRowCopy:       return "Copy";
     case kRowExport:     return "Export";
     case kRowDelete:     return "Delete";
@@ -1681,7 +1686,7 @@ void Menu::buildWorldSettingsInfo(int row)
         appendf(&out, "§7Gamemode: §f%s\n", settings::gamemodeLabel(worldSettings_.gamemode));
         appendf(&out, "§7Difficulty: §f%s", settings::difficultyLabel(worldSettings_.difficulty));
         if (inGame_) {
-            appendf(&out, "\n§7Copy, delete, format and the extra options\n");
+            appendf(&out, "\n§7Rename, copy, delete, format and the rest\n");
             appendf(&out, "§7are on the world list.");
         }
         break;
@@ -1726,6 +1731,11 @@ void Menu::buildWorldSettingsInfo(int row)
         appendf(&out, "fully vanilla or increase/decrease\n");
         appendf(&out, "parity with \"vanilla\".\n");
         appendf(&out, "§7Applies only to this World.");
+        break;
+    case kRowRename:
+        appendf(&out, "Gives this world another name.\n");
+        appendf(&out, "§7Its folder on the card is renamed\n");
+        appendf(&out, "§7with it.");
         break;
     case kRowCopy:
         appendf(&out, "Makes a copy of this world.");
@@ -3169,6 +3179,13 @@ void Menu::handleWorldSettings(u32 down)
             playClick();
             beginConvert();
             return;
+        case kRowRename:
+            if ((down & KEY_A) != 0) {
+                playClick();
+                renameSelectedWorld();
+                return;
+            }
+            break;
         case kRowCopy:
             if ((down & KEY_A) != 0) {
                 playClick();
@@ -3216,8 +3233,8 @@ void Menu::handleWorldSettings(u32 down)
         // World Info's A turns forward as well: it is the only thing the row
         // can be pressed for.
         const u32 turn = row == kRowInfo && (down & KEY_A) != 0 ? down | KEY_R : down;
-        const bool valueless = row == kRowInfo || row == kRowCopy || row == kRowExport ||
-                               row == kRowDelete || row == kRowExtra || row == kRowBack;
+        const bool valueless = row == kRowInfo || row == kRowRename || row == kRowCopy ||
+                               row == kRowExport || row == kRowDelete || row == kRowExtra || row == kRowBack;
         turnInfoPage(turn, valueless);
     }
 
@@ -4174,6 +4191,53 @@ void Menu::handleConfirmConvert(u32 down)
     }
 }
 
+// **Another name is another folder**, so nothing may be reading this one while it
+// moves: the size scan and the preview both hold its old path.
+void Menu::renameSelectedWorld()
+{
+    if (inGame_ || selectedWorldPath_.empty()) {
+        return;
+    }
+
+    // Every name but its own: confirming the one it has is not a clash.
+    std::vector<world::WorldEntry> others;
+    for (const world::WorldEntry& entry : worlds_) {
+        if (entry.path != selectedWorldPath_) {
+            others.push_back(entry);
+        }
+    }
+    std::string name;
+    if (!askWorldName(selectedWorldName_, &name, &others)) {
+        return;
+    }
+
+    sizeScan_.cancel();
+    if (preview_ != nullptr) {
+        preview_->quiesce(selectedWorldPath_);
+        preview_->forgetWorld(selectedWorldPath_);
+    }
+    message_ = nullptr;
+    switch (world::renameWorld(fs_, kSavesDir, name, &selectedWorldPath_)) {
+    case world::RenameResult::Renamed:
+        // The list's cursor follows the world by its name.
+        worldCursorName_ = name;
+        selectedWorldName_ = name;
+        refreshWorlds();
+        break;
+    case world::RenameResult::Taken:
+        message_ = "that name is already on the card";
+        break;
+    case world::RenameResult::Failed:
+        message_ = "could not rename that world";
+        break;
+    case world::RenameResult::Same:
+        break;
+    }
+    // Whatever came of it: the scan it stopped, and the facts under World Info.
+    openWorldSettings(selectedWorldName_, selectedWorldPath_);
+    consoleDirty_ = true;
+}
+
 void Menu::copySelectedWorld()
 {
     if (inGame_ || selectedWorldPath_.empty()) {
@@ -4325,7 +4389,8 @@ void Menu::handleConfirmDeleteJar(u32 down)
     setScreen(Screen::TexturePacks);
 }
 
-bool Menu::askWorldName(std::string_view current, std::string* out)
+bool Menu::askWorldName(std::string_view current, std::string* out,
+                        const std::vector<world::WorldEntry>* taken)
 {
     constexpr int kMaxText = 64;
 
@@ -4346,7 +4411,7 @@ bool Menu::askWorldName(std::string_view current, std::string* out)
     swkbdSetHintText(&swkbd, "World name");
     swkbdSetFeatures(&swkbd, SWKBD_DARKEN_TOP_SCREEN);
     swkbdSetValidation(&swkbd, SWKBD_NOTEMPTY_NOTBLANK, SWKBD_FILTER_CALLBACK, 0);
-    gExistingWorlds = &worlds_;
+    gExistingWorlds = taken != nullptr ? taken : &worlds_;
     swkbdSetFilterCallback(&swkbd, validateWorldName, nullptr);
 
     char text[kMaxText];
@@ -5210,11 +5275,8 @@ void Menu::drawScrim()
 
 void Menu::pickSplash()
 {
-    splash_.clear();
-    if (!splashes_.empty()) {
-        JavaRandom random(clockSeed());
-        splash_ = splashes_[usize(random.nextInt(i32(splashes_.size())))];
-    }
+    const std::string* picked = texture::pickSplash(splashes_, clockSeed());
+    splash_ = picked != nullptr ? *picked : std::string();
 }
 
 // a1.1.2's `GuiMainMenu`: at the logo's lower right, turned -20 degrees, in
@@ -5228,14 +5290,12 @@ void Menu::drawSplash(float logoRight, float logoBottom)
         return;
     }
     const int width = font_.ready() ? font_.measure(splash_) : int(splash_.size()) * 6;
-    const float t = float(osGetTime() % 1000) / 1000.0f * 6.2831853f;
-    float f = 1.8f - std::fabs(std::sin(t) * 0.1f);
-    f = f * 100.0f / float(width + 32);
+    const float f = texture::splashScale(i64(osGetTime()), width);
 
     C3D_Mtx saved;
     C2D_ViewSave(&saved);
     C2D_ViewTranslate(logoRight - 16.0f, logoBottom + 6.0f);
-    C2D_ViewRotateDegrees(-20.0f);
+    C2D_ViewRotateDegrees(texture::kSplashDegrees);
     C2D_ViewScale(f, f);
     drawLabelCentered(splash_.c_str(), 0.0f, 0.0f, 0.5f, C2D_Color32(0xFF, 0xFF, 0x00, 0xFF),
                       true);
@@ -5347,6 +5407,9 @@ void Menu::drawWorldSettings()
         case kRowExtra:
             view.name = "Extra Settings...";
             break;
+        case kRowRename:
+            view.name = "Rename...";
+            break;
         case kRowCopy:
             view.name = "Copy...";
             break;
@@ -5413,50 +5476,19 @@ void Menu::drawConfirmConvert()
 
 namespace {
 
-// -1 for something saved by an older version than this build, 1 for a newer
-// one, 0 for the same version or no record at all (nothing worth a dot).
-int versionMarkFor(const std::string& recorded)
-{
-    const int order = compareToGameVersion(recorded);
-    return order == kVersionUnknown ? 0 : order;
-}
-
-constexpr float kDotSize = 8.0f;
+constexpr float kDotSize = float(gui::kVersionDotSize);
 constexpr float kDotGap = 6.0f;  // between the dot and whatever is left of it
 
-// **A version dot**, the Switch port's: 8x8 screen pixels with a dark outline,
-// a flat body, a light cluster top-left and a shade along the bottom-right, the
-// way the game shades its dyes and redstone. Red is older, green is newer.
+// **A version dot**: red for older, green for newer. See core/gui/version_dot.hpp.
 void drawVersionDot(float x, float y, int mark)
 {
-    // O outline, H highlight, B body, D shade.
-    static const char* const kShape[8] = {
-        "..OOOO..",
-        ".OHHBBO.",
-        "OHHBBBBO",
-        "OHBBBBDO",
-        "OBBBBBDO",
-        "OBBBBDDO",
-        ".ODDDDO.",
-        "..OOOO..",
-    };
-    const bool red = mark < 0;
-    const u32 body = red ? C2D_Color32(0xC8, 0x28, 0x28, 0xFF) : C2D_Color32(0x38, 0xB0, 0x38, 0xFF);
-    const u32 light = red ? C2D_Color32(0xFF, 0x7A, 0x7A, 0xFF) : C2D_Color32(0x8C, 0xF0, 0x8C, 0xFF);
-    const u32 shade = red ? C2D_Color32(0x7A, 0x12, 0x12, 0xFF) : C2D_Color32(0x16, 0x60, 0x16, 0xFF);
-    const u32 outline = C2D_Color32(0x14, 0x14, 0x14, 0xFF);
-    for (int row = 0; row < 8; ++row) {
-        for (int col = 0; col < 8; ++col) {
-            u32 colour = 0;
-            switch (kShape[row][col]) {
-            case 'O': colour = outline; break;
-            case 'H': colour = light; break;
-            case 'B': colour = body; break;
-            case 'D': colour = shade; break;
-            default: break;
-            }
-            if (colour != 0) {
-                C2D_DrawRectSolid(x + float(col), y + float(row), 0.4f, 1.0f, 1.0f, colour);
+    for (int row = 0; row < gui::kVersionDotSize; ++row) {
+        for (int col = 0; col < gui::kVersionDotSize; ++col) {
+            const u32 argb = gui::versionDotPixel(mark, col, row);
+            if (argb != 0) {
+                C2D_DrawRectSolid(x + float(col), y + float(row), 0.4f, 1.0f, 1.0f,
+                                  C2D_Color32(u8(argb >> 16), u8(argb >> 8), u8(argb),
+                                              u8(argb >> 24)));
             }
         }
     }
@@ -5505,7 +5537,7 @@ void Menu::drawWorlds()
         // The date's column is fixed, and the name gets whatever is left. **The
         // version dot takes the right end** when the world was last saved by a
         // version other than this build; the date moves left of it.
-        const int mark = versionMarkFor(entry.savedIn);
+        const int mark = gui::versionMark(entry.savedIn);
         const float markRoom = mark != 0 ? kDotSize + kDotGap : 0.0f;
         constexpr float kWhenWidth = 100.0f;
         drawLabelClipped(entry.name.c_str(), rect.x + 10.0f, rect.y + 3.0f, 0.55f, kInk,
@@ -5859,7 +5891,7 @@ void Menu::drawTexturePacks()
 
         // The same dot as a world row's, for the jar the pack was extracted
         // from. A pack not made by the importer has no record and no dot.
-        const int mark = pack.builtIn ? 0 : versionMarkFor(pack.gameVersion);
+        const int mark = pack.builtIn ? 0 : gui::versionMark(pack.gameVersion);
         const float markRoom = mark != 0 ? kDotSize + kDotGap : 0.0f;
         constexpr float kDetailWidth = 84.0f;
         drawLabelClipped(pack.builtIn ? "Dev Art" : pack.name.c_str(), rect.x + 22.0f,
@@ -6336,7 +6368,7 @@ MpRow mpRowAt(int index, int sessions, int* sub)
 // never waits a frame for either.
 // ---------------------------------------------------------------------------
 
-SessionLink* Menu::onlineLink()
+play::SessionLink* Menu::onlineLink()
 {
     return online_ ? &online_->link() : nullptr;
 }
@@ -6358,7 +6390,7 @@ void Menu::endOnline()
 void Menu::ensureOnline(bool hosting)
 {
     if (!online_) {
-        online_ = std::make_unique<Online>();
+        online_ = std::make_unique<play::Online>(onlinePlatform());
     }
     online_->setHosting(hosting);
 }
@@ -6387,7 +6419,7 @@ void Menu::stopOnline()
 // advanced while a button was pressed would never finish.
 void Menu::pumpOnline()
 {
-    if (!online_ || online_->stage() == Online::Stage::Off) {
+    if (!online_ || online_->stage() == play::Online::Stage::Off) {
         return;
     }
     // **One pump per frame, and the session's is the one that counts.** Once a
@@ -6403,8 +6435,10 @@ void Menu::pumpOnline()
     // the rest of the session.
     const bool ours = screen_ == Screen::Profile || screen_ == Screen::OnlineHost
                       || screen_ == Screen::OnlineJoin || screen_ == Screen::OnlineTransfer;
-    const Online::Stage before = online_->stage();
-    online_->pump(u32(osGetTime()));
+    const play::Online::Stage before = online_->stage();
+    // **The clock the core's side of the link keeps**, so that a wait begun in
+    // there is measured against the same one out here.
+    online_->pump(monotonicMillis32());
 
     net::ac::Event event = online_->takeEvent();
     while (event != net::ac::Event::None) {
@@ -6443,12 +6477,12 @@ void Menu::pumpOnline()
     }
 
     if (online_->stage() != before) {
-        if (online_->stage() == Online::Stage::Failed
-            || online_->stage() == Online::Stage::Resolving
-            || online_->stage() == Online::Stage::WaitingForAddress
-            || online_->stage() == Online::Stage::Connecting) {
+        if (online_->stage() == play::Online::Stage::Failed
+            || online_->stage() == play::Online::Stage::Resolving
+            || online_->stage() == play::Online::Stage::WaitingForAddress
+            || online_->stage() == play::Online::Stage::Connecting) {
             onlineMessage_ = online_->message();
-        } else if (online_->stage() == Online::Stage::Ready) {
+        } else if (online_->stage() == play::Online::Stage::Ready) {
             onlineMessage_.clear();
         }
         consoleDirty_ = true;
@@ -6496,12 +6530,12 @@ const char* Menu::profileStatusText() const
         return "Not connected";
     }
     switch (online_->stage()) {
-    case Online::Stage::Off:        return "Not connected";
-    case Online::Stage::Resolving:  return "Looking up...";
-    case Online::Stage::WaitingForAddress: return "Waiting for Wi-Fi...";
-    case Online::Stage::Connecting: return "Connecting...";
-    case Online::Stage::Ready:      return "Connected";
-    case Online::Stage::Failed:     return "Failed";
+    case play::Online::Stage::Off:        return "Not connected";
+    case play::Online::Stage::Resolving:  return "Looking up...";
+    case play::Online::Stage::WaitingForAddress: return "Waiting for Wi-Fi...";
+    case play::Online::Stage::Connecting: return "Connecting...";
+    case play::Online::Stage::Ready:      return "Connected";
+    case play::Online::Stage::Failed:     return "Failed";
     }
     return "Not connected";
 }
@@ -7534,7 +7568,7 @@ bool Menu::handleSession(u32 down, MenuChoice* choice)
         // The same lobby for both, and the only thing that differs is what the
         // frames travelled on -- which the game loop has to know, because the
         // internet link has a socket to service every frame and the radio does
-        // not. See platform/ctr/session_link.hpp.
+        // not. See core/play/session_link.hpp.
         choice->link = guestOnline_ ? MenuChoice::Link::Online : MenuChoice::Link::Local;
         choice->worldName = guest_->worldName();
         choice->worldPath.clear();
@@ -8001,7 +8035,7 @@ void Menu::drawTransfer()
 //
 // **One screen, one object, and the login under both.** The world goes through
 // AlphaComputer's world-sharing port (core/net/world_share.hpp) on a worker
-// (platform/ctr/online_share.hpp); this is the screen that watches it. The
+// (core/play/online_share.hpp); this is the screen that watches it. The
 // login is the Profile screen's `Online`, pumped by `pumpOnline` every frame,
 // because the server keeps a shared world exactly as long as its owner's login.
 // ---------------------------------------------------------------------------
@@ -8018,7 +8052,7 @@ void Menu::startOnlineExport()
     }
     sizeScan_.cancel();
 
-    share_ = std::make_unique<OnlineShare>(fs_);
+    share_ = std::make_unique<play::OnlineShare>(fs_);
     share_->exportWorld(selectedWorldPath_, selectedWorldName_);
     shareLeaving_ = false;
     shareError_.clear();
@@ -8043,7 +8077,7 @@ void Menu::startOnlineImport()
         return;
     }
 
-    share_ = std::make_unique<OnlineShare>(fs_);
+    share_ = std::make_unique<play::OnlineShare>(fs_);
     share_->importWorld(kSavesDir, importName_, code);
     shareLeaving_ = false;
     shareError_.clear();
@@ -8118,7 +8152,7 @@ void Menu::handleOnlineShare(u32 down)
         return;
     }
     const bool back = (down & (KEY_B | KEY_START)) != 0;
-    const bool loginFailed = online_ && online_->stage() == Online::Stage::Failed;
+    const bool loginFailed = online_ && online_->stage() == play::Online::Stage::Failed;
 
     // **A live share ends on B and on nothing else**: A is what a player
     // presses without thinking, and it would take the world away from whoever
@@ -8193,7 +8227,7 @@ void Menu::drawOnlineShare()
         state = shareError_.c_str();
         warn = true;
     } else if (!started) {
-        warn = online_ && online_->stage() == Online::Stage::Failed;
+        warn = online_ && online_->stage() == play::Online::Stage::Failed;
         state = message_ != nullptr ? message_ : profileStatusText();
     } else {
         switch (stage) {
@@ -8266,7 +8300,7 @@ void Menu::drawOnlineShare()
     }
 
     const bool closable = share_->finished() || !shareError_.empty()
-                          || (online_ && online_->stage() == Online::Stage::Failed);
+                          || (online_ && online_->stage() == play::Online::Stage::Failed);
     const char* hint = "B  Cancel";
     if (shareLeaving_) {
         hint = "Stopping";

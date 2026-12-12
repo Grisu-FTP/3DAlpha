@@ -148,137 +148,140 @@ grep -n 'geometry shader' docs/*.md   # find which section first
 
 ## `docs/current-work.md`
 
-3,817 lines, ~68,952 tokens.
+3,862 lines, ~69,916 tokens.
 
-- **6-15** The core is the AlphaCore submodule (2026-12-06)
-- **16-36** Performance mod ideas (2026-11-10)
-- **37-49** Armour on other players, and block icons at the jar's width (2026-11-09)
-- **50-58** CI red on 35047ce: a settle cap too small for the whole grid (2026-11-09)
-- **59-89** 47 features taken back from AlphaU and AlphaSwitch (2026-11-01)
-- **90-105** Skins and paintings across the link, taken back from AlphaU (2026-10-25)
-- **106-119** Region writes past the end of the file, taken back from AlphaU (2026-10-25)
-- **120-149** Stone stairs (and wooden stairs) broke in one hit (2026-09-26)
-- **150-184** Under water looks like under water (2026-09-23)
-- **185-210** The first menu no longer waits for every sound effect (2026-09-23)
-- **211-237** Profiled speed-ups that change nothing observable (2026-09-23)
-- **238-268** Multiplayer predicts between packets and takes wrong guesses back (2026-09-23)
-- **269-301** The SMDH claimed to be invisible (2026-09-20)
-- **302-331** The banner's title shipped as a dash, and the grid icon as a red 3DS (2026-09-20)
-- **332-374** The banner drew as coloured bars, and the grid icon as a smear (2026-09-20)
-- **375-427** ACMP protocol 4: playtime (2026-09-20)
-- **428-477** A drawn icon, and the CIA's top screen is no longer blank (2026-09-20)
-- **478-503** The per-world file is `alpha.ini`, with a read-only fallback (2026-09-20)
-- **504-524** The SD folder is `alpha/`, not `3dalpha/` (2026-09-20)
-- **525-539** A guest's drop came straight back; arrows could not be picked up (2026-09-19)
-- **540-558** Arrows travel between consoles (2026-09-19)
-- **559-581** Entities drawn to a1.1.2's range; mobs no longer stretch at the edge (2026-09-19)
-- **582-593** Internet sessions played under the friend-list name (2026-09-19)
-- **594-604** Import and Export over the internet; ACMP protocol 3 (2026-09-19)
-- **605-619** Internet stayed off after any local wireless use (2026-09-19)
-- **620-628** CIA: Import World crashed opening its keyboard (2026-09-19)
-- **629-636** No "+ Import World" when picking a world to host (2026-09-19)
-- **637-649** The CIA build could not create any folder (2026-09-19)
-- **650-675** Other players never crouched or died on anyone else's screen (2026-09-19)
-- **676-695** A guest's world fell further and further behind while poses stayed live (2026-09-19)
-- **696-721** A guest's animals were mute, stiff and never hurt; other players never swung (2026-09-19)
-- **722-767** Internet joins: the relay was never registered, and a login raced itself (2026-09-18)
-- **768-777** The bottom screen is drawn off-screen and copied whole (2026-09-18)
-- **778-785** The flames over a burning player's view (2026-09-18)
-- **786-813** A lobby to host an internet session from, and how far a world reaches (2026-09-18)
-- **814-868** Sessions over the internet, and a Profile screen to be somebody on (2026-09-18)
-- **869-901** A Controls row: the port had one scheme, and it needed a C-stick (2026-09-18)
-- **902-925** The CIA crashed on launch: no DSP memory mapping in the exheader (2026-09-18)
-- **926-941** The host build did not link without a decoder (2026-09-18)
-- **942-960** CI runs the host suite, and the binaries wait on it (2026-09-18)
-- **961-1011** The diorama stood next to the world, and four things on the bottom screen (2026-09-18)
-- **1012-1031** The bottom screen takes the stick, and the press that closes it (2026-09-17)
-- **1032-1052** A Sensitivity row, on a1.1.2's own curve (2026-09-17)
-- **1053-1084** Import and Export: a world crosses the room (2026-09-17)
-- **1085-1086** The spider's eyes, and a sweep for documentation that had stopped being true (2026-09-17)
-  - **1087-1114** The eyes are a blended pass now, and the alpha comes out of the lightmap (2026-09-17)
-  - **1115-1133** Four documented facts that had stopped being true (2026-09-17)
-- **1134-1135** The frame that did not add up, and two mob rules put back (2026-09-17)
-  - **1136-1158** `CPU busy` was answering a question nobody asked (2026-09-17)
-  - **1159-1171** An arrow now misses its own archer by identity, not by address (2026-09-17)
-  - **1172-1189** The one-path-search-a-tick budget is gone (2026-09-17)
-- **1190-1191** Two from play: pausing froze a session, and the map stopped at the render distance (2026-09-16)
-  - **1192-1211** START no longer stops a world somebody else is in (2026-09-16)
-  - **1212-1233** The map fills in the band no column will ever arrive for (2026-09-16)
-- **1234-1235** Three from play: the music skipped, a guest's mining dropped nothing, and a ring of the world was served by nobody (2026-09-16)
-  - **1236-1261** The scheduler, not the decoder (2026-09-16)
-  - **1262-1284** A guest mining dropped nothing, anywhere (2026-09-16)
-  - **1285-1309** A three-chunk ring at the end of the host's render distance where nothing generated (2026-09-16)
-- **1310-1411** Six from a session: dark mobs, a stepping herd, the slime's face, redstone, the wall a guest walked into, and a banner that moved screens (2026-09-15)
-- **1412-1475** Seven things the first two-console session found (2026-09-15)
-- **1476-1525** A guest plays the host's game: rules, where they land, and what is alive (2026-09-15)
-- **1526-1595** The world crosses the link: two consoles in one world (2026-09-15)
-- **1596-1634** Terrain crosses the link: the expensive half of a chunk, made on somebody else's console (2026-09-14)
-- **1635-1672** Two consoles in one room: the link, the session, and the menu that opens one (2026-09-14)
-- **1673-1693** Three from the jukebox: the disc was free, breaking it voided it, and the record outlived the world (2026-09-14)
-- **1694-1734** Four more from play: DNS, a splash that repeated, a hollow door, and glass that was a stack of boxes (2026-09-14)
-- **1735-1782** Six reports from play: a port row, the fence and furnace icons, the jukebox, the special carts (2026-09-14)
-- **1783-1807** Checkout context
-- **1808-1928** Multiplayer is joinable (2026-09-13)
-- **1929-1945** Fences need ground again, and sign boards stopped sliding (2026-09-13)
-- **1946-1988** Six reports from play: an invisible join, far signs, stacked torches, buckets, X (2026-09-13)
-- **1989-2028** The chest connects, a third one goes in through water, and a seed breaks bedrock (2026-09-13)
-- **2029-2060** The near plane, the spawn lift's order, and a death screen that outlived its world (2026-09-13)
-- **2061-2099** The two screens: a square hotbar slot, Spectator's forty pixels, and a wear bar (2026-09-13)
-- **2100-2139** Survival is on (M3 step 4)
-- **2140-2176** Five things the first Survival playthrough found (2026-09-13)
-- **2177-2204** Create World is a screen now, not two keyboards
-- **2205-2270** Extra Settings: a per-world screen that is deliberately not a1.1.2
-- **2271-2291** World Settings measures a world on a thread, so a big world no longer freezes the menu
-- **2292-2406** Main-menu bottom-screen previews: a row of skins, a pack scene, a world diorama
-- **2407-2435** Options and World Settings: grouped scrolling lists, tooltips on a dirt bottom screen
-- **2436-2445** Explosions destroy dropped items
-- **2446-2464** Water and lava are generated textures now; fire's standing still is not yet explained
-- **2465-2489** The open inventory keeps up, the carried stack is visible, and X throws it
-- **2490-2526** The sky: colours from the clock, two flat planes, the sun, the moon and 780 stars
-- **2527-2560** Walking on a block: farmland is trampled, and redstone ore lights up
-- **2561-2638** You can stand on a minecart, and a minecart stops at what is standing on it
-- **2639-2690** The bottom map follows the world, and the game never waits for it
-- **2691-2724** `TileEntities` is modelled, so signs, spawners and dungeon loot all persist
-- **2725-2756** The mob spawner works, and the mob was in the world file all along
-- **2757-2783** A sword hits for what it is worth, and the hoe works
-- **2784-2812** Arrows are not eaten by the archer any more, and a flying player can shoot a painting down
-- **2813-2843** The stone button is a button in the hand and in the slot, not a stone block
-- **2844-2866** An arrow no longer shoots the player who fired it
-- **2867-2884** Dropped items do not stack on their own any more, and Beta 1.8 was the wrong date
-- **2885-2919** A cactus hurts what touches it, and an item cactus is the cell and not the inset box
-- **2920-2942** Fire burns entities now: `Entity`'s method's tail, and a finding that was wrong
-- **2943-2972** A burning mob now shows it: a method of another original class
-- **2973-3023** TNT is complete: `EntityTNTPrimed`, and all four ways a1.1.2 lights it
-- **3024-3059** Sneaking is a toggle, it lowers the camera, and it slows you down
-- **3060-3089** All twelve particles
-- **3090-3108** A Creative player is not something a monster hunts
-- **3109-3132** Where the monsters actually go, and the chunk order that decided it
-- **3133-3159** Three fixes on top of the hostile mobs
-- **3160-3205** The hostile mobs are in: zombie, skeleton, creeper, spider, slime
-- **3206-3239** The entity sounds, and the boot list that was swallowing half of them
-- **3240-3276** The peaceful animals are in: pig, sheep, cow, chicken
-- **3277-3292** A door's texture now shows which side its hinge is on
-- **3293-3307** Item-sheet sprites were never uploaded at launch
-- **3308-3324** Teleport has no height range; cacti have spikes
-- **3325-3345** Greedy meshing is in, through a cube atlas and a seam
-- **3346-3359** The crosshair's entity pick is `getMouseOver`'s now
-- **3360-3372** Furnaces and stairs face their neighbours, and a furnace draws its mouth where it faces
-- **3373-3381** A sign whose support is broken now goes
-- **3382-3391** A minecart stack no longer overflows to NaN; a NaN entity no longer bricks a save
-- **3392-3430** Entity pools have no cap
-- **3431-3443** Breaking entities, and the crop's seeds
-- **3444-3459** Entity persistence
-- **3460-3486** The held item
-- **3487-3510** Skins
-- **3511-3542** Hardware save crash — cause found, previous verdict corrected
-- **3543-3563** Dungeons after the null-side-effects tweak
-- **3564-3584** Minecart placement and the crosshair, checked rather than assumed
-- **3585-3613** The crosshair was being back-face culled
-- **3614-3640** The compass no longer repaints a screen that has not changed
-- **3641-3661** Arrow and minecart follow-up
-- **3662-3675** Verification evidence
-- **3676-3730** Done, uncommitted (2026-12-05): Switch backport round 2
-- **3731-3817** One core for both ports (2026-12-06)
+- **6-12** World creation waits for a fixed square (2026-12-12)
+- **13-30** Slow new ground, and far mobs drawn near (2026-12-12)
+- **31-52** The 3DS plays through the core's `Game` (2026-12-12)
+- **53-62** The core is the AlphaCore submodule (2026-12-06)
+- **63-83** Performance mod ideas (2026-11-10)
+- **84-96** Armour on other players, and block icons at the jar's width (2026-11-09)
+- **97-105** CI red on 35047ce: a settle cap too small for the whole grid (2026-11-09)
+- **106-136** 47 features taken back from AlphaU and AlphaSwitch (2026-11-01)
+- **137-152** Skins and paintings across the link, taken back from AlphaU (2026-10-25)
+- **153-166** Region writes past the end of the file, taken back from AlphaU (2026-10-25)
+- **167-196** Stone stairs (and wooden stairs) broke in one hit (2026-09-26)
+- **197-231** Under water looks like under water (2026-09-23)
+- **232-257** The first menu no longer waits for every sound effect (2026-09-23)
+- **258-284** Profiled speed-ups that change nothing observable (2026-09-23)
+- **285-315** Multiplayer predicts between packets and takes wrong guesses back (2026-09-23)
+- **316-348** The SMDH claimed to be invisible (2026-09-20)
+- **349-378** The banner's title shipped as a dash, and the grid icon as a red 3DS (2026-09-20)
+- **379-421** The banner drew as coloured bars, and the grid icon as a smear (2026-09-20)
+- **422-474** ACMP protocol 4: playtime (2026-09-20)
+- **475-524** A drawn icon, and the CIA's top screen is no longer blank (2026-09-20)
+- **525-550** The per-world file is `alpha.ini`, with a read-only fallback (2026-09-20)
+- **551-571** The SD folder is `alpha/`, not `3dalpha/` (2026-09-20)
+- **572-586** A guest's drop came straight back; arrows could not be picked up (2026-09-19)
+- **587-605** Arrows travel between consoles (2026-09-19)
+- **606-628** Entities drawn to a1.1.2's range; mobs no longer stretch at the edge (2026-09-19)
+- **629-640** Internet sessions played under the friend-list name (2026-09-19)
+- **641-651** Import and Export over the internet; ACMP protocol 3 (2026-09-19)
+- **652-666** Internet stayed off after any local wireless use (2026-09-19)
+- **667-675** CIA: Import World crashed opening its keyboard (2026-09-19)
+- **676-683** No "+ Import World" when picking a world to host (2026-09-19)
+- **684-696** The CIA build could not create any folder (2026-09-19)
+- **697-722** Other players never crouched or died on anyone else's screen (2026-09-19)
+- **723-742** A guest's world fell further and further behind while poses stayed live (2026-09-19)
+- **743-768** A guest's animals were mute, stiff and never hurt; other players never swung (2026-09-19)
+- **769-814** Internet joins: the relay was never registered, and a login raced itself (2026-09-18)
+- **815-824** The bottom screen is drawn off-screen and copied whole (2026-09-18)
+- **825-832** The flames over a burning player's view (2026-09-18)
+- **833-860** A lobby to host an internet session from, and how far a world reaches (2026-09-18)
+- **861-915** Sessions over the internet, and a Profile screen to be somebody on (2026-09-18)
+- **916-948** A Controls row: the port had one scheme, and it needed a C-stick (2026-09-18)
+- **949-972** The CIA crashed on launch: no DSP memory mapping in the exheader (2026-09-18)
+- **973-988** The host build did not link without a decoder (2026-09-18)
+- **989-1007** CI runs the host suite, and the binaries wait on it (2026-09-18)
+- **1008-1058** The diorama stood next to the world, and four things on the bottom screen (2026-09-18)
+- **1059-1078** The bottom screen takes the stick, and the press that closes it (2026-09-17)
+- **1079-1099** A Sensitivity row, on a1.1.2's own curve (2026-09-17)
+- **1100-1131** Import and Export: a world crosses the room (2026-09-17)
+- **1132-1133** The spider's eyes, and a sweep for documentation that had stopped being true (2026-09-17)
+  - **1134-1161** The eyes are a blended pass now, and the alpha comes out of the lightmap (2026-09-17)
+  - **1162-1180** Four documented facts that had stopped being true (2026-09-17)
+- **1181-1182** The frame that did not add up, and two mob rules put back (2026-09-17)
+  - **1183-1205** `CPU busy` was answering a question nobody asked (2026-09-17)
+  - **1206-1218** An arrow now misses its own archer by identity, not by address (2026-09-17)
+  - **1219-1236** The one-path-search-a-tick budget is gone (2026-09-17)
+- **1237-1238** Two from play: pausing froze a session, and the map stopped at the render distance (2026-09-16)
+  - **1239-1258** START no longer stops a world somebody else is in (2026-09-16)
+  - **1259-1280** The map fills in the band no column will ever arrive for (2026-09-16)
+- **1281-1282** Three from play: the music skipped, a guest's mining dropped nothing, and a ring of the world was served by nobody (2026-09-16)
+  - **1283-1308** The scheduler, not the decoder (2026-09-16)
+  - **1309-1331** A guest mining dropped nothing, anywhere (2026-09-16)
+  - **1332-1356** A three-chunk ring at the end of the host's render distance where nothing generated (2026-09-16)
+- **1357-1458** Six from a session: dark mobs, a stepping herd, the slime's face, redstone, the wall a guest walked into, and a banner that moved screens (2026-09-15)
+- **1459-1522** Seven things the first two-console session found (2026-09-15)
+- **1523-1572** A guest plays the host's game: rules, where they land, and what is alive (2026-09-15)
+- **1573-1642** The world crosses the link: two consoles in one world (2026-09-15)
+- **1643-1681** Terrain crosses the link: the expensive half of a chunk, made on somebody else's console (2026-09-14)
+- **1682-1719** Two consoles in one room: the link, the session, and the menu that opens one (2026-09-14)
+- **1720-1740** Three from the jukebox: the disc was free, breaking it voided it, and the record outlived the world (2026-09-14)
+- **1741-1781** Four more from play: DNS, a splash that repeated, a hollow door, and glass that was a stack of boxes (2026-09-14)
+- **1782-1829** Six reports from play: a port row, the fence and furnace icons, the jukebox, the special carts (2026-09-14)
+- **1830-1854** Checkout context
+- **1855-1975** Multiplayer is joinable (2026-09-13)
+- **1976-1992** Fences need ground again, and sign boards stopped sliding (2026-09-13)
+- **1993-2035** Six reports from play: an invisible join, far signs, stacked torches, buckets, X (2026-09-13)
+- **2036-2075** The chest connects, a third one goes in through water, and a seed breaks bedrock (2026-09-13)
+- **2076-2107** The near plane, the spawn lift's order, and a death screen that outlived its world (2026-09-13)
+- **2108-2146** The two screens: a square hotbar slot, Spectator's forty pixels, and a wear bar (2026-09-13)
+- **2147-2186** Survival is on (M3 step 4)
+- **2187-2223** Five things the first Survival playthrough found (2026-09-13)
+- **2224-2251** Create World is a screen now, not two keyboards
+- **2252-2317** Extra Settings: a per-world screen that is deliberately not a1.1.2
+- **2318-2338** World Settings measures a world on a thread, so a big world no longer freezes the menu
+- **2339-2453** Main-menu bottom-screen previews: a row of skins, a pack scene, a world diorama
+- **2454-2482** Options and World Settings: grouped scrolling lists, tooltips on a dirt bottom screen
+- **2483-2492** Explosions destroy dropped items
+- **2493-2511** Water and lava are generated textures now; fire's standing still is not yet explained
+- **2512-2536** The open inventory keeps up, the carried stack is visible, and X throws it
+- **2537-2573** The sky: colours from the clock, two flat planes, the sun, the moon and 780 stars
+- **2574-2607** Walking on a block: farmland is trampled, and redstone ore lights up
+- **2608-2685** You can stand on a minecart, and a minecart stops at what is standing on it
+- **2686-2737** The bottom map follows the world, and the game never waits for it
+- **2738-2771** `TileEntities` is modelled, so signs, spawners and dungeon loot all persist
+- **2772-2803** The mob spawner works, and the mob was in the world file all along
+- **2804-2830** A sword hits for what it is worth, and the hoe works
+- **2831-2859** Arrows are not eaten by the archer any more, and a flying player can shoot a painting down
+- **2860-2890** The stone button is a button in the hand and in the slot, not a stone block
+- **2891-2913** An arrow no longer shoots the player who fired it
+- **2914-2931** Dropped items do not stack on their own any more, and Beta 1.8 was the wrong date
+- **2932-2966** A cactus hurts what touches it, and an item cactus is the cell and not the inset box
+- **2967-2989** Fire burns entities now: `Entity`'s method's tail, and a finding that was wrong
+- **2990-3019** A burning mob now shows it: a method of another original class
+- **3020-3070** TNT is complete: `EntityTNTPrimed`, and all four ways a1.1.2 lights it
+- **3071-3106** Sneaking is a toggle, it lowers the camera, and it slows you down
+- **3107-3136** All twelve particles
+- **3137-3155** A Creative player is not something a monster hunts
+- **3156-3179** Where the monsters actually go, and the chunk order that decided it
+- **3180-3206** Three fixes on top of the hostile mobs
+- **3207-3252** The hostile mobs are in: zombie, skeleton, creeper, spider, slime
+- **3253-3286** The entity sounds, and the boot list that was swallowing half of them
+- **3287-3323** The peaceful animals are in: pig, sheep, cow, chicken
+- **3324-3339** A door's texture now shows which side its hinge is on
+- **3340-3354** Item-sheet sprites were never uploaded at launch
+- **3355-3371** Teleport has no height range; cacti have spikes
+- **3372-3392** Greedy meshing is in, through a cube atlas and a seam
+- **3393-3406** The crosshair's entity pick is `getMouseOver`'s now
+- **3407-3419** Furnaces and stairs face their neighbours, and a furnace draws its mouth where it faces
+- **3420-3428** A sign whose support is broken now goes
+- **3429-3438** A minecart stack no longer overflows to NaN; a NaN entity no longer bricks a save
+- **3439-3477** Entity pools have no cap
+- **3478-3490** Breaking entities, and the crop's seeds
+- **3491-3506** Entity persistence
+- **3507-3533** The held item
+- **3534-3557** Skins
+- **3558-3589** Hardware save crash — cause found, previous verdict corrected
+- **3590-3610** Dungeons after the null-side-effects tweak
+- **3611-3631** Minecart placement and the crosshair, checked rather than assumed
+- **3632-3660** The crosshair was being back-face culled
+- **3661-3687** The compass no longer repaints a screen that has not changed
+- **3688-3708** Arrow and minecart follow-up
+- **3709-3722** Verification evidence
+- **3723-3777** Done, uncommitted (2026-12-05): Switch backport round 2
+- **3778-3862** One core for both ports (2026-12-06)
 
 ## `docs/entity-render-a1.1.2.md`
 
@@ -353,7 +356,7 @@ grep -n 'geometry shader' docs/*.md   # find which section first
 
 ## `docs/online-play.md`
 
-533 lines, ~7,613 tokens.
+533 lines, ~7,612 tokens.
 
 - **16-31** Provenance
 - **32-60** Why the console has a key
@@ -489,301 +492,301 @@ grep -n 'geometry shader' docs/*.md   # find which section first
 
 ## `docs/status.md`
 
-10,181 lines, ~184,605 tokens.
+10,179 lines, ~184,632 tokens.
 
 - **27-64** Milestones
 - **65-122** Environment facts worth not rediscovering
-- **123-176** What exists in the tree
-- **177-283** Decisions that are settled
-  - **284-293** Reversed, and why (keep this — the reasoning matters)
-- **294-571** Measured numbers (do not re-derive)
-- **572-754** Facts recovered from the client jar
-- **755-756** Next steps, in order
-  - **757-775** 0. The chunk worker — built, and the world it makes is the same world
-    - **776-831** The world must not depend on the clock, and making that true was most of the work
-    - **832-892** What is not closed
-  - **893-991** 0b. The main menu — the game starts from it now
-  - **992-1082** 0c. Texture packs — the browser, the jar importer, and Dev Art as a pack
-  - **1083-1112** 0d. The pause menu — START stops the world instead of leaving it
-    - **1113-1141** ...except in a session, where stopping is not one console's decision to make
-    - **1142-1187** The pause menu draws into the game's frame, not into one of its own
-    - **1188-1223** The finding: citro3d holds one target per screen output, and a menu takes it
-    - **1224-1249** Opening it costs a frame, not two seconds
-    - **1250-1266** "Saving level.." says how far along it is
-    - **1267-1281** Deviations from `ie.class`
-  - **1282-1332** 0e. Chunk I/O off the render thread — the cache, the I/O thread, and the autosave interval
-    - **1333-1365** When anything is actually written — and one reversal
-    - **1366-1380** How it is held honest
-    - **1381-1401** What to read on the console
-  - **1402-1468** 0f. Revisited chunks not drawing — a stale `published` flag
-  - **1469-1500** 0g. Generation order — nearest-first, and why the FIFO queue was ours rather than Alpha's
-    - **1501-1521** Why that is a correction rather than a deviation
-    - **1522-1554** What that costs, stated plainly
-    - **1555-1564** Considered and rejected: clamping the camera at the frontier
-    - **1565-1595** And the throughput cap it was hiding: one column per rendered frame
-  - **1596-1602** 0h. The freeze while moving — classification off the render thread, and the queue that went with it
-    - **1603-1622** The mechanism
-    - **1623-1653** Why deferring was said to be impossible, and why it is not
-    - **1654-1682** The ordering traps, all three found by the test that exists for them
-    - **1683-1704** And the queue is gone
-    - **1705-1735** Measured
-    - **1736-1753** The dirty cap follows the free heap
-    - **1754-1769** What holds it
-  - **1770-1790** 0i. Generation stopping, and "Saving level.." never going away
-    - **1791-1830** 1. Nothing bounded what was owed to the card
-    - **1831-1842** 2. A blocking flush could wait for ever
-    - **1843-1850** 3. …and it was waiting for the wrong thing anyway
-    - **1851-1860** 4. A sweep that cannot finish is now visible
-    - **1861-1874** What holds it
-  - **1875-2006** 0j. Packed worlds, per-world settings, and the world options screen
-  - **2007-2058** 0k. The wall at the edge of an imported world — a pass that ran and was never recorded
-    - **2059-2081** Modelling the console's card, so this class of bug stops needing hardware
-  - **2082-2100** 0l. A bottom screen per gamemode, and a map on the spectator one
-    - **2101-2132** The map
-    - **2133-2194** What it cost -- **and the hardware number that changed the design**
-  - **2195-2816** 1. Run it on a console
-  - **2817-2883** 2. The M2 gate — **half measured, and the baseline fails**
-    - **2884-2967** Why it is the default before the gate is measured
-  - **2968-3042** Deferred but not forgotten
-  - **3043-3134** 0m. Four hardware symptoms, two faults — the generator's live set, and the map's budget
-  - **3135-3176** 0n. The two waits a player sits through — a bar, and a square of chunks arriving
-    - **3177-3201** The generation wait now covers the whole render distance
-    - **3202-3222** What holds it
-  - **3223-3297** 0o. The world tick -- the clock, the update list, and fifteen blocks that do something
-    - **3298-3329** The fluids, and the one thing about them that matters on this console
-    - **3330-3351** Fire, and three tables that are not one table
-    - **3352-3391** Redstone: the power model, the wire and the torch
-    - **3392-3461** What of redstone needs a player, and what turned out not to
-  - **3462-3665** 0p. Audio -- the music timer, a decoder and a DSP that may not be there
-  - **3666-3674** 0q. Four hardware symptoms after the tick landed, and the three faults underneath them
-    - **3675-3712** The stretched polygons, and probably the crash and the freeze: the pool wrote over memory the GPU was reading
-    - **3713-3739** The crash: the tick recursed with no bound, on a 32 KB stack
-    - **3740-3767** The frame drops: three costs, one of them quadratic
-    - **3768-3783** Found while looking: tick edits were silently lost
-    - **3784-3813** The lava: there was no runtime lighting at all
-    - **3814-3829** The flash: "needs remeshing" was encoded as "has no mesh"
-    - **3830-3860** Two follow-ups from the first hardware run, and one of them was mine
-    - **3861-3881** What the retirement rule costs, measured
-    - **3882-3895** What is measured and what is not
-  - **3896-3901** 0r. The map's d-pad — a zoom, and the grids taken off the debug page
-    - **3902-3913** The grids moved because the reasoning that put them on the debug page was half right
-    - **3914-3943** The zoom is four levels, and the range is asymmetric on purpose
-    - **3944-3996** What it costs to draw — **and the 3,283 µs that found a much older bug**
-    - **3997-4005** Where it is checked
-  - **4006-4022** 0s. Creative — a hotbar, a palette that is not an inventory, and flight that collides
-    - **4023-4040** The palette is derived, not curated
-    - **4041-4054** The palette is a separate page from the inventory
-    - **4055-4081** The hotbar is a band on every page, and the bottom screen grew a third one
-    - **4082-4101** A block icon was a flat tile, and "there is no way to do that here" was wrong
-    - **4102-4130** X focuses the bottom screen, and it is not a convenience
-    - **4131-4145** The banner, and the one thing that made it awkward
-    - **4146-4175** The focused stick scrolls the map
-    - **4176-4187** Instant break was already true, and nothing is spent
-    - **4188-4212** Flight is Spectator's mover with `moveEntity` under it
-    - **4213-4225** What is not done
-  - **4226-4232** 4. The item table, the inventory, and five things the first Creative pass got wrong
-    - **4233-4250** The camera was drawn where the body was, not where it is
-    - **4251-4259** Changing gamemode put you in the ground
-    - **4260-4288** The item table, which is what the other four bugs were
-    - **4289-4305** The inventory is real, and it is saved
-    - **4306-4320** Two sheets, and a cube in the slot
-    - **4321-4342** Fire's texture really does say "fire"
-  - **4343-4350** 5. Ten shapes that drew nothing, a slab that drew as a cube, and swimming
-    - **4351-4369** The cube vertex formats cannot express a slab
-    - **4370-4393** Ten emitters, and `renderItemIn3d`
-    - **4394-4411** Measured: +0.9 µs a section, and the two attempts before it
-    - **4412-4426** The placement rules were already written; nobody asked them
-    - **4427-4444** Swimming
-    - **4445-4456** Smaller things from the same list
-    - **4457-4469** What is not done in step 5
-    - **4470-4489** What is not done in step 4
-  - **4490-4494** 6. Holding jump in water, and a slab a1.1.2 will not let you finish
-    - **4495-4524** Holding jump in water jumped instead of swimming up
-    - **4525-4549** "Slabs cannot be placed on the top half of a block" -- and in a1.1.2 they cannot
-    - **4550-4606** A door arrived as half a door, and nothing could be opened
-    - **4607-4622** What is not done in step 6
-  - **4623-4627** 7. Footsteps, breaking, and sixty-four flecks of dirt
-    - **4628-4653** There is no `dig.*` in a1.1.2, and that is the finding
-    - **4654-4672** The positional sound path
-    - **4673-4684** The footstep trigger, and the four ways to get it wrong
-    - **4685-4709** The particles, and a rounding trap that ate them
-    - **4710-4724** What is not done in step 7
-  - **4725-4730** 8. Four things a play session found: a lever that deleted itself, wire that never connected, footsteps from the sky, and a drop button
-    - **4731-4773** The lever deleted itself when flicked, and the placement table put it down switched on
-    - **4774-4790** Redstone wire drew the crossing tile, always, unlit
-    - **4791-4804** The lever's handle was broken at the top, and it was the UVs
-    - **4805-4817** Flying paid out a burst of footsteps over low ground
-    - **4818-4827** A drops one of what is in the hand
-    - **4828-4842** What is not done in step 8
-  - **4843-4847** 9. One flight speed, and something to pick back up
-    - **4848-4861** The held boost went, and A is only the drop now
-    - **4862-4894** `EntityItem`, transcribed
-    - **4895-4916** Picking one up
-    - **4917-4942** Drawing it, and the second texture that needed
-    - **4943-4958** What is not done in step 9
-  - **4959-4967** 10. Six things a play session found: plates, currents, heaps, and fire that stood still
-    - **4968-5002** Pressure plates -- the seam a block behaviour needed and no other has
-    - **5003-5031** The flow field had one reader and needed two
-    - **5032-5054** Fire had one shape and needed three
-    - **5055-5075** ...and it stood still, because the atlas is in VRAM
-    - **5076-5095** Dropped items: heaps, and a clock that only runs while somebody is there
-    - **5096-5103** The palette's page arrows
-    - **5104-5115** What is not done in step 10
-  - **5116-5124** 11. Nine things a play session found, and one of them was two years of Minecraft history
-    - **5125-5148** Ladders: three faults on one block
-    - **5149-5184** Rails: `RailLogic`, the largest block behaviour in the version
-    - **5185-5221** What a block leaves behind, and the table that had to be generated for it
-    - **5222-5243** Sand that falls rather than teleports
-    - **5244-5262** The bottom screen: the two bands changed places
-    - **5263-5281** The inventory: the whole page, and the armour
-    - **5282-5290** The palette offers the whole table now
-    - **5291-5311** Two reports that were a1.1.2 being itself
-    - **5312-5331** A pressure plate that felt unresponsive was a pressure plate with no sound
-    - **5332-5355** What is not done in step 11
-  - **5356-5361** 12. Six things a play session found: a ladder measured from the wrong method, and dropped items drawn from a buffer written twice
-    - **5362-5404** The ladder's selection box was a full cube, and the generator was reading the wrong method
-    - **5405-5423** Many dropped items were invisible, and no icon was missing
-    - **5424-5439** Any armour piece went in any armour slot
-    - **5440-5465** The bucket, which is the first item to go down `Item.onItemRightClick`
-    - **5466-5475** Jump climbs a ladder
-    - **5476-5481** The tab strip's labels sat on the top edge of their buttons
-    - **5482-5511** The other seven, classified
-  - **5512-5517** 13. The compass was a texture, and the entity renderer was already half-built
-    - **5518-5555** The compass is not an item
-    - **5556-5586** The entity renderer, which was mostly already there
-    - **5587-5619** Paintings
-    - **5620-5641** What is left, and what it now needs
-  - **5642-5646** 14. The other four: an arrow, a boat, a minecart and a sign
-    - **5647-5664** `yOffset` is computed in float, and a minecart written with a double simply does not go
-    - **5665-5676** `EntityLiving` has no idea it is riding anything
-    - **5677-5684** A head-on boat does not break
-    - **5685-5727** The four features
-    - **5728-5736** A shared-sheet consequence worth knowing
-  - **5737-5744** 15. The held item, and three things about a screen that is not a 4:3 window
-    - **5745-5775** The class file, in two halves
-    - **5776-5816** The empty hand is the arm, and the skin is a pack file
-    - **5817-5845** Three numbers that are the screen's and not the game's
-    - **5846-5866** And a stereo number, which is the one that wants hardware
-    - **5867-5884** The hand was invisible, and the crosshair is why
-    - **5885-5907** The skin is a pack file, and there is a screen for it
-    - **5908-5927** The narrow body belongs to 1.8, and the build says so
-    - **5928-5945** Coverage
-  - **5946-6027** 16. Nothing could be hit, and one hook was never called
-  - **6028-6061** 17. Arrows hit every collidable entity, and a full item pool stops eating drops
-  - **6062-6131** 18. The entity pools have no cap; the heap decides, and the draw is nearest-first
-    - **6132-6183** The refusal is said on the top screen
-    - **6184-6226** What an entity costs in memory, and what a mob farm will
-  - **6227-6270** 19. A minecart stack overflowed to NaN, and took its rider and the save with it
-  - **6271-6298** 20. "Placed blocks don't face the way I'm looking": furnaces and stairs face their neighbours
-  - **6299-6329** 21. Entity hitboxes were the arrow's, and the outline ignored what the click would hit
-  - **6330-6427** 22. Greedy meshing: a cube atlas to repeat tiles in, and a seam for the rasteriser
-  - **6428-6540** 23. The four peaceful animals: a mob that is a table, a pathfinder with a dead loop, and nothing that is not a1.1.2's
-  - **6541-6641** 24. The entity sounds, and the boot list that was silently swallowing half of them
-  - **6642-6764** 25. The five hostiles: the dead half of the creature AI, an explosion, and a difficulty
-  - **6765-6839** 26. The bug that refused every monster, and the discs the item table could not reach
-  - **6840-6910** 27. Where the monsters actually go, and the chunk order that decided it
-  - **6911-6956** 28. A Creative player is not something a monster hunts
-  - **6957-7060** 29. All twelve particles, and the thousand darts that throw most of them
-  - **7061-7124** 30. Wrong pixels on rails: one staging buffer, two readers
-  - **7125-7243** 31. TNT: the four ways a1.1.2 lights it, and the one entity that was missing
-  - **7244-7300** 32. A burning mob was invisible fire: `doRenderShadowAndFire`'s missing half
-  - **7301-7381** 33. Fire did not burn anything: `moveEntity`'s tail, and a conclusion that was wrong twice
-  - **7382-7446** 34. The cactus: `onEntityCollidedWithBlock` at last, and an item shape read from the wrong table
-  - **7447-7489** 35. Dropped items do not stack on their own, and the version that claim was dated to was wrong
-  - **7490-7554** 36. Three shapes, not two: `setBlockBoundsForItemRender`, and the arrow that was eaten by its archer
-  - **7555-7622** 37. A sword that hit like a fist, and the hoe that was a column short
-  - **7623-7716** 38. The mob spawner: the first tile entity that ticks, and the mob that was in the file all along
-  - **7717-7757** 40. Create World is a screen, not two keyboards
-  - **7758-7845** 39. Extra Settings: one screen that is deliberately not a1.1.2
-- **7846-7849** Open questions
-  - **7850-7890** Answered
-  - **7891-8009** 39. `TileEntities`: the list stops being a blob, and all four tenants land at once
-  - **8010-8030** 40. The map was a photograph: a chunk was sampled once, ever
-    - **8031-8048** A serial off one session-wide counter, read whenever the map next looks
-    - **8049-8071** Two costs the obvious fix would have added, and what stopped them
-    - **8072-8093** What is pinned
-  - **8094-8101** 41. The map may not make the game wait, and the spare core may help it
-    - **8102-8113** What §40 actually cost, and why a fluid was the case that settled it
-    - **8114-8137** One list, filled where the writes already funnel
-    - **8138-8156** A slice of the frame, not a number of chunks
-    - **8157-8186** Core 2, and generation still first
-    - **8187-8208** What is pinned
-  - **8209-8292** 42. Farmland ignored being walked on: `onEntityWalking`, and an override that was missed
-  - **8293-8448** 43. The sky: two flat planes, 780 stars, and a fog colour that was a constant
-  - **8449-8455** 44. Lava was the wrong colour because it was the pack's, not the client's
-    - **8456-8471** The colour is the evidence
-    - **8472-8496** Four class files, and they are not each other
-    - **8497-8505** Six runs a tick, not twelve tiles
-    - **8506-8521** A staging race, found on the way, that this change would have made visible
-    - **8522-8537** What is still unmeasured, and what the next run will say
-  - **8538-8771** 45. The main menu's bottom screen shows what the list is about: skins, a pack scene, a world diorama
-  - **8772-8869** 46. Survival: health on the top screen, a break loop that is not a timer, and four screens made of one slot list
-  - **8870-8991** 47. What the first Survival playthrough found, and what the jar said about each
-  - **8992-9083** 48. The bottom screen is two shapes now, the hotbar's slot is square, and a worn tool says so
-  - **9084-9087** 49. The near plane was three bugs, the spawn lift ran a tick too late, and the death screen outlived its world
-    - **9088-9132** The near plane was three bugs
-    - **9133-9153** Half a heart for being born
-    - **9154-9163** The death screen outlived its world
-  - **9164-9168** 50. The chest: a texture that reads its neighbours, the triple-chest hole, the seed that breaks bedrock, and a screen that scrolls
-    - **9169-9202** The texture: `BlockChest`'s method, which is a branch and not a row
-    - **9203-9220** The triple chest, which is a hole in `World.canBlockBePlacedAt`
-    - **9221-9236** The seed that breaks bedrock: a method of another original class
-    - **9237-9252** The screen scrolls, and that part is ours
-    - **9253-9277** Four things the first look at it on a console found
-    - **9278-9288** What was checked
-  - **9289-9293** 51. Six from play: a port row, two icons that showed the wrong face, the jukebox, and the carts that carried nothing
-    - **9294-9302** The server list: a Port row under Address
-    - **9303-9314** A fence in the hand wore a full plank square
-    - **9315-9329** The furnace icon showed its back, and so did the chest and the pumpkin
-    - **9330-9365** The jukebox: a disc is block metadata, and `.mus` is an Ogg behind one byte
-    - **9366-9390** The special carts: a block to draw, a chest to open, and coal to take
-    - **9391-9401** Create World gained Extra Settings, and the gamemode order changed
-    - **9402-9411** What was run
-  - **9412-9415** 52. DNS, a splash that repeated, a door that was hollow, and the face test that was one line
-    - **9416-9451** DNS did not work, and now the console's own servers are asked directly
-    - **9452-9476** The splash that repeated, and the box a1.1.2 inverts
-    - **9477-9498** The door was hollow, because the detail pass was two-sided
-    - **9499-9526** Glass was a stack of boxes, because `shouldSideBeRendered` was read as a field
-    - **9527-9534** What was run
-  - **9535-9539** 53. Three from the jukebox: a disc that was not spent, a break that voided it, and a record that outlived the world
-    - **9540-9549** A disc went in and stayed in the hand
-    - **9550-9572** Breaking it voided the disc and kept the sound
-    - **9573-9589** The record followed the player to the title screen
-    - **9590-9594** What was run
-  - **9595-9642** 54. Import and Export: a world crosses the room, and the original is only ever read
-    - **9643-9656** What was run
-  - **9657-9690** 55. The Sensitivity row, and a curve that lands exactly on the rate we already had
-    - **9691-9701** What was run
-  - **9702-9735** 56. Two things the bottom screen was not taking: the stick, and the press that closed it
-    - **9736-9747** What was run
-  - **9748-9801** 57. A Controls row, because the port was written for a console with two sticks
-    - **9802-9814** What was run
-  - **9815-9829** 58. Sessions over the internet, and the account that makes several consoles one player
-    - **9830-9850** Identity, and why a friend code is not a credential
-    - **9851-9869** Getting two consoles connected
-    - **9870-9883** What the player sees
-    - **9884-9893** Two changes in the server, and why
-    - **9894-9901** Single player waits for none of it
-    - **9902-9949** What was run
-  - **9950-9957** 59. A lobby to host an internet session from, and how far a world reaches
-    - **9958-9976** The road into a hosted world, in the order it is walked
-    - **9977-10016** The lobby, which is where the session now starts
-    - **10017-10027** Joining
-    - **10028-10039** What was run
-- **10040-10050** Standing constraints
-  - **10051-10080** 60. A burning player saw no fire: `renderOverlays`' flames, lowered
-  - **10081-10119** 61. Black pixels on the bottom screen: every repaint was drawn on the glass
-  - **10120-10126** 62. Import and Export over the internet: a code, and a world the server never opens
-    - **10127-10135** Protocol 3
-    - **10136-10150** The archive
-    - **10151-10160** The console
-    - **10161-10181** What was run
+- **123-177** What exists in the tree
+- **178-284** Decisions that are settled
+  - **285-294** Reversed, and why (keep this — the reasoning matters)
+- **295-572** Measured numbers (do not re-derive)
+- **573-755** Facts recovered from the client jar
+- **756-757** Next steps, in order
+  - **758-776** 0. The chunk worker — built, and the world it makes is the same world
+    - **777-832** The world must not depend on the clock, and making that true was most of the work
+    - **833-893** What is not closed
+  - **894-992** 0b. The main menu — the game starts from it now
+  - **993-1083** 0c. Texture packs — the browser, the jar importer, and Dev Art as a pack
+  - **1084-1113** 0d. The pause menu — START stops the world instead of leaving it
+    - **1114-1142** ...except in a session, where stopping is not one console's decision to make
+    - **1143-1188** The pause menu draws into the game's frame, not into one of its own
+    - **1189-1224** The finding: citro3d holds one target per screen output, and a menu takes it
+    - **1225-1250** Opening it costs a frame, not two seconds
+    - **1251-1267** "Saving level.." says how far along it is
+    - **1268-1282** Deviations from `ie.class`
+  - **1283-1333** 0e. Chunk I/O off the render thread — the cache, the I/O thread, and the autosave interval
+    - **1334-1366** When anything is actually written — and one reversal
+    - **1367-1381** How it is held honest
+    - **1382-1402** What to read on the console
+  - **1403-1469** 0f. Revisited chunks not drawing — a stale `published` flag
+  - **1470-1501** 0g. Generation order — nearest-first, and why the FIFO queue was ours rather than Alpha's
+    - **1502-1522** Why that is a correction rather than a deviation
+    - **1523-1555** What that costs, stated plainly
+    - **1556-1565** Considered and rejected: clamping the camera at the frontier
+    - **1566-1596** And the throughput cap it was hiding: one column per rendered frame
+  - **1597-1603** 0h. The freeze while moving — classification off the render thread, and the queue that went with it
+    - **1604-1623** The mechanism
+    - **1624-1654** Why deferring was said to be impossible, and why it is not
+    - **1655-1683** The ordering traps, all three found by the test that exists for them
+    - **1684-1705** And the queue is gone
+    - **1706-1736** Measured
+    - **1737-1754** The dirty cap follows the free heap
+    - **1755-1770** What holds it
+  - **1771-1791** 0i. Generation stopping, and "Saving level.." never going away
+    - **1792-1831** 1. Nothing bounded what was owed to the card
+    - **1832-1843** 2. A blocking flush could wait for ever
+    - **1844-1851** 3. …and it was waiting for the wrong thing anyway
+    - **1852-1861** 4. A sweep that cannot finish is now visible
+    - **1862-1875** What holds it
+  - **1876-2007** 0j. Packed worlds, per-world settings, and the world options screen
+  - **2008-2059** 0k. The wall at the edge of an imported world — a pass that ran and was never recorded
+    - **2060-2082** Modelling the console's card, so this class of bug stops needing hardware
+  - **2083-2101** 0l. A bottom screen per gamemode, and a map on the spectator one
+    - **2102-2133** The map
+    - **2134-2195** What it cost -- **and the hardware number that changed the design**
+  - **2196-2817** 1. Run it on a console
+  - **2818-2884** 2. The M2 gate — **half measured, and the baseline fails**
+    - **2885-2968** Why it is the default before the gate is measured
+  - **2969-3043** Deferred but not forgotten
+  - **3044-3135** 0m. Four hardware symptoms, two faults — the generator's live set, and the map's budget
+  - **3136-3177** 0n. The two waits a player sits through — a bar, and a square of chunks arriving
+    - **3178-3199** The generation wait covers the simulated area and one ring
+    - **3200-3220** What holds it
+  - **3221-3295** 0o. The world tick -- the clock, the update list, and fifteen blocks that do something
+    - **3296-3327** The fluids, and the one thing about them that matters on this console
+    - **3328-3349** Fire, and three tables that are not one table
+    - **3350-3389** Redstone: the power model, the wire and the torch
+    - **3390-3459** What of redstone needs a player, and what turned out not to
+  - **3460-3663** 0p. Audio -- the music timer, a decoder and a DSP that may not be there
+  - **3664-3672** 0q. Four hardware symptoms after the tick landed, and the three faults underneath them
+    - **3673-3710** The stretched polygons, and probably the crash and the freeze: the pool wrote over memory the GPU was reading
+    - **3711-3737** The crash: the tick recursed with no bound, on a 32 KB stack
+    - **3738-3765** The frame drops: three costs, one of them quadratic
+    - **3766-3781** Found while looking: tick edits were silently lost
+    - **3782-3811** The lava: there was no runtime lighting at all
+    - **3812-3827** The flash: "needs remeshing" was encoded as "has no mesh"
+    - **3828-3858** Two follow-ups from the first hardware run, and one of them was mine
+    - **3859-3879** What the retirement rule costs, measured
+    - **3880-3893** What is measured and what is not
+  - **3894-3899** 0r. The map's d-pad — a zoom, and the grids taken off the debug page
+    - **3900-3911** The grids moved because the reasoning that put them on the debug page was half right
+    - **3912-3941** The zoom is four levels, and the range is asymmetric on purpose
+    - **3942-3994** What it costs to draw — **and the 3,283 µs that found a much older bug**
+    - **3995-4003** Where it is checked
+  - **4004-4020** 0s. Creative — a hotbar, a palette that is not an inventory, and flight that collides
+    - **4021-4038** The palette is derived, not curated
+    - **4039-4052** The palette is a separate page from the inventory
+    - **4053-4079** The hotbar is a band on every page, and the bottom screen grew a third one
+    - **4080-4099** A block icon was a flat tile, and "there is no way to do that here" was wrong
+    - **4100-4128** X focuses the bottom screen, and it is not a convenience
+    - **4129-4143** The banner, and the one thing that made it awkward
+    - **4144-4173** The focused stick scrolls the map
+    - **4174-4185** Instant break was already true, and nothing is spent
+    - **4186-4210** Flight is Spectator's mover with `moveEntity` under it
+    - **4211-4223** What is not done
+  - **4224-4230** 4. The item table, the inventory, and five things the first Creative pass got wrong
+    - **4231-4248** The camera was drawn where the body was, not where it is
+    - **4249-4257** Changing gamemode put you in the ground
+    - **4258-4286** The item table, which is what the other four bugs were
+    - **4287-4303** The inventory is real, and it is saved
+    - **4304-4318** Two sheets, and a cube in the slot
+    - **4319-4340** Fire's texture really does say "fire"
+  - **4341-4348** 5. Ten shapes that drew nothing, a slab that drew as a cube, and swimming
+    - **4349-4367** The cube vertex formats cannot express a slab
+    - **4368-4391** Ten emitters, and `renderItemIn3d`
+    - **4392-4409** Measured: +0.9 µs a section, and the two attempts before it
+    - **4410-4424** The placement rules were already written; nobody asked them
+    - **4425-4442** Swimming
+    - **4443-4454** Smaller things from the same list
+    - **4455-4467** What is not done in step 5
+    - **4468-4487** What is not done in step 4
+  - **4488-4492** 6. Holding jump in water, and a slab a1.1.2 will not let you finish
+    - **4493-4522** Holding jump in water jumped instead of swimming up
+    - **4523-4547** "Slabs cannot be placed on the top half of a block" -- and in a1.1.2 they cannot
+    - **4548-4604** A door arrived as half a door, and nothing could be opened
+    - **4605-4620** What is not done in step 6
+  - **4621-4625** 7. Footsteps, breaking, and sixty-four flecks of dirt
+    - **4626-4651** There is no `dig.*` in a1.1.2, and that is the finding
+    - **4652-4670** The positional sound path
+    - **4671-4682** The footstep trigger, and the four ways to get it wrong
+    - **4683-4707** The particles, and a rounding trap that ate them
+    - **4708-4722** What is not done in step 7
+  - **4723-4728** 8. Four things a play session found: a lever that deleted itself, wire that never connected, footsteps from the sky, and a drop button
+    - **4729-4771** The lever deleted itself when flicked, and the placement table put it down switched on
+    - **4772-4788** Redstone wire drew the crossing tile, always, unlit
+    - **4789-4802** The lever's handle was broken at the top, and it was the UVs
+    - **4803-4815** Flying paid out a burst of footsteps over low ground
+    - **4816-4825** A drops one of what is in the hand
+    - **4826-4840** What is not done in step 8
+  - **4841-4845** 9. One flight speed, and something to pick back up
+    - **4846-4859** The held boost went, and A is only the drop now
+    - **4860-4892** `EntityItem`, transcribed
+    - **4893-4914** Picking one up
+    - **4915-4940** Drawing it, and the second texture that needed
+    - **4941-4956** What is not done in step 9
+  - **4957-4965** 10. Six things a play session found: plates, currents, heaps, and fire that stood still
+    - **4966-5000** Pressure plates -- the seam a block behaviour needed and no other has
+    - **5001-5029** The flow field had one reader and needed two
+    - **5030-5052** Fire had one shape and needed three
+    - **5053-5073** ...and it stood still, because the atlas is in VRAM
+    - **5074-5093** Dropped items: heaps, and a clock that only runs while somebody is there
+    - **5094-5101** The palette's page arrows
+    - **5102-5113** What is not done in step 10
+  - **5114-5122** 11. Nine things a play session found, and one of them was two years of Minecraft history
+    - **5123-5146** Ladders: three faults on one block
+    - **5147-5182** Rails: `RailLogic`, the largest block behaviour in the version
+    - **5183-5219** What a block leaves behind, and the table that had to be generated for it
+    - **5220-5241** Sand that falls rather than teleports
+    - **5242-5260** The bottom screen: the two bands changed places
+    - **5261-5279** The inventory: the whole page, and the armour
+    - **5280-5288** The palette offers the whole table now
+    - **5289-5309** Two reports that were a1.1.2 being itself
+    - **5310-5329** A pressure plate that felt unresponsive was a pressure plate with no sound
+    - **5330-5353** What is not done in step 11
+  - **5354-5359** 12. Six things a play session found: a ladder measured from the wrong method, and dropped items drawn from a buffer written twice
+    - **5360-5402** The ladder's selection box was a full cube, and the generator was reading the wrong method
+    - **5403-5421** Many dropped items were invisible, and no icon was missing
+    - **5422-5437** Any armour piece went in any armour slot
+    - **5438-5463** The bucket, which is the first item to go down `Item.onItemRightClick`
+    - **5464-5473** Jump climbs a ladder
+    - **5474-5479** The tab strip's labels sat on the top edge of their buttons
+    - **5480-5509** The other seven, classified
+  - **5510-5515** 13. The compass was a texture, and the entity renderer was already half-built
+    - **5516-5553** The compass is not an item
+    - **5554-5584** The entity renderer, which was mostly already there
+    - **5585-5617** Paintings
+    - **5618-5639** What is left, and what it now needs
+  - **5640-5644** 14. The other four: an arrow, a boat, a minecart and a sign
+    - **5645-5662** `yOffset` is computed in float, and a minecart written with a double simply does not go
+    - **5663-5674** `EntityLiving` has no idea it is riding anything
+    - **5675-5682** A head-on boat does not break
+    - **5683-5725** The four features
+    - **5726-5734** A shared-sheet consequence worth knowing
+  - **5735-5742** 15. The held item, and three things about a screen that is not a 4:3 window
+    - **5743-5773** The class file, in two halves
+    - **5774-5814** The empty hand is the arm, and the skin is a pack file
+    - **5815-5843** Three numbers that are the screen's and not the game's
+    - **5844-5864** And a stereo number, which is the one that wants hardware
+    - **5865-5882** The hand was invisible, and the crosshair is why
+    - **5883-5905** The skin is a pack file, and there is a screen for it
+    - **5906-5925** The narrow body belongs to 1.8, and the build says so
+    - **5926-5943** Coverage
+  - **5944-6025** 16. Nothing could be hit, and one hook was never called
+  - **6026-6059** 17. Arrows hit every collidable entity, and a full item pool stops eating drops
+  - **6060-6129** 18. The entity pools have no cap; the heap decides, and the draw is nearest-first
+    - **6130-6181** The refusal is said on the top screen
+    - **6182-6224** What an entity costs in memory, and what a mob farm will
+  - **6225-6268** 19. A minecart stack overflowed to NaN, and took its rider and the save with it
+  - **6269-6296** 20. "Placed blocks don't face the way I'm looking": furnaces and stairs face their neighbours
+  - **6297-6327** 21. Entity hitboxes were the arrow's, and the outline ignored what the click would hit
+  - **6328-6425** 22. Greedy meshing: a cube atlas to repeat tiles in, and a seam for the rasteriser
+  - **6426-6538** 23. The four peaceful animals: a mob that is a table, a pathfinder with a dead loop, and nothing that is not a1.1.2's
+  - **6539-6639** 24. The entity sounds, and the boot list that was silently swallowing half of them
+  - **6640-6762** 25. The five hostiles: the dead half of the creature AI, an explosion, and a difficulty
+  - **6763-6837** 26. The bug that refused every monster, and the discs the item table could not reach
+  - **6838-6908** 27. Where the monsters actually go, and the chunk order that decided it
+  - **6909-6954** 28. A Creative player is not something a monster hunts
+  - **6955-7058** 29. All twelve particles, and the thousand darts that throw most of them
+  - **7059-7122** 30. Wrong pixels on rails: one staging buffer, two readers
+  - **7123-7241** 31. TNT: the four ways a1.1.2 lights it, and the one entity that was missing
+  - **7242-7298** 32. A burning mob was invisible fire: `doRenderShadowAndFire`'s missing half
+  - **7299-7379** 33. Fire did not burn anything: `moveEntity`'s tail, and a conclusion that was wrong twice
+  - **7380-7444** 34. The cactus: `onEntityCollidedWithBlock` at last, and an item shape read from the wrong table
+  - **7445-7487** 35. Dropped items do not stack on their own, and the version that claim was dated to was wrong
+  - **7488-7552** 36. Three shapes, not two: `setBlockBoundsForItemRender`, and the arrow that was eaten by its archer
+  - **7553-7620** 37. A sword that hit like a fist, and the hoe that was a column short
+  - **7621-7714** 38. The mob spawner: the first tile entity that ticks, and the mob that was in the file all along
+  - **7715-7755** 40. Create World is a screen, not two keyboards
+  - **7756-7843** 39. Extra Settings: one screen that is deliberately not a1.1.2
+- **7844-7847** Open questions
+  - **7848-7888** Answered
+  - **7889-8007** 39. `TileEntities`: the list stops being a blob, and all four tenants land at once
+  - **8008-8028** 40. The map was a photograph: a chunk was sampled once, ever
+    - **8029-8046** A serial off one session-wide counter, read whenever the map next looks
+    - **8047-8069** Two costs the obvious fix would have added, and what stopped them
+    - **8070-8091** What is pinned
+  - **8092-8099** 41. The map may not make the game wait, and the spare core may help it
+    - **8100-8111** What §40 actually cost, and why a fluid was the case that settled it
+    - **8112-8135** One list, filled where the writes already funnel
+    - **8136-8154** A slice of the frame, not a number of chunks
+    - **8155-8184** Core 2, and generation still first
+    - **8185-8206** What is pinned
+  - **8207-8290** 42. Farmland ignored being walked on: `onEntityWalking`, and an override that was missed
+  - **8291-8446** 43. The sky: two flat planes, 780 stars, and a fog colour that was a constant
+  - **8447-8453** 44. Lava was the wrong colour because it was the pack's, not the client's
+    - **8454-8469** The colour is the evidence
+    - **8470-8494** Four class files, and they are not each other
+    - **8495-8503** Six runs a tick, not twelve tiles
+    - **8504-8519** A staging race, found on the way, that this change would have made visible
+    - **8520-8535** What is still unmeasured, and what the next run will say
+  - **8536-8769** 45. The main menu's bottom screen shows what the list is about: skins, a pack scene, a world diorama
+  - **8770-8867** 46. Survival: health on the top screen, a break loop that is not a timer, and four screens made of one slot list
+  - **8868-8989** 47. What the first Survival playthrough found, and what the jar said about each
+  - **8990-9081** 48. The bottom screen is two shapes now, the hotbar's slot is square, and a worn tool says so
+  - **9082-9085** 49. The near plane was three bugs, the spawn lift ran a tick too late, and the death screen outlived its world
+    - **9086-9130** The near plane was three bugs
+    - **9131-9151** Half a heart for being born
+    - **9152-9161** The death screen outlived its world
+  - **9162-9166** 50. The chest: a texture that reads its neighbours, the triple-chest hole, the seed that breaks bedrock, and a screen that scrolls
+    - **9167-9200** The texture: `BlockChest`'s method, which is a branch and not a row
+    - **9201-9218** The triple chest, which is a hole in `World.canBlockBePlacedAt`
+    - **9219-9234** The seed that breaks bedrock: a method of another original class
+    - **9235-9250** The screen scrolls, and that part is ours
+    - **9251-9275** Four things the first look at it on a console found
+    - **9276-9286** What was checked
+  - **9287-9291** 51. Six from play: a port row, two icons that showed the wrong face, the jukebox, and the carts that carried nothing
+    - **9292-9300** The server list: a Port row under Address
+    - **9301-9312** A fence in the hand wore a full plank square
+    - **9313-9327** The furnace icon showed its back, and so did the chest and the pumpkin
+    - **9328-9363** The jukebox: a disc is block metadata, and `.mus` is an Ogg behind one byte
+    - **9364-9388** The special carts: a block to draw, a chest to open, and coal to take
+    - **9389-9399** Create World gained Extra Settings, and the gamemode order changed
+    - **9400-9409** What was run
+  - **9410-9413** 52. DNS, a splash that repeated, a door that was hollow, and the face test that was one line
+    - **9414-9449** DNS did not work, and now the console's own servers are asked directly
+    - **9450-9474** The splash that repeated, and the box a1.1.2 inverts
+    - **9475-9496** The door was hollow, because the detail pass was two-sided
+    - **9497-9524** Glass was a stack of boxes, because `shouldSideBeRendered` was read as a field
+    - **9525-9532** What was run
+  - **9533-9537** 53. Three from the jukebox: a disc that was not spent, a break that voided it, and a record that outlived the world
+    - **9538-9547** A disc went in and stayed in the hand
+    - **9548-9570** Breaking it voided the disc and kept the sound
+    - **9571-9587** The record followed the player to the title screen
+    - **9588-9592** What was run
+  - **9593-9640** 54. Import and Export: a world crosses the room, and the original is only ever read
+    - **9641-9654** What was run
+  - **9655-9688** 55. The Sensitivity row, and a curve that lands exactly on the rate we already had
+    - **9689-9699** What was run
+  - **9700-9733** 56. Two things the bottom screen was not taking: the stick, and the press that closed it
+    - **9734-9745** What was run
+  - **9746-9799** 57. A Controls row, because the port was written for a console with two sticks
+    - **9800-9812** What was run
+  - **9813-9827** 58. Sessions over the internet, and the account that makes several consoles one player
+    - **9828-9848** Identity, and why a friend code is not a credential
+    - **9849-9867** Getting two consoles connected
+    - **9868-9881** What the player sees
+    - **9882-9891** Two changes in the server, and why
+    - **9892-9899** Single player waits for none of it
+    - **9900-9947** What was run
+  - **9948-9955** 59. A lobby to host an internet session from, and how far a world reaches
+    - **9956-9974** The road into a hosted world, in the order it is walked
+    - **9975-10014** The lobby, which is where the session now starts
+    - **10015-10025** Joining
+    - **10026-10037** What was run
+- **10038-10048** Standing constraints
+  - **10049-10078** 60. A burning player saw no fire: `renderOverlays`' flames, lowered
+  - **10079-10117** 61. Black pixels on the bottom screen: every repaint was drawn on the glass
+  - **10118-10124** 62. Import and Export over the internet: a code, and a world the server never opens
+    - **10125-10133** Protocol 3
+    - **10134-10148** The archive
+    - **10149-10158** The console
+    - **10159-10179** What was run
 
 ## `docs/task-map.md`
 
-89 lines, ~8,573 tokens.
+90 lines, ~8,660 tokens.
 
-- **75-89** Bounded discovery
+- **75-90** Bounded discovery
 
 ## `docs/tick-a1.1.2.md`
 

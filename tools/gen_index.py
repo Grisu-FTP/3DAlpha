@@ -34,6 +34,7 @@ GROUPS = {
     "AlphaCore/src/core/mesh": "Section -> quads",
     "AlphaCore/src/core/nbt": "NBT reader, writer and tag preservation",
     "AlphaCore/src/core/net": "Protocol 2 networking",
+    "AlphaCore/src/core/play": "The session a frame loop drives: Game, Entities, multiplayer and AlphaComputer",
     "AlphaCore/src/core/render": "What is loaded, meshed and drawn around the camera",
     "AlphaCore/src/core/settings": "INI settings, console-wide and per-world",
     "AlphaCore/src/core/texture": "Texture packs, atlases, PNG and zip",
@@ -46,7 +47,7 @@ GROUPS = {
     "AlphaCore/src/impl/worldgen": "Version slot: world generation",
     "src/platform/ctr": "3DS: GPU, screens, menus, HUD",
     "src/platform/port": "This port's values core asks for: settings path, game tag, About text",
-    "src/platform/host": "Linux/SDL2 harness",
+    "AlphaCore/src/host": "Host harness: the desktop CLI over the core",
     "AlphaCore/tests": "Host test suite",
 }
 

@@ -92,18 +92,21 @@
 // panels behind the text are drawn once on a page change and the text over them
 // only when the number in it moved.
 
-#include "core/entity/arrow.hpp"
-#include "core/entity/item_entity.hpp"
 #include "core/gui/container_layout.hpp"
 #include "core/gui/stick_pointer.hpp"
 #include "core/gui/stick_cursor.hpp"
 #include "core/gui/paint.hpp"
+#include "core/gui/sign_editor.hpp"
+#include "core/gui/stack_drag.hpp"
 #include "core/item/container_session.hpp"
+#include "core/play/debug_commands.hpp"
+#include "core/play/entities.hpp"
 #include "core/tick/tick_world.hpp"
 #include "core/render/world_streamer.hpp"
 #include "core/settings/world_settings.hpp"
 #include "core/texture/atlas_image.hpp"
 #include "core/texture/background.hpp"
+#include "core/texture/font.hpp"
 #include "core/world/sign_store.hpp"
 #include "platform/ctr/hud.hpp"
 #include "platform/ctr/map_screen.hpp"
@@ -303,17 +306,16 @@ public:
         map_.setSession(players, selfEntityId);
     }
 
-    // What the player is carrying. **Held here because it is what this screen
-    // is**: every slot in it is drawn, touched and cursored on the bottom
-    // screen and nowhere else, and the only thing outside that reads it is the
-    // one line in the edit path asking what to place.
-    //
-    // It *is* saved now -- see core/item/inventory.hpp -- which is why the two
-    // methods below exist: `setInventory` hands the world's own stacks in at
-    // world open, and `takeInventoryChange` tells the caller when to hand them
-    // back. Polling the whole thing every frame would be a forty-stack compare
-    // for a thing that changes when a button is pressed.
-    const item::Inventory& inventory() const { return inventory_; }
+    // **What the player is carrying, which is the game's**: this screen draws,
+    // touches and cursors every slot of it and owns none. Bound once the game has
+    // loaded it, null before it goes. The other direction is two questions a frame:
+    // `takeInventoryChange`, for what was moved here, and `followInventory`, for
+    // what changed anywhere else. See `play::Game::noteInventoryEdited`.
+    void bindInventory(item::Inventory* inventory);
+    // The game's serial for it, which is how this screen hears of a pickup, a worn
+    // pick or a spent stack: a serial it has not drawn is a band to draw again.
+    void followInventory(u32 serial);
+    const item::Inventory& inventory() const { return *inventory_; }
 
     // **The live compass face, handed down from the world tick.**
     //
@@ -329,43 +331,6 @@ public:
     // a dirty flag when none of them is it.
     void setAnimatedItemsTile(int tile, const u8* texels);
 
-    // **The sign editor**, which is `GuiEditSign` and is the half of "signs
-    // don't work" that is not the renderer: a sign placed with no keyboard can
-    // never say anything.
-    //
-    // **One keyboard for all four lines, not four keyboards.** The original
-    // edits a sign in place with the arrow keys moving between lines; a console
-    // has a system keyboard applet and opening it four times to write one sign
-    // would be worse than the thing it replaces. So this is a multi-line
-    // keyboard and the lines come back split on newline, truncated to fifteen
-    // characters each -- which is the editor's own limit.
-    //
-    // Returns whether anything was confirmed. Must not be called between
-    // C3D_FrameBegin and C3D_FrameEnd, for the reason `teleportViaKeyboard`
-    // gives at length.
-    bool editSignViaKeyboard(world::SignStore* store, int index);
-
-    // The stacks a world was loaded with. Called once, after `begin`. An empty
-    // list means a player who has never carried anything, and gets the
-    // palette's opening hand instead of an empty screen -- which is what
-    // Creative wants and is not something that can be saved as "no inventory".
-    void setInventory(const std::vector<item::ItemStack>& stacks);
-
-    // **One item off the held stack**, which is `InventoryPlayer.decrStackSize`
-    // and the half of a drop that is not the entity. Returns what came off, or
-    // 0 for an empty hand.
-    //
-    // **Called after the entity exists, never before.** The pool that holds
-    // dropped items can be full, and an item taken off the hand for an entity
-    // that was refused is an item destroyed; the caller spawns first and spends
-    // the stack only once that succeeded.
-    //
-    // Here rather than at the call site because the inventory is this screen's
-    // and the hotbar it redraws is too: a caller reaching through `inventory()`
-    // could not mark either dirty, and the slot would empty without the bottom
-    // screen noticing.
-    item::ItemId dropHeldItem();
-
     // **The whole of the stack in hand, thrown.** X with a stack picked up is
     // a1.1.2's own "click outside the window": `GuiContainer.mouseClicked`
     // passes slot -999 and `PlayerController.windowClick` spills the entire
@@ -373,7 +338,7 @@ public:
     // spills it -- and X keeps toggling the focus whenever nothing is in hand,
     // because a press that means two things is still one press at a time.
     //
-    // **Split in two for the reason `dropHeldItem` is split**: the pool that
+    // **Split in two because the spawn can be refused**: the pool that
     // holds dropped items can refuse a spawn, and a stack spent for an entity
     // that never appeared is a stack destroyed. `throwRequest` says what the
     // player asked to throw and leaves it exactly where it is; the caller
@@ -384,54 +349,16 @@ public:
     void finishThrow();
     void cancelThrow();
 
-    // **What the held stack turns into**, which is one item in a1.1.2 and it is
-    // the bucket: emptied it becomes full, poured it becomes empty. `id` is
-    // `item::ItemUse::becomes`, so passing back what was already there is a
-    // no-op rather than a case the caller has to filter.
-    //
-    // The count and the damage are left alone deliberately, and that is right
-    // because a bucket stacks to one: a field of another original class sets `itemstack.id` on the stack
-    // it was handed and never splits it, so a filled bucket goes back into the
-    // slot the empty one came out of in Survival too. Here for the same reason
-    // `dropHeldItem` is: it writes the inventory, so it is what marks the
-    // bottom screen dirty.
-    void replaceHeldItem(item::ItemId id);
-
-    // `EntityItem`'s method from the player's side -- **walking over what is lying about**.
-    // Returns how many entities were taken whole, so the caller can make the
-    // noise; this has no sound engine and no listener to attenuate against.
-    //
-    // Here for the same reason `dropHeldItem` is: it writes to the inventory,
-    // so it is what marks the screen dirty.
-    int collectItems(mc::entity::ItemEntitySystem& items, const AABB& playerBox);
-
-    // `EntityArrow`'s method, the same walk for arrows: the player's own, stuck and still,
-    // one at a time into the inventory. See `ArrowSystem::collect`.
-    int collectArrows(mc::entity::ArrowSystem& arrows, const AABB& playerBox);
-
-    // True once after anything in the inventory changed, and false until it
-    // changes again. The caller writes it back to the world on a true.
+    // True once after this screen moved something, for the caller to tell the game.
     bool takeInventoryChange();
 
-    // **The inventory, for a rule that is not this screen's.** Survival writes
-    // the forty slots from outside the bottom screen: a death empties them, a
-    // hit wears the armour, a break wears the tool, food and placement spend
-    // the stack. Each of those is core code that takes an `item::Inventory&`,
-    // so this hands one over -- and **the caller must follow any write with
-    // `inventoryEdited`**, which is what redraws the band and the open page and
-    // queues the save, exactly as `dropHeldItem` does for its own write.
-    item::Inventory& editInventory() { return inventory_; }
-    void inventoryEdited() { inventoryWritten(); }
-
-    // `InventoryPlayer.decrementAnimations`, once a player tick: the pickup
-    // pop's countdown. The band repaints on the tick that ends one, so the icon
-    // settles back to its own size.
-    void tickInventoryAnimations()
+    // Called before the ticks that count the pickup pop down: the band repaints on
+    // the one that ends it too, so the icon settles back to its own size.
+    void followInventoryPop()
     {
-        if (hud::hotbarPopping(inventory_)) {
+        if (hud::hotbarPopping(*inventory_)) {
             hotbarDirty_ = true;
         }
-        inventory_.tickAnimations();
     }
     // The frame's tick fraction, which the pop is drawn at.
     void setTickPartial(float partial) { tickPartial_ = partial; }
@@ -500,7 +427,26 @@ public:
     void closeContainerIntoInventory();
     // Whether Y is the screen's right click this frame, so the caller does not
     // also crouch on it.
-    bool containerTakesY() const { return focus_ && session_.isOpen(); }
+    bool containerTakesY() const { return (focus_ && session_.isOpen()) || sign_.isOpen(); }
+
+    // **The sign editor**, up from the moment a sign is placed until Done or B: the
+    // board with its four lines, one keyboard a line. `signs` is the game's and has to
+    // outlive the screen; `bindInventory` and a death both shut it. See
+    // core/gui/sign_editor.hpp.
+    void openSign(world::SignStore* signs, i32 x, int y, i32 z);
+    // True once for every line that reached the board, at `signX` and `signZ`: text is
+    // not a block, so the caller is who marks the column modified.
+    bool takeSignWritten()
+    {
+        const bool written = signWritten_;
+        signWritten_ = false;
+        return written;
+    }
+    i32 signX() const { return sign_.x(); }
+    i32 signZ() const { return sign_.z(); }
+    // The pack's font, for the board. Borrowed, and may be empty: the console's own
+    // stands in.
+    void setFont(const texture::FontImage* font) { font_ = font; }
 
     // Whether this gamemode has a hotbar at all. Spectator does not: it has no
     // body, no reach and nothing to hold.
@@ -510,7 +456,7 @@ public:
     // on, the d-pad drives the cursor and the shoulders change tab, so the
     // caller has to suspend break and place for as long as it is true. One
     // press does one thing, and this is the flag that guarantees it.
-    bool uiFocused() const { return focus_; }
+    bool uiFocused() const { return focus_ || sign_.isOpen(); }
 
     // **Whether the d-pad is walking or turning the player** rather than being
     // free for this screen to use. The Controls row's two Old schemes take it;
@@ -531,7 +477,7 @@ public:
     //
     // The body is already still on the last two; what this stops is the camera
     // turning under a press that was meant for a menu.
-    bool dpadTakenByScreen() const { return focus_ || dead_ || page_ != Page::Player; }
+    bool dpadTakenByScreen() const { return uiFocused() || dead_ || page_ != Page::Player; }
 
     // **Whether the circle pad is scrolling the map rather than walking.** True
     // while the screen is focused *and* the map is what is in front of the
@@ -592,17 +538,19 @@ public:
     // caller has work to do -- which the map page never does, since everything
     // it changes is its own.
     //
-    // **`camera` is here because the teleport row writes to it directly**, and
-    // it is worth being explicit about why that is not a layering slip. A
-    // render distance is a *setting* -- the caller has to rebuild the pool and
-    // the streamer grid, so it is reported back and applied outside. A
-    // teleport is not a setting; it is a one-shot write of three numbers that
-    // the next frame picks up on its own, because WorldStreamer::update
-    // already re-centres on whatever chunk the camera is in and evicts what
-    // fell outside. Routing it through DebugSettings would mean inventing a
-    // "pending teleport" field that exists for one frame and means nothing
-    // afterwards.
-    bool handleInput(u32 down, u32 held, DebugSettings* settings, Camera* camera);
+    // `camera` is only read: the teleport row's keyboard opens on where the player is.
+    // What that row and the two under it ask the world for is `takeDebugCommand`.
+    bool handleInput(u32 down, u32 held, DebugSettings* settings, const Camera& camera);
+
+    // **What a row of the debug page wants done to the world**, once: a teleport, a mob,
+    // a time of day. The page has no `Game` to do it to. See
+    // core/play/debug_commands.hpp.
+    play::debug::Command takeDebugCommand()
+    {
+        const play::debug::Command command = debugCommand_;
+        debugCommand_ = play::debug::Command{};
+        return command;
+    }
 
     // **The first pixel row a drag may look around on, or -1 for none.**
     //
@@ -734,6 +682,8 @@ private:
     // the band and not in the open backpack above it until something else
     // forced a redraw.
     void inventoryWritten();
+    // ...and only the half that draws it again.
+    void inventoryRedraw();
 
     // The same, for a change of *which* slot is in hand rather than of what is
     // in it. Not a save -- `selected` is not written to the file -- so this is
@@ -788,24 +738,17 @@ private:
     bool handleContainerInput(u32 down);
     void clickContainer(int index, int button);
 
-    // **Drag-placing by stylus**, the Switch port's Extra: a touch that lands
-    // on a slot able to take the carried stack starts a drag. Plain, it splits
-    // the stack evenly over every slot the stylus crosses, live, the rest
-    // staying on the cursor; with Y held it drops one item in each slot entered.
-    // A tap with no drag is the ordinary click. `continueDrag` runs every frame
-    // the stylus stays down.
-    void startDrag(int index, bool ones);
-    void continueDrag(int index);
-    void rebalanceDrag();
-    static constexpr int kMaxDragSlots = 64;
-    bool dragActive_ = false;
-    bool dragOnes_ = false;
-    int dragLast_ = -1;
-    int dragCount_ = 0;
-    int dragSlots_[kMaxDragSlots] = {};
-    int dragPlaced_[kMaxDragSlots] = {};
-    item::ItemStack dragProto_;
-    int dragTotal_ = 0;
+    // **Drag-placing**, by stylus or with A or Y held while the cursor moves: A (or a
+    // plain touch) shares the stack out over the slots crossed, Y (or a touch with it
+    // held) drops one in each. What was pressed is noted as it is read and worked out
+    // once a frame, after the cursor has moved. See core/gui/stack_drag.hpp.
+    void tickDrag();
+    gui::StackDrag drag_;
+    int pendingClick_ = -1;       // the slot pressed this frame, or -1
+    bool pendingOne_ = false;     // ...with the right button
+    bool pendingTouch_ = false;   // ...by the stylus
+    u32 heldKeys_ = 0;            // what `handleInput` was last given
+    u32 downKeys_ = 0;
     // X on a focused screen: `item::ContainerSession::quickMove`.
     void quickMoveContainer(int index);
     // Moves the chest window by `rows` and rebuilds the layout. False when it
@@ -822,47 +765,14 @@ public:
     // Set once a tick by the frame loop; every field is a count and none of it
     // is drawn outside the Info page.
     //
-    // `taken` and `hits` are the player-damage seam's running total, kept now
-    // that hearts say what health is left: a session total answers a different
-    // question from a bar -- whether anything is reaching you at all, and how
-    // often -- and a mob hitting a Creative player subtracts nothing from
-    // anywhere else. See `PlayerHarm` in platform/ctr/main.cpp.
-    struct MobStats {
-        int animals = 0;
-        int monsters = 0;
-        unsigned searches = 0;
-        unsigned exhausted = 0;
-        // The most searches any one tick has run. The per-tick cap of one was
-        // removed because it was dropping nine path requests in ten once the
-        // monsters arrived; this is what says what that costs. See
-        // `MobSystem::peakSearchesPerTick`.
-        int peakSearches = 0;
-        int taken = 0;
-        int hits = 0;
-
-        // **What the monster spawner has been doing since the world opened**,
-        // which is the one question a console cannot otherwise answer. "No
-        // monsters" and "monsters, ninety blocks under you" look the same from
-        // the surface and are completely different here -- see
-        // core/entity/mob_spawn.hpp's SpawnCounters.
-        int spawned = 0;
-        unsigned chunksTried = 0;
-        unsigned floors = 0;
-
-        // **And the *block* spawners**, which answer a different question
-        // entirely: how many dungeon cages are resident, and whether any of
-        // them has had a player near enough to run. A `cage` that is non-zero
-        // with `fire` at zero is a player who has not stood close enough; both
-        // at zero is a world with no dungeons in range. See
-        // core/entity/mob_spawner.hpp.
-        int cages = 0;
-        int cagesFired = 0;
-        int cagesSpawned = 0;
-    };
-    void setMobStats(const MobStats& stats) { mobStats_ = stats; }
+    // The hits are kept beside the hearts because they answer another question: whether
+    // anything is reaching the player at all, and how often. `peakSearches` says what a
+    // tick without a search cap costs, and the cage counts tell a world with no
+    // dungeons in range from a player who has not stood near enough to one.
+    void setMobStats(const play::EntityStats& stats) { mobStats_ = stats; }
 
 private:
-    MobStats mobStats_{};
+    play::EntityStats mobStats_{};
 
     int drawInfo(const Renderer& renderer, const render::WorldStreamer& world,
                  const Camera& camera, float timeOfDay);
@@ -874,23 +784,40 @@ private:
     int drawSettings(const Renderer& renderer, const DebugSettings& settings,
                      const Camera& camera);
 
-    // Opens the system keyboard and, if it comes back with three valid numbers,
-    // moves the camera. Returns true if the camera moved.
+    // Opens the system keyboard and, if it comes back with three valid numbers, leaves
+    // the teleport in `debugCommand_`. **Feet and not the eye**, which is what a1.1.2's
+    // own debug screen never says and every other coordinate box means.
     //
-    // The applet takes over both screens while it runs, so the caller has to
-    // treat the bottom-screen console as destroyed and reprint it.
-    static bool teleportViaKeyboard(Camera* camera);
+    // The applet takes over both screens while it runs, so the caller has to treat the
+    // bottom-screen console as destroyed and reprint it.
+    void teleportViaKeyboard(const Camera& camera);
 
-    // Render distance, cube format, wireframe, teleport. The map's grids were a
-    // fifth; they are under the d-pad on the map page now.
-    static constexpr int kSettingCount = 5;
+    // Render distance, cube format, greedy meshing, wireframe, teleport, a mob, the time.
+    static constexpr int kSettingCount = 7;
+    play::debug::Command debugCommand_;
+    int debugMob_ = 0;  // the `entity::MobType` the mob row is on
+
+    // The sign editor's frame, its keyboard and its picture.
+    void tickSign(float dt);
+    void typeSignLine();
+    void drawSign(const gui::Surface& surface);
+    void closeSign();
+    gui::SignEditor sign_;
+    world::SignStore* signs_ = nullptr;
+    bool signWritten_ = false;
+    int signCursorShown_ = -1;
+    const texture::FontImage* font_ = nullptr;
+    texture::FontImage consoleFont_;
 
     settings::Gamemode gamemode_ = settings::Gamemode::Spectator;
     MapScreen map_;
 
     // The forty slots, and where the palette, the backpack grid and the focus
     // are looking.
-    item::Inventory inventory_;
+    item::Inventory* inventory_ = &none_;
+    // What is drawn while there is no game behind the screen.
+    item::Inventory none_;
+    u32 inventorySerial_ = 0;
     int palettePage_ = 0;
     int paletteCursor_ = 0;
     int itemsCursor_ = 0;

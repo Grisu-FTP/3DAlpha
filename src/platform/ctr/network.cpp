@@ -2,8 +2,10 @@
 
 #include "platform/ctr/network.hpp"
 
+#include "core/net/ac_identity.hpp"
 #include "core/net/dns.hpp"
 #include "core/net/server_list.hpp"
+#include "core/play/online.hpp"
 #include "platform/ctr/local_link.hpp"
 
 #include <3ds.h>
@@ -234,6 +236,37 @@ bool randomBytes(void* context, u8* out, usize size)
     const Result rc = PS_GenerateRandomBytes(out, size);
     psExit();
     return R_SUCCEEDED(rc);
+}
+
+namespace {
+
+class CtrOnline final : public play::OnlinePlatform {
+public:
+    bool startNetwork(std::string* error) override { return ctr::startNetwork(error); }
+    u32 localAddress() override { return ctr::localAddress(); }
+    // **Never the wildcard**: `SOCU:Bind` refuses it. See `localAddress`.
+    u32 bindAddress() override { return ctr::localAddress(); }
+    std::string identityName() override { return net::ac::identityFor(principalId()); }
+    std::string identityKeyPath() override { return net::ac::kIdentityKeyPath; }
+    std::string accountName() override { return friendScreenName(); }
+    const char* portTag() override { return net::ac::kPort3DAlpha; }
+    bool randomBytes(u8* out, usize size) override { return ctr::randomBytes(nullptr, out, size); }
+    const char* noAddressMessage() override
+    {
+        return "This console has no network address. Check the wireless switch.";
+    }
+    const char* noAccountMessage() override
+    {
+        return "This console has no friend code to play under.";
+    }
+};
+
+}  // namespace
+
+play::OnlinePlatform& onlinePlatform()
+{
+    static CtrOnline platform;
+    return platform;
 }
 
 }  // namespace mc::ctr

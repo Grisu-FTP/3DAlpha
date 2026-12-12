@@ -33,71 +33,50 @@
 // that makes it survivable is measurable, and moving it to core1 without a
 // frame time to measure against would be building on a guess.
 
-#include "core/settings/control_scheme.hpp"
-#include "core/settings/sensitivity.hpp"
-#include "core/net/client_session.hpp"
-#include "platform/ctr/audio.hpp"
-#include "platform/ctr/bottom_screen.hpp"
-#include "platform/ctr/guest_play.hpp"
-#include "platform/ctr/host_play.hpp"
-#include "platform/ctr/net_play.hpp"
-#include "platform/ctr/network.hpp"
-#include "platform/ctr/heap.hpp"
-#include "platform/ctr/menu.hpp"
-#include "platform/ctr/overlay.hpp"
-#include "platform/ctr/probe.hpp"
-#include "platform/ctr/progress_screen.hpp"
-#include "platform/ctr/renderer.hpp"
-#include "core/audio/block_sound.hpp"
 #include "core/audio/effect_preload.hpp"
 #include "core/audio/sound_engine.hpp"
-#include "core/entity/falling_block.hpp"
-#include "core/entity/primed_tnt.hpp"
-#include "core/entity/remote_walk.hpp"
-#include "core/gui/record_message.hpp"
-#include "core/gui/chat_log.hpp"
-#include "core/entity/item_entity.hpp"
+#include "core/block/collision.hpp"
+#include "core/diag/log.hpp"
 #include "core/entity/arrow.hpp"
-#include "core/entity/boat.hpp"
-#include "core/entity/minecart.hpp"
-#include "core/entity/mob.hpp"
-#include "core/entity/path_finder.hpp"
+#include "core/entity/player_vitals.hpp"
+#include "core/entity/primed_tnt.hpp"
+#include "core/gui/chat_log.hpp"
 #include "core/gui/item_icon.hpp"
-#include "core/entity/mob_spawn.hpp"
-#include "core/entity/mob_spawner.hpp"
-#include "core/world/sign_store.hpp"
-#include "core/entity/painting.hpp"
-#include "core/entity/particle.hpp"
-#include "core/entity/entity_boxes.hpp"
+#include "core/gui/overlay_effects.hpp"
 #include "core/io/posix_file_system.hpp"
 #include "core/io/volume_info.hpp"
-#include "core/block/collision.hpp"
-#include "core/entity/block_contact.hpp"
-#include "core/entity/fire_entry.hpp"
-#include "core/entity/player_body.hpp"
-#include "core/entity/player_vitals.hpp"
-#include "core/entity/sprint_gesture.hpp"
 #include "core/item/block_breaking.hpp"
-#include "core/item/tool_rules.hpp"
-#include "core/item/registry.hpp"
-#include "core/tick/behaviour.hpp"
-#include "core/tick/display.hpp"
-#include "core/entity/ray_trace.hpp"
+#include "core/item/use.hpp"
+#include "core/net/client_session.hpp"
+#include "core/play/debug_commands.hpp"
+#include "core/play/game.hpp"
+#include "core/play/net_play.hpp"
+#include "core/render/guest_fog.hpp"
+#include "core/render/held_item.hpp"
+#include "core/render/world_streamer.hpp"
+#include "core/settings/control_scheme.hpp"
+#include "core/settings/sensitivity.hpp"
 #include "core/texture/compass_fx.hpp"
 #include "core/texture/fluid_fx.hpp"
 #include "core/texture/texture_fx.hpp"
 #include "core/texture/tile_alpha.hpp"
 #include "core/tick/tick_timer.hpp"
-#include "core/render/player_model.hpp"
-#include "core/render/held_item.hpp"
-#include "core/render/world_streamer.hpp"
-#include "core/util/coord_text.hpp"
 #include "core/util/math_helper.hpp"
 #include "core/util/memory.hpp"
 #include "core/util/worker.hpp"
 #include "core/world/chunk_cache.hpp"
 #include "core/world/daylight.hpp"
 #include "core/world/view_fog.hpp"
+#include "platform/ctr/audio.hpp"
+#include "platform/ctr/bottom_screen.hpp"
+#include "platform/ctr/heap.hpp"
+#include "platform/ctr/menu.hpp"
+#include "platform/ctr/network.hpp"
+#include "platform/ctr/overlay.hpp"
+#include "platform/ctr/probe.hpp"
+#include "platform/ctr/progress_screen.hpp"
+#include "platform/ctr/radio_session.hpp"
+#include "platform/ctr/renderer.hpp"
 
 #include "version_config.hpp"
 
@@ -121,10 +100,6 @@ constexpr float kPi = 3.14159265358979f;
 // debug page's ceiling -- 2,601 of them. It is written once a frame while a
 // world is being made and never read again, which is exactly what a static
 // scratch buffer is for. See the same argument on `world` and `overlay` below.
-// How long a body put at a spawn point will wait for the column under it before
-// it gives up and moves anyway. Ten seconds of ticks; see `spawnWaitTicks`.
-constexpr int kSpawnWaitTicks = 200;
-
 constexpr int kMaxProgressRadius = ctr::kDebugMaxDistance + 1;
 constexpr int kMaxProgressEdge = kMaxProgressRadius * 2 + 1;
 gui::ChunkState gProgressCells[kMaxProgressEdge * kMaxProgressEdge];
@@ -274,1068 +249,67 @@ void readStick(mc::settings::Stick stick, u32 held, float* x, float* y)
     *y = axis(pad.dy);
 }
 
-// Free flight, which is now **Spectator's** movement rather than the only one.
-// It stays exactly as honest as it was: no body, no collision, no gravity, and
-// it is offered under a name that says so.
+// The two ways the body's inputs are asked for by the frame loop: what a person's
+// hands are on, less whatever a screen has taken. See `readGameInput`.
+struct Hands {
+    u32 down = 0;         // pressed this frame
+    u32 held = 0;
+    u32 stickHeld = 0;    // `held`, less the d-pad when a screen has it
+    bool screenUp = false;    // a screen has the buttons and the stick
+    bool backIsScreens = false;   // the B still held belonged to one
+    bool containerTakesY = false;  // an open container reads Y itself
+    bool viewTapped = false;       // SELECT, on its own
+};
+
+// **What the pad means to the game**, which is `play::Game`'s to act on: L places
+// and R breaks, A drops, B jumps and rises, Y crouches, climbs off and dives, and
+// X flies faster in Spectator. Which stick walks comes off the Controls row -- see
+// `readStick`, which reports all of them in one convention.
 //
-// Up and down are B and Y rather than R and L, because the shoulders are the
-// two mouse buttons now. See the controls table in docs/status.md.
-void flyCamera(ctr::Camera& camera, float dt, bool sprint, mc::settings::ControlScheme scheme,
-               u32 stickHeld)
+// **A focused bottom screen has the stick, the shoulders, A and B**, which is
+// a1.1.2's own rule rather than an addition: an open `GuiScreen` is what stops the
+// original reading the movement keys at all. Y is left alone, because nothing
+// focused reads it but an open container.
+play::GameInput readGameInput(const Hands& hands, const play::Game& game,
+                              settings::ControlScheme scheme)
 {
-    float px = 0.0f;
-    float pz = 0.0f;
-    // The caller's `held` with the d-pad taken out if a screen has claimed it;
-    // the B and Y below stay on the hardware, which is where this function has
-    // always read them.
-    readStick(mc::settings::moveStick(scheme), stickHeld, &px, &pz);
+    play::GameInput input;
+    input.viewPressed = hands.viewTapped;
+    const bool select = (hands.held & KEY_SELECT) != 0;
 
-    const float speed = (sprint ? 40.0f : 12.0f) * dt;
+    // **Y is a toggle on foot and a held button in the air.** A crouch is for edging
+    // out over a drop to place a block, which here means a thumb on the circle pad
+    // and a finger on a shoulder; a held Y would take the thumb that is steering.
+    // Creative's flight and Spectator's descend with it instead, and SELECT + Y is
+    // the bottom screen's page cycle.
+    const bool dives = game.flying() || game.spectating();
+    input.sneakPressed = (hands.down & KEY_Y) != 0 && !dives && !select
+                         && !hands.containerTakesY;
+    input.descend = (hands.held & KEY_Y) != 0 && dives;
 
-    float dx, dy, dz;
-    camera.look(&dx, &dy, &dz);
-
-    // Walk on the horizontal plane, the way the original moves, rather than
-    // along the look vector.
-    const float len = std::sqrt(dx * dx + dz * dz);
-    const float fx = len > 0.0001f ? dx / len : 0.0f;
-    const float fz = len > 0.0001f ? dz / len : 1.0f;
-
-    camera.x += (fx * pz - fz * px) * speed;
-    camera.z += (fz * pz + fx * px) * speed;
-
-    const u32 held = hidKeysHeld();
-    if (held & KEY_B) {
-        camera.y += speed;
+    if (hands.screenUp) {
+        return input;
     }
-    if (held & KEY_Y) {
-        camera.y -= speed;
+    readStick(settings::moveStick(scheme), hands.stickHeld, &input.moveX, &input.moveY);
+    input.sprintGesture = true;
+
+    // **The press that closed a screen is not a jump.** The screen went on the
+    // press; the finger is still on B for a few frames after it.
+    if (!hands.backIsScreens) {
+        input.jump = (hands.held & KEY_B) != 0;
+        input.jumpPressed = (hands.down & KEY_B) != 0;
+        input.ascend = input.jump;
     }
-
-    // Not the world's height: Spectator may fly above or below it, and a
-    // teleport may put it there. See mc::kCameraYLimit.
-    camera.y = camera.y < -mc::kCameraYLimit
-                   ? -mc::kCameraYLimit
-                   : (camera.y > mc::kCameraYLimit ? mc::kCameraYLimit : camera.y);
-}
-
-// Puts the body under a camera that moved without it -- Spectator handing back
-// to a body mode, or a teleport. `camera.y` is the eye, which is what `eyeY()`
-// hands out, so the feet are that minus the offset -- the same conversion world
-// entry makes from a saved `Pos[1]`.
-//
-// **A crouching camera is 0.08 below the eye it came from**, so the drop is
-// added back before the conversion rather than being quietly banked as a
-// position: without it every teleport taken while sneaking would sink the
-// player that much, the same shape of bug as the 1.62 that used to be added
-// twice on world entry.
-//
-// A camera that was flying has no velocity worth inheriting, and a banked
-// `fallDistance` would be cashed in the moment the body touched down. `setFeet`
-// has already snapped the interpolation, so the first frame draws where the
-// camera already was rather than sliding there.
-void placeBodyAtEye(mc::entity::PlayerBody& body, const ctr::Camera& camera, bool sneaking)
-{
-    const double eye = camera.y + (sneaking ? mc::entity::kSneakEyeDrop : 0.0);
-    body.setFeet(camera.x, eye - double(mc::entity::kEyeHeight), camera.z);
-    body.motionX = 0.0;
-    body.motionY = 0.0;
-    body.motionZ = 0.0;
-    body.fallDistance = 0.0f;
-    body.onGround = false;
-}
-
-// `Minecraft.o()` -- **Respawn**, which throws the dead player away and builds a
-// new one. `EntityPlayer`'s constructor stands it at `spawnX + 0.5, spawnY + 1,
-// spawnZ + 0.5` through `setLocationAndAngles`, and that method adds `yOffset`
-// to the y it is handed -- so `spawnY + 1` is where the *feet* go, not the eye.
-// Size, eye height and motion all come back to the constructor's with the fresh
-// body.
-//
-// **The lift out of the ground is not done here**, though a method of another original class runs on the
-// very next line of `Minecraft.o()`. See `liftIntoTheWorld`: on this console the
-// column the spawn point is in may not be resident yet, and a lift against a
-// world that is all air lifts nothing.
-void respawnBody(mc::entity::PlayerBody& body, const mc::world::LevelData& level)
-{
-    body = mc::entity::PlayerBody{};
-    body.setFeet(double(level.spawnX) + 0.5, double(level.spawnY) + 1.0,
-                 double(level.spawnZ) + 0.5);
-}
-
-// `Entity`'s method -- **preparePlayerToSpawn**, the tail of it: walk the body up until
-// nothing collides with it, then stop it dead and level its pitch.
-//
-// a1.1.2 runs this the moment a player is built, which it can because the world
-// it is built into has already generated the spawn area. Here the columns
-// stream in behind the player, so the call is owed rather than made: the frame
-// loop holds the body still and runs this on the first tick its own column is
-// resident. A lift made any earlier would find air, decide there was nothing to
-// climb out of, and leave the player to be buried by the terrain arriving
-// underneath them -- which in Survival is a suffocation the player never sees
-// the cause of.
-void liftIntoTheWorld(mc::entity::PlayerBody& body, const mc::tick::TickWorld& world,
-                      ctr::Camera* camera)
-{
-    // **The whole height of the world, not `liftOutOfGround`'s default eight.**
-    // `Entity`'s method climbs until nothing collides and has no bound at all, and the
-    // eight-block default is a teleport's "did I land in a wall", which is a
-    // different question. A world whose spawn point predates the search in
-    // core/world/spawn_point.hpp has `spawnY` at 64 with whatever the ground at
-    // x = 0, z = 0 happens to be doing on top of it, and eight blocks of climb
-    // out of a hillside leaves the player just as buried as before.
-    body.liftOutOfGround(world, 128);
-    body.motionX = 0.0;
-    body.motionY = 0.0;
-    body.motionZ = 0.0;
-    body.fallDistance = 0.0f;
-    if (camera != nullptr) {
-        camera->pitch = 0.0f;
-    }
-}
-
-// The movement device and the two body buttons, as the original's heading
-// inputs. **Which device that is comes off the Controls row** -- see
-// `readStick`, which reports all of them in one convention so nothing below
-// this line knows the difference.
-//
-// **Strafe is negated.** `moveFlying` sends a positive strafe to +X at yaw 0,
-// and yaw 0 faces +Z, so +X is the player's *left*; the stick's positive x is
-// their right. One of the two has to flip and it is this one.
-mc::entity::PlayerInput readBodyInput(const ctr::Camera& camera, u32 held, bool sneaking,
-                                      mc::settings::ControlScheme scheme)
-{
-    float px = 0.0f;
-    float pz = 0.0f;
-    readStick(mc::settings::moveStick(scheme), held, &px, &pz);
-
-    mc::entity::PlayerInput input;
-    input.strafe = -px;
-    input.forward = pz;
-    input.yawDegrees = camera.yaw * 180.0f / kPi;
-    input.jump = (held & KEY_B) != 0;
-    // **Sneak is a toggle and is handed in**, not read off Y here: it is the
-    // one movement input this build holds state for, because a crouch is a
-    // stance rather than a key. See `sneaking` in the world loop.
-    input.sneak = sneaking;
-    // ...and then slowed, which a1.1.2 does to the stick in this very function
-    // -- `MovementInputFromOptions` scales `moveStrafe` and `moveForward` by
-    // 0.3 once the sneak key is read. See `applySneakSlowdown`.
-    mc::entity::applySneakSlowdown(input);
+    input.useHeld = (hands.held & KEY_L) != 0;
+    input.usePressed = (hands.down & KEY_L) != 0;
+    input.attackHeld = (hands.held & KEY_R) != 0;
+    input.attackPressed = (hands.down & KEY_R) != 0;
+    // **A drops one of what is in the hand.** a1.1.2 has no drop key at all, so the
+    // button is ours and the throw underneath it is the game's.
+    input.dropPressed = (hands.down & KEY_A) != 0;
+    // X is also half of SELECT + X, a page back.
+    input.fast = (hands.held & KEY_X) != 0 && !select;
     return input;
-}
-
-// The sprint gesture, fed the same stick the body is walking on.
-//
-// **Read once a frame and applied to every tick the frame owes**, which is the
-// same treatment `readBodyInput` already gets: the gesture is frame-timed
-// because a double tap is, and the acceleration it selects is per tick because
-// the physics is. A frame owing three ticks sprints for all three.
-//
-// Sneaking cancels rather than merely suppressing, so letting go of Y does not
-// drop the player straight back into a sprint they last asked for a minute ago.
-bool readSprint(mc::entity::SprintGesture& gesture, const mc::entity::PlayerInput& input,
-                float now, bool suppressed)
-{
-    if (suppressed || input.sneak) {
-        gesture.cancel();
-        return false;
-    }
-    return gesture.update(input.forward, now);
-}
-
-// Breaking and placing, on the two shoulder buttons: **L places and R breaks.**
-//
-// This is the established control mapping used by the game build.
-//
-// **Held repeats every five ticks, and that has nothing to do with hardness.**
-// `Minecraft.runTick` gates both mouse buttons on
-// the click-debounce test: at least a quarter of a second, measured in ticks,
-// since the last click, and the timer is
-// constructed with 20.0f -- so a quarter of a second, the same for breaking and
-// for placing. Block hardness governs something else entirely: the *progress*
-// of a break, accumulated per tick by the controller through
-// the block's player-relative hardness. That is Survival's, and it is not
-// what paces the repeat.
-//
-// Both paths go through `WorldStreamer::setBlock`, which is what makes the
-// change redraw as well as save -- see the note on that method. Writing through
-// `worldTick()` directly would be invisible until something else touched the
-// section.
-// **What the world can see of the entities in it**, which in a1.1.2 is one
-// question asked by one block: a field of another original class wants to know whether anything is
-// standing in the quarter-block box above a pressure plate.
-//
-// The two pools live here rather than in core -- the body is a local and the
-// dropped items are a `unique_ptr` beside it -- so this is where the answer
-// has to come from. `TickWorld` takes it as a function pointer and a context,
-// the same shape it reaches chunks through.
-struct EntityScene {
-    const mc::entity::PlayerBody* body = nullptr;
-    const mc::entity::ItemEntitySystem* items = nullptr;
-
-    // **The animals**, which are the first thing in this build that is a mob
-    // and not the player -- so a stone pressure plate finally has something
-    // other than the player to tell apart from a dropped stack.
-    const mc::entity::MobSystem* mobs = nullptr;
-
-    // The same pool again, writable, and the world the drop lands in. Two
-    // fields rather than casting the const away, because the two seams really
-    // do ask different things: the plate wants to *read* what is standing on
-    // it and a broken torch wants to *add* to the pool.
-    mc::entity::ItemEntitySystem* mutableItems = nullptr;
-    const mc::tick::TickWorld* world = nullptr;
-    mc::entity::FallingBlockSystem* falling = nullptr;
-    mc::entity::PrimedTntSystem* primedTnt = nullptr;
-
-    // **A host's guests**, where each last said they stand: players in this
-    // world, refreshed every frame before any tick. See `net::WorldServer::
-    // arrowTargets`. Null and zero in every world but a hosted one.
-    const mc::entity::RemoteTarget* guests = nullptr;
-    int guestCount = 0;
-
-    // **A guest's world primes no TNT and drops no sand of its own.** Its blocks
-    // are the host's, so a block it breaks or burns is the host's to light or let
-    // fall, and the host's entity arrives over the link. Left on, a guest mining
-    // a TNT block saw two fuses, and the one that was only its own went off on
-    // this screen alone. Set once the host has said it shares them.
-    bool serverOwnsBlocks = false;
-};
-
-bool anyEntityIn(void* ctx, const mc::AABB& box, mc::tick::EntityFilter filter)
-{
-    const EntityScene* scene = static_cast<const EntityScene*>(ctx);
-
-    // **The player answers to all three.** `EntityPlayer` extends
-    // `EntityLiving`, which is what a field of another original class ("mobs") selects on, so a stone
-    // plate is pressed by a player as well as by a mob -- and a field of another original class
-    // ("players") is the narrowest of the three and still includes them. There
-    // is nothing in this build that is a mob and not the player, so the
-    // filters differ only in what they *exclude*, below.
-    if (scene->body != nullptr && scene->body->box.intersects(box)) {
-        return true;
-    }
-    // **A host's guests answer all three, as the host does**: they are players
-    // in this world, and a plate one of them stands on is pressed here and the
-    // wire carries the change to everybody.
-    for (int g = 0; g < scene->guestCount; ++g) {
-        if (scene->guests[g].box.intersects(box)) {
-            return true;
-        }
-    }
-
-    // **An animal answers two of the three.** a field of another original class selects `EntityLiving`,
-    // which a cow is, and a field of another original class selects `EntityPlayer`, which it is not -- so
-    // a cow presses a stone plate and not a wooden one's player-only cousin.
-    if (filter != mc::tick::EntityFilter::Players && scene->mobs != nullptr) {
-        for (int i = 0; i < scene->mobs->count(); ++i) {
-            const mc::entity::Mob& mob = (*scene->mobs)[i];
-            if (mob.alive && mob.body.box.intersects(box)) {
-                return true;
-            }
-        }
-    }
-
-    // **A dropped item is neither a mob nor a player**, which is the whole
-    // observable difference between the two plates: a stack of dirt thrown on
-    // to a wooden plate presses it and the same stack on a stone plate does
-    // nothing.
-    if (filter != mc::tick::EntityFilter::Everything || scene->items == nullptr) {
-        return false;
-    }
-    for (int i = 0; i < scene->items->count(); ++i) {
-        if ((*scene->items)[i].box.intersects(box)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// `World`'s method -- spawnEntityInWorld, for the one entity a block behaviour
-// spawns. The other half of the same seam: `TickWorld` knows how many of what
-// to drop and where, and nothing in core owns the pool it goes into.
-//
-// **A full pool loses the drop and says nothing**, which is
-// `ItemEntitySystem::spawn`'s own rule and is why nothing here checks. A
-// refusal is counted there and shown on the debug page.
-void spawnDroppedItem(void* ctx, double x, double y, double z, mc::u16 item, int count)
-{
-    EntityScene* scene = static_cast<EntityScene*>(ctx);
-    if (scene->mutableItems == nullptr || scene->world == nullptr) {
-        return;
-    }
-    scene->mutableItems->spawn(*scene->world, x, y, z, mc::item::ItemId(item), count, 0,
-                               mc::entity::kBlockDropPickupDelay);
-}
-
-// **A stack thrown with its own velocity** -- a broken chest's spill. The same
-// pool and the same world as the block drop above; see
-// `TickWorld::openContainer`: a chest, a workbench or a furnace took a right
-// click. **Held, not opened here**, because the click lands inside the edit
-// path with the Overlay's screen state halfway through a frame; the loop opens
-// it straight after the edit returns.
-struct PendingContainer {
-    bool open = false;
-    mc::tick::TickWorld::ContainerKind kind = mc::tick::TickWorld::ContainerKind::Chest;
-    mc::i32 x = 0;
-    int y = 0;
-    mc::i32 z = 0;
-
-    // **A chest minecart instead of a cell**, when it is not zero. It is a
-    // second field rather than a fourth `ContainerKind` because that enum is
-    // the world's seam and a cart is not a block; see
-    // `item::EntityInteraction::opensMinecartChest`.
-    mc::u32 cart = 0;
-};
-
-void requestContainer(void* ctx, mc::tick::TickWorld::ContainerKind kind, mc::i32 x, int y,
-                      mc::i32 z)
-{
-    PendingContainer& pending = *static_cast<PendingContainer*>(ctx);
-    pending.open = true;
-    pending.kind = kind;
-    pending.x = x;
-    pending.y = y;
-    pending.z = z;
-    pending.cart = 0;
-}
-
-// `TickWorld::spawnItemStack`.
-void spawnItemStack(void* ctx, double x, double y, double z, mc::u16 item, int count,
-                    mc::i16 damage, double motionX, double motionY, double motionZ)
-{
-    EntityScene* scene = static_cast<EntityScene*>(ctx);
-    if (scene->mutableItems == nullptr || scene->world == nullptr) {
-        return;
-    }
-    scene->mutableItems->spawnMoving(*scene->world, x, y, z, mc::item::ItemId(item), count,
-                                     damage, motionX, motionY, motionZ);
-}
-
-// a method of another original class reaching the streamer: a furnace's or a chest's contents changed,
-// so the column is written at the next save. No remesh -- nothing drawn moved.
-void markTileEntityColumn(void* ctx, mc::i32 x, mc::i32 z)
-{
-    static_cast<render::WorldStreamer*>(ctx)->markColumnModified(x, z);
-}
-
-// `World`'s method -- what a block behaviour asks the mixer
-// for. The engine outlives the world, so the context is the engine itself
-// rather than the scene.
-void playTickSound(void* ctx, const char* key, double x, double y, double z, float volume,
-                   float pitch)
-{
-    static_cast<mc::audio::SoundEngine*>(ctx)->playSoundAt(key, x, y, z, volume, pitch);
-}
-
-// `World`'s method -- World.playRecord, the jukebox's one seam.
-// A null track is the stop, which is `BlockJukeBox.ejectRecord`'s own call; the
-// engine takes both. The cell's centre is where the source stands, as
-// `RenderGlobal.playRecord` passes `i, j, k` straight through.
-//
-// **And `GuiIngame.setRecordPlayingMessage`**, which `RenderGlobal.playRecord`
-// calls for a named track: "Now playing: C418 - 13" over the hotbar for 60
-// ticks. See core/gui/record_message.hpp.
-struct RecordSink {
-    mc::audio::SoundEngine* sound = nullptr;
-    mc::gui::RecordMessage* message = nullptr;
-};
-void playRecordSound(void* ctx, const char* track, mc::i32 x, int y, mc::i32 z)
-{
-    RecordSink& sink = *static_cast<RecordSink*>(ctx);
-    sink.message->start(track);
-    sink.sound->playRecord(track, double(x), double(y), double(z));
-}
-
-// `BlockSand`'s method's `new ff(...)`, refused when the pool is full -- and a
-// refusal is not a lost block: `tick::fallingTick` falls through to the instant
-// path, which puts the block where the entity would have put it. See
-// core/entity/falling_block.hpp.
-bool spawnFallingBlock(void* ctx, mc::i32 x, int y, mc::i32 z, mc::u16 block)
-{
-    EntityScene* scene = static_cast<EntityScene*>(ctx);
-    if (scene->falling == nullptr || scene->world == nullptr || scene->serverOwnsBlocks) {
-        return false;
-    }
-    return scene->falling->spawn(*scene->world, x, y, z, mc::block::BlockId(block));
-}
-
-// `q`'s `new jd(...)`, and the cell it names is already air. A full pool loses
-// the blast; the `random.fuse` that goes with a broken block is played by
-// `core/tick/drop.cpp` either way, which is the one place this differs from
-// the original and is argued there.
-bool spawnPrimedTnt(void* ctx, mc::i32 x, int y, mc::i32 z, int fuse)
-{
-    EntityScene* scene = static_cast<EntityScene*>(ctx);
-    if (scene->primedTnt == nullptr || scene->world == nullptr || scene->serverOwnsBlocks) {
-        return false;
-    }
-    return scene->primedTnt->spawn(*scene->world, x, y, z, fuse);
-}
-
-// `World`'s method and `World`'s method -- World.setBlockTileEntity and
-// World.removeBlockTileEntity. **Two stores now**, so the context is both of
-// them rather than one; a position is in at most one of the two and neither
-// store minds being asked about a block it has never heard of.
-//
-// The other three sinks are the column's: a column arriving fills the stores
-// out of its decoded `TileEntities`, a column being saved takes their state
-// back, and a column leaving empties them of it. Chests and furnaces have no
-// store and need none -- nothing in this build opens one -- and they are
-// carried in the column itself, reconciled against the blocks at the save.
-// See core/world/tile_entity.hpp.
-struct TileEntities {
-    mc::world::SignStore* signs = nullptr;
-    mc::entity::MobSpawnerStore* spawners = nullptr;
-
-    // Only the spawner has anything to build here: `BlockContainer`'s field hands the world a
-    // fresh `TileEntityMobSpawner`, and a sign's tile entity is built by the placement itself
-    // because it has to refuse the click when the heap is full (see
-    // core/item/use.cpp).
-    static void added(void* ctx, mc::i32 x, int y, mc::i32 z)
-    {
-        TileEntities& self = *static_cast<TileEntities*>(ctx);
-        if (self.spawners != nullptr) {
-            self.spawners->put(x, y, z);
-        }
-    }
-
-    static void removed(void* ctx, mc::i32 x, int y, mc::i32 z)
-    {
-        TileEntities& self = *static_cast<TileEntities*>(ctx);
-        if (self.signs != nullptr) {
-            self.signs->erase(x, y, z);
-        }
-        if (self.spawners != nullptr) {
-            self.spawners->erase(x, y, z);
-        }
-    }
-
-    static void adopted(void* ctx, const mc::world::ChunkColumn& column)
-    {
-        TileEntities& self = *static_cast<TileEntities*>(ctx);
-        if (self.spawners != nullptr) {
-            mc::entity::readMobSpawners(column.tileEntities, *self.spawners);
-        }
-        if (self.signs != nullptr) {
-            mc::world::readSigns(column, *self.signs);
-        }
-    }
-
-    static void saving(void* ctx, mc::world::ChunkColumn& column)
-    {
-        TileEntities& self = *static_cast<TileEntities*>(ctx);
-        // **The blocks first**, which is a field of another original class's heal and `BlockContainer`'s field's removal in
-        // one pass: a chest placed this session gains an empty entry, and one
-        // broken by a creeper loses its. Then the two stores write over what
-        // they own, so a spawner the store never took keeps the mob the file
-        // gave it rather than being reset to `TileEntityMobSpawner`'s default.
-        mc::world::reconcileTileEntities(column);
-        if (self.signs != nullptr) {
-            mc::world::writeSigns(*self.signs, column);
-        }
-        if (self.spawners != nullptr) {
-            mc::entity::writeMobSpawners(*self.spawners, column);
-        }
-    }
-
-    static void dropped(void* ctx, mc::i32 chunkX, mc::i32 chunkZ)
-    {
-        TileEntities& self = *static_cast<TileEntities*>(ctx);
-        if (self.signs != nullptr) {
-            self.signs->eraseColumn(chunkX, chunkZ);
-        }
-        if (self.spawners != nullptr) {
-            self.spawners->eraseColumn(chunkX, chunkZ);
-        }
-    }
-};
-
-// **Where the player is told a spawn was refused**: the chat lines on the top
-// screen, in Legacy Console Edition's words. `widths` is the pack font's
-// advance table, which the wrap measures with -- null when there is no font,
-// and then there is nothing to draw the line with either.
-struct ChatSink {
-    mc::gui::ChatLog* log = nullptr;
-    const mc::u8* widths = nullptr;
-
-    void limitReached(mc::item::LimitedEntity which) const
-    {
-        const char* message = mc::item::limitMessage(which);
-        if (log != nullptr && message != nullptr) {
-            log->post(widths, message);
-        }
-    }
-};
-
-// `ItemStack.hitEntity` and `hitBlock` as the hand feels them: the held stack
-// wears by `amount`, and one that wears through is taken out of the hand --
-// `destroyCurrentEquippedItem`. Survival only; see core/item/tool_rules.hpp.
-void wearHeld(ctr::Overlay& overlay, int amount)
-{
-    if (amount <= 0) {
-        return;
-    }
-    mc::item::Inventory& inventory = overlay.editInventory();
-    mc::item::ItemStack& stack = inventory.main[inventory.selected];
-    if (stack.empty()) {
-        return;
-    }
-    if (mc::entity::wearStack(stack, amount)) {
-        stack.id = mc::item::kEmptyItemId;
-        stack.count = 0;
-        stack.damage = 0;
-    }
-    overlay.inventoryEdited();
-}
-
-// `stackSize -= count`, and a stack that reaches nothing is taken out of the
-// hand -- what every Survival use method does to the stack it was called with.
-void spendHeld(ctr::Overlay& overlay, int count)
-{
-    if (count <= 0) {
-        return;
-    }
-    mc::item::Inventory& inventory = overlay.editInventory();
-    mc::item::ItemStack& stack = inventory.main[inventory.selected];
-    if (stack.empty()) {
-        return;
-    }
-    const int left = int(stack.count) - count;
-    if (left <= 0) {
-        stack.id = mc::item::kEmptyItemId;
-        stack.count = 0;
-        stack.damage = 0;
-    } else {
-        stack.count = mc::i8(left);
-    }
-    overlay.inventoryEdited();
-}
-
-// **The boats and carts this console's player just put down, handed to the host.**
-// On a guest whose host is of this family a vehicle is the host's, like every other
-// entity: the local placement still decides whether the click took and what it
-// cost, and then the boat or cart is taken back off this console's water or rail
-// and the host's own -- placed from the same click -- arrives in its place a moment
-// later. A cart's click already reached the host as an ordinary Place; a boat's did
-// not, so each boat is answered with the cell its ray put it on.
-void handOverPlacedVehicles(const mc::item::EntityPools& pools, ctr::NetPlay& net,
-                            mc::item::ItemId held)
-{
-    if (mc::entity::BoatSystem* boats = pools.boats) {
-        for (int i = boats->count() - 1; i >= 0; --i) {
-            const mc::entity::Boat& b = (*boats)[i];
-            if (b.entityId != 0 || b.remote) {
-                continue;
-            }
-            // a method of another original class put it at `(cell + 0.5, cell + 1.5, cell + 0.5)` and the
-            // constructor lifted it by its own `yOffset`. Less 1.0 rather than 1.5,
-            // which lands mid-cell: a sum an ulp short of the cell's floor cannot
-            // floor to the cell beneath.
-            net.placeBoat(int(held), mc::MathHelper::floorDouble(b.x),
-                          int(mc::MathHelper::floorDouble(b.y - mc::entity::kBoatYOffset - 1.0)),
-                          mc::MathHelper::floorDouble(b.z));
-            boats->removeLocal(i);
-        }
-    }
-    if (mc::entity::MinecartSystem* carts = pools.minecarts) {
-        for (int i = carts->count() - 1; i >= 0; --i) {
-            const mc::entity::Minecart& c = (*carts)[i];
-            if (c.entityId == 0 && !c.remote) {
-                carts->removeLocal(i);
-            }
-        }
-    }
-}
-
-// Where a right click places when Bedrock-Style Bridging is on and the
-// crosshair is on nothing: `entity::bridgeTarget` from the eye, toward the cell
-// level with the feet. `aim` itself otherwise -- including whenever it hit
-// something, or an entity took the click, or the hand holds no block.
-mc::entity::RayHit bridgeAimFor(const mc::tick::TickWorld& world, const mc::entity::RayHit& aim,
-                                bool onEntity, mc::item::ItemId held, const ctr::Camera& camera,
-                                const mc::entity::PlayerBody& body)
-{
-    if (aim.hit || onEntity || held <= 0 || held >= 256 || !world.bedrockBridging()) {
-        return aim;
-    }
-    float dx = 0.0f;
-    float dy = 0.0f;
-    float dz = 0.0f;
-    camera.look(&dx, &dy, &dz);
-    return mc::entity::bridgeTarget(world, camera.x, camera.y, camera.z, double(dx), double(dy),
-                                    double(dz), body.x, body.y, body.z);
-}
-
-void editBlocks(render::WorldStreamer& world, render::ChunkRenderer& chunks,
-                const ctr::Camera& camera, const mc::entity::PlayerBody& body,
-                ctr::Overlay& overlay, u32 down, u32 heldButtons, i64 nowTick,
-                i64* lastEditTick, const mc::item::Effects& effects,
-                mc::render::HeldItemState* hand, const ChatSink& chat,
-                mc::item::BlockBreaker* breaker, mc::entity::PlayerVitals* vitals,
-                ctr::NetPlay* net, ctr::HostPlay* host, PendingContainer* pendingContainer)
-{
-    // An empty hotbar slot still breaks; it just has nothing to place. Checked
-    // at the placement branch rather than here.
-    // a1.1.2's own cadence: Timer.ticksPerSecond / 4, with ticksPerSecond 20.
-    constexpr i64 kRepeatTicks = 5;
-
-    const bool pressed = (down & (KEY_L | KEY_R)) != 0;
-    const bool repeating = (heldButtons & (KEY_L | KEY_R)) != 0
-                           && nowTick - *lastEditTick >= kRepeatTicks;
-    if (!pressed && !repeating) {
-        return;
-    }
-    *lastEditTick = nowTick;
-
-    // A fresh press wins over a repeat, so tapping R while holding L breaks
-    // rather than placing.
-    const u32 acting = pressed ? down : heldButtons;
-    mc::tick::TickWorld* tickWorld = world.worldTick();
-    if (tickWorld == nullptr) {
-        return;
-    }
-
-    float dx = 0.0f;
-    float dy = 0.0f;
-    float dz = 0.0f;
-    camera.look(&dx, &dy, &dz);
-
-    // The camera's y is the eye already -- it is the original's posY -- so this
-    // is the ray the game casts, not one from the player's feet.
-    const mc::entity::RayHit hit = mc::entity::rayTrace(
-        *tickWorld, camera.x, camera.y, camera.z, double(dx), double(dy), double(dz));
-    // `getMouseOver`'s second half: an entity nearer than that block, and
-    // within three, is what the crosshair is on instead. See core/item/use.hpp.
-    const mc::item::EntityTarget target = mc::item::pickEntity(
-        effects.entities, camera.x, camera.y, camera.z, double(dx), double(dy), double(dz), hit);
-
-    const mc::item::ItemId heldItem = overlay.inventory().selectedItem();
-
-    if ((acting & KEY_R) != 0) {
-        // **The arm swings whether or not the block gives**, which is
-        // `Minecraft.clickMouse`'s own order: button 0 calls `swingItem`
-        // before it looks at what is under the crosshair -- and before it
-        // knows whether there is anything under it at all.
-        hand->swing();
-        if (net != nullptr) {
-            net->swing();
-        } else if (host != nullptr) {
-            host->swing();
-        }
-        // **An entity in the way is hit instead of the block behind it**, the
-        // same precedence the right-click branch below already gives one. This
-        // is the only way to break a boat, a cart or a painting, which is why
-        // none of the three left anything on the ground before it existed. See
-        // core/item/use.hpp.
-        if (target.found()) {
-            // **On a session next door the hit is sent, not applied.** The
-            // animal belongs to the other console: running the damage here as
-            // well would be a second world arguing with the first, and the
-            // host's next position update would overwrite everything except
-            // the health it had already taken off. See `packet::UseEntity`.
-            if (net != nullptr && net->extensionsAllowed()
-                && target.kind == mc::item::EntityTarget::Kind::Mob
-                && effects.entities.mobs != nullptr) {
-                const i32 targetId = effects.entities.mobs->at(target.index).entityId;
-                if (targetId != 0) {
-                    net->attackEntity(targetId, int(heldItem));
-                    // The tool still wears here: this console owns its own pack
-                    // in a1.1.2's multiplayer and pushes it back every second.
-                    if (overlay.gamemode() == mc::settings::Gamemode::Survival) {
-                        wearHeld(overlay, mc::item::wearOnHit(heldItem));
-                    }
-                    return;
-                }
-            }
-            // **A painting the host hung is the host's to take down**, so the
-            // blow goes to it with the painting's id and the item drops there.
-            // A guest's own, still unconfirmed, is this console's and goes the
-            // way it always did. See `Painting::remote`.
-            if (net != nullptr && net->extensionsAllowed()
-                && target.kind == mc::item::EntityTarget::Kind::Painting
-                && effects.entities.paintings != nullptr) {
-                const mc::i32 paintingId = effects.entities.paintings->at(target.index).entityId;
-                if (paintingId != 0) {
-                    net->attackEntity(paintingId, int(heldItem));
-                    return;
-                }
-            }
-            // **A boat or a cart the server announced is the server's to break**,
-            // as an animal is: the blow goes to it and the planks drop there.
-            // Against a server that is not this port no blow can be sent, and a
-            // copy broken here alone would leave its drops on this screen only,
-            // so nothing is hit.
-            if (net != nullptr
-                && (target.kind == mc::item::EntityTarget::Kind::Boat
-                    || target.kind == mc::item::EntityTarget::Kind::Minecart)) {
-                const mc::i32 vehicleId =
-                    target.kind == mc::item::EntityTarget::Kind::Boat
-                        ? (*effects.entities.boats)[target.index].entityId
-                        : (*effects.entities.minecarts)[target.index].entityId;
-                if (vehicleId != 0) {
-                    if (net->extensionsAllowed()) {
-                        net->attackEntity(vehicleId, int(heldItem));
-                    }
-                    return;
-                }
-            }
-            // **Another player, which no console resolves for itself.** The
-            // blow is sent to whoever is running them and their own vitals
-            // decide what it costs -- there is no health on this wire. A host
-            // sends it through its server; a guest sends it up the stream it
-            // is already on. See `packet::UseEntity` and `net::IncomingHit`.
-            if (target.kind == mc::item::EntityTarget::Kind::Player
-                && effects.entities.players != nullptr) {
-                const i32 targetId = effects.entities.players->player(target.index).id;
-                bool sent = false;
-                if (net != nullptr && net->extensionsAllowed()) {
-                    net->attackEntity(targetId, int(heldItem));
-                    sent = true;
-                } else if (host != nullptr) {
-                    sent = host->attackPlayer(targetId, int(heldItem));
-                }
-                if (sent && overlay.gamemode() == mc::settings::Gamemode::Survival) {
-                    wearHeld(overlay, mc::item::wearOnHit(heldItem));
-                }
-                return;
-            }
-            // The attacker's position, which only a living target reads: a
-            // struck animal is knocked away from whoever hit it.
-            mc::item::Attacker attacker;
-            attacker.present = true;
-            attacker.x = camera.x;
-            attacker.z = camera.z;
-            // **A Creative punch does not start a fight.** The same player the
-            // target search refuses (see below, and `MobPlayer::targetable`)
-            // must not be handed a target through the back door of having hit
-            // something.
-            attacker.provokes = overlay.gamemode() != mc::settings::Gamemode::Creative;
-            mc::item::attackEntity(*tickWorld, target, heldItem, effects, attacker);
-            // a method of another original class: **the stack wears on anything living it hits**,
-            // whether or not the hit got past the target's window -- the call
-            // follows `attackEntityFrom` without looking at its answer. A boat,
-            // a cart and a painting are not `EntityLiving` and cost it nothing.
-            if (overlay.gamemode() == mc::settings::Gamemode::Survival
-                && target.kind == mc::item::EntityTarget::Kind::Mob) {
-                wearHeld(overlay, mc::item::wearOnHit(heldItem));
-            }
-            return;
-        }
-        if (!hit.hit) {
-            return;
-        }
-        // **Instant, and it always was.** Creative's "instant break" is not a
-        // thing this had to add: block hardness governs the *progress* of a
-        // break, accumulated per tick through
-        // the block's player-relative hardness, and that mechanism is
-        // Survival's and does not exist yet. So one press is one broken block
-        // in every mode -- which is Creative's rule, and is a thing Survival
-        // will have to take away rather than a thing Creative added.
-        // The tile entity goes with the block inside the write, through
-        // `TickWorld::removeTileEntity` -- see core/tick/behaviour.cpp.
-        //
-        // **Except in Survival**, where it is taken away: a press is
-        // `Minecraft.clickMouse`'s block branch -- `World`'s field puts out fire on the
-        // struck face, then a method of another original class clicks the block, which opens a door,
-        // flips a lever, lights redstone ore, and breaks only what one tick of
-        // progress already finishes. The held button's per-tick progress is in
-        // the tick loop. See core/item/block_breaking.hpp.
-        if (overlay.gamemode() == mc::settings::Gamemode::Survival && breaker != nullptr) {
-            mc::render::WorldStreamer::RenderBracket draws(world, chunks);
-            mc::item::extinguishFireOnFace(*tickWorld, hit.x, hit.y, hit.z, int(hit.face));
-            mc::item::BreakContext ctx{*tickWorld, overlay.editInventory(), effects};
-            ctx.eyeInWater = mc::entity::playerEyeInWater(*tickWorld, body);
-            ctx.onGround = body.onGround;
-            const auto clicked = tickWorld->blockAt(hit.x, hit.y, hit.z);
-            if (breaker->click(ctx, hit.x, hit.y, hit.z, int(hit.face))) {
-                overlay.inventoryEdited();
-            }
-            if (net != nullptr) {
-                net->digStart(hit.x, hit.y, hit.z, int(hit.face),
-                              tickWorld->blockAt(hit.x, hit.y, hit.z) != clicked,
-                              int(heldItem));
-            }
-            return;
-        }
-        world.breakBlock(chunks, hit.x, hit.y, hit.z, effects);
-        return;
-    }
-    if ((acting & KEY_L) == 0) {
-        return;
-    }
-
-    // **An entity in the way is asked instead of the block**, which is
-    // `Minecraft.clickMouse`'s own order: `objectMouseOver` is the entity, so
-    // `interact` runs and the block behind it is never clicked -- even when
-    // `interact` refuses. A boat or a plain cart takes the player aboard, a
-    // chest cart opens its slots and a furnace cart takes coal, and any of
-    // those ends the click.
-    //
-    // **The server's boat or cart is climbed into by asking.** Whoever sits in a
-    // vehicle steers it, so the host has to agree first -- somebody may already
-    // be in it -- and its answer puts this player aboard. Against a server that
-    // is not this port the click is simply taken: riding a copy the server keeps
-    // moving would be a seat that jumps every packet.
-    if (net != nullptr && target.found()
-        && (target.kind == mc::item::EntityTarget::Kind::Boat
-            || target.kind == mc::item::EntityTarget::Kind::Minecart)) {
-        const bool boat = target.kind == mc::item::EntityTarget::Kind::Boat;
-        const mc::i32 vehicleId = boat ? (*effects.entities.boats)[target.index].entityId
-                                       : (*effects.entities.minecarts)[target.index].entityId;
-        if (vehicleId != 0) {
-            const mc::entity::MinecartType type =
-                boat ? mc::entity::MinecartType::Rideable
-                     : (*effects.entities.minecarts)[target.index].type;
-            if (type == mc::entity::MinecartType::Furnace) {
-                // **The host's furnace cart takes this player's coal** and is
-                // pointed away from them there; the coal is this console's to
-                // spend, as `EntityMinecart`'s method spends it from the clicker's hand.
-                net->ride(vehicleId, int(heldItem));
-                if (net->vehiclesShared()
-                    && overlay.gamemode() == mc::settings::Gamemode::Survival
-                    && heldItem == mc::item::ItemId(mcver::Item::Coal)) {
-                    spendHeld(overlay, 1);
-                }
-            } else if (type == mc::entity::MinecartType::Chest) {
-                // **Its 27 slots are the host's**, asked for and mirrored as a
-                // chest's are. See `net::kCartTileY`.
-                if (pendingContainer != nullptr) {
-                    pendingContainer->open = true;
-                    pendingContainer->cart = (*effects.entities.minecarts)[target.index].id;
-                }
-            } else if (effects.entities.boats->riddenIndex() < 0
-                       && effects.entities.minecarts->riddenIndex() < 0
-                       && effects.entities.mobs->riddenIndex() < 0) {
-                net->ride(vehicleId, int(heldItem));
-            }
-            return;
-        }
-    }
-    if (target.found()) {
-        const mc::item::EntityInteraction answer = mc::item::interactWithEntity(
-            *tickWorld, target, effects.entities, heldItem, body.x, body.z);
-        if (answer.taken) {
-            // **A chest cart's screen cannot come through the container sink**,
-            // which names a cell; the cart hands back its own id instead. Held
-            // rather than opened here, for the reason `PendingContainer` gives:
-            // this runs inside the edit path with the Overlay's screen state
-            // halfway through a frame.
-            if (answer.opensMinecartChest != 0 && pendingContainer != nullptr) {
-                pendingContainer->open = true;
-                pendingContainer->cart = answer.opensMinecartChest;
-            }
-            // **A furnace cart swallowed the coal**, and Survival pays for it
-            // the same way a placement does.
-            if (answer.spentFuel && overlay.gamemode() == mc::settings::Gamemode::Survival) {
-                spendHeld(overlay, 1);
-            }
-            // **A bucket becomes a milk bucket and a saddle becomes nothing**,
-            // which is the same "what did the stack turn into" the item path
-            // below already handles -- see `ItemUse::becomes`.
-            // **Creative's bucket stays what it is**, the same rule as the
-            // pour and fill below.
-            if (answer.becomes != heldItem
-                && (overlay.gamemode() == mc::settings::Gamemode::Survival
-                    || mc::item::def(heldItem).bucket == mc::item::ItemDef::kNotABucket)) {
-                hand->reequip();
-                // **A saddle put on a pig is spent in Survival** -- a field of another original class
-                // decrements the stack -- which is the one "becomes nothing"
-                // `replaceHeldItem` deliberately ignores for Creative.
-                if (answer.becomes == 0
-                    && overlay.gamemode() == mc::settings::Gamemode::Survival) {
-                    spendHeld(overlay, 1);
-                } else {
-                    overlay.replaceHeldItem(answer.becomes);
-                }
-            }
-            return;
-        }
-    }
-
-    // **Everything the right hand does, and it is not only placing.**
-    // `PlayerController.onPlayerRightClick` asks the block first -- which is
-    // what opens a door, flicks a lever and presses a button -- and only then
-    // hands the click to the item. All of it is `item::rightClick`, in core and
-    // under test; what is left here is the button and the renderer.
-    //
-    // **Creative spends nothing; Survival spends what the item's own class
-    // does.** `itemTook` is what tells a placement from a door opening -- only
-    // the first costs the stack -- and the cost itself is the item table's
-    // answer. See item::spendOnUse.
-    // **Marked before either entry point runs**, so a click the heap turned
-    // down can be told apart from one that simply had nowhere to go. See
-    // item::RefusalMark.
-    const mc::item::RefusalMark refusals = mc::item::markRefusals(effects.entities);
-    const bool survival = overlay.gamemode() == mc::settings::Gamemode::Survival;
-
-    // **The Extra Setting `bedrockBridging`**: with the crosshair on nothing and
-    // a block in the hand, the click goes on the air beside the block underfoot
-    // that the look points at. Only for a block -- a bucket, a door or a sign
-    // wants a real surface -- and only for placing: the target names a real
-    // neighbour block, which digging must never reach. See
-    // `entity::bridgeTarget`.
-    const mc::entity::RayHit placeAim = bridgeAimFor(*tickWorld, hit, target.found(), heldItem,
-                                                     camera, body);
-
-    // `PlayerControllerMP`'s block click: every right click on a block goes to the server
-    // before the client tries it, whether or not the client makes anything of
-    // it. The server's placing is the one that counts; see
-    // core/net/pending_edits.hpp.
-    if (net != nullptr && placeAim.hit && !target.found()) {
-        net->place(int(heldItem), placeAim.x, placeAim.y, placeAim.z, int(placeAim.face));
-    }
-
-    bool itemTook = false;
-    if (placeAim.hit && !target.found()
-        && world.rightClick(chunks, heldItem, placeAim, body.box, camera.yaw * 180.0f / kPi,
-                            effects, &itemTook)) {
-        // **Only when the click was taken**, which is the other half of
-        // `clickMouse`'s split: the hand swing after the right-click handler
-        // reports success.
-        // Waving at a wall that refuses the block does not swing.
-        //
-        // **And the others are told**, as for a left click: a method of another original class is the
-        // multiplayer player's `swingItem`, and it sends an Arm Animation on
-        // every swing, whichever button caused it.
-        hand->swing();
-        if (net != nullptr) {
-            net->swing();
-        } else if (host != nullptr) {
-            host->swing();
-        }
-        if (survival && itemTook) {
-            wearHeld(overlay, mc::item::wearOnUse(heldItem));
-            spendHeld(overlay, mc::item::spendOnUse(heldItem));
-        }
-        // A cart on a rail is placed through this path. See
-        // `handOverPlacedVehicles`.
-        if (net != nullptr && net->vehiclesShared()) {
-            handOverPlacedVehicles(effects.entities, *net, heldItem);
-        }
-        // **The keyboard, which is the other half of "signs don't work".**
-        // `ItemSign.onItemUse` ends with `displayGUIEditSign`, and a sign
-        // placed with no way to type into it can never say anything. The store
-        // hands the index back once and clears it, so this fires on the
-        // placement and not on every click afterwards.
-        //
-        // **Outside the frame**, which the applet requires -- input is handled
-        // at the top of the loop, well before C3D_FrameBegin.
-        if (effects.entities.signs != nullptr) {
-            const int placedSign = effects.entities.signs->takeJustPlaced();
-            if (placedSign >= 0) {
-                overlay.editSignViaKeyboard(effects.entities.signs, placedSign);
-                // `nv` closing calls a method of another original class, which is a method of another original class --
-                // setChunkModified. Text is not a block, so nothing else marks
-                // the column, and without this the first line typed onto a
-                // sign would never reach the card.
-                const mc::world::SignText& sign = (*effects.entities.signs)[placedSign];
-                world.markColumnModified(sign.x, sign.z);
-            }
-        }
-        return;
-    }
-
-    // **The second entry point, and it runs whether or not the crosshair found
-    // anything.** `Minecraft.clickMouse` tries the block first and then hands
-    // the same press to `Item.onItemRightClick`, which casts its own ray -- so
-    // a bucket aimed at water works even though the crosshair's ray is not
-    // allowed to see water at all, and that is the whole reason this is here
-    // rather than folded into the call above. See core/item/use.hpp.
-    if (survival) {
-        // **Armour in the hand goes on**, the way every later version has it:
-        // the piece swaps with whatever is already worn, so the old one lands in
-        // the slot the new one came from. a1.1.2 has no such click -- armour is
-        // only ever worn from the inventory screen -- so this one is ours.
-        // Creative's hand is a catalogue, not a stock, and has nothing to swap
-        // with.
-        const int armourSlot = mc::item::Inventory::armourSlotFor(heldItem);
-        if (armourSlot >= 0) {
-            mc::item::Inventory& worn = overlay.editInventory();
-            worn.swap(worn.selected, armourSlot);
-            hand->reequip();
-            overlay.inventoryEdited();
-            return;
-        }
-        // a method of another original class -- **ItemFood**: one off the stack and the
-        // health back, on every right-click and whatever the health already is.
-        const int heals = mc::item::foodHeals(heldItem);
-        if (heals > 0) {
-            spendHeld(overlay, 1);
-            if (vitals != nullptr) {
-                vitals->heal(heals);
-            }
-            return;
-        }
-        // a method of another original class -- **the bow takes an arrow from anywhere in the
-        // inventory first, and does nothing at all without one.** The arrow is
-        // gone whether or not the shot's entity found room, because the jar
-        // ignores `spawnEntityInWorld`'s answer.
-        if (mc::item::def(heldItem).spawns == mc::item::SpawnsEntity::Arrow) {
-            if (!overlay.editInventory().consumeOne(mc::item::ItemId(mcver::Item::Arrow))) {
-                return;
-            }
-            overlay.inventoryEdited();
-        }
-    }
-    // **A guest's bow is the host's to fire**, when the host is this port:
-    // a1.1.2 keeps the shot on the shooter's own screen, and between two
-    // consoles that meant nobody else ever saw an arrow. The host fires it as
-    // this player's and says where it is every tick; this end only hears the
-    // twang. Against a Java server `useItem` answers false and the arrow is
-    // fired here, as the jar does. See `net::makeUseItem`.
-    if (net != nullptr && mc::item::def(heldItem).spawns == mc::item::SpawnsEntity::Arrow
-        && net->useItem(int(heldItem), body, camera)) {
-        mc::item::playBowSound(effects, camera.x, camera.y, camera.z);
-        return;
-    }
-    // **A guest's snowball is the host's to throw**, for the same reason: the
-    // host simulates it, so it can strike a mob there and everyone sees it.
-    // This end spends its own stack (the host trusts the guest's count, as it
-    // does for a placed block) and plays the throw.
-    if (net != nullptr && mc::item::def(heldItem).spawns == mc::item::SpawnsEntity::Snowball
-        && net->useItem(int(heldItem), body, camera)) {
-        mc::item::playSnowballSound(effects, camera.x, camera.y, camera.z);
-        if (survival) {
-            spendHeld(overlay, mc::item::spendOnUse(heldItem));
-        }
-        return;
-    }
-    const mc::item::ItemUse used = world.useItem(chunks, heldItem, camera.x, camera.y,
-                                                 camera.z, double(dx), double(dy),
-                                                 double(dz), effects);
-    // The boat's own `stackSize--`, on the same success path. A bucket turns
-    // into something else below instead, and the bow spent its arrow above.
-    if (survival && used.changed && used.becomes == heldItem) {
-        spendHeld(overlay, mc::item::spendOnUse(heldItem));
-    }
-    // And a boat on water through this one.
-    if (net != nullptr && net->vehiclesShared()) {
-        handOverPlacedVehicles(effects.entities, *net, heldItem);
-    }
-    // Either entry point may have been the one refused -- a cart or a sign
-    // goes through the first, a boat or an arrow through the second -- and
-    // both have run by here whenever neither was taken.
-    chat.limitReached(mc::item::refusedSince(effects.entities, refusals));
-    // **`onItemRightClick` raises the item again and never swings the arm.**
-    // Both are in `clickMouse`'s tail: it calls `ItemRenderer.resetEquippedProgress`
-    // when the stack it got back is not the stack it handed in -- a bucket
-    // becoming a water bucket -- and there is no `swingItem` on this path at
-    // all.
-    //
-    // **Creative's bucket stays what it is.** The water still goes down and
-    // still comes up -- it is the hand that does not change, so an empty
-    // bucket keeps scooping and a full one keeps pouring, the way every later
-    // Creative mode has it. a1.1.2 has no Creative, so this is ours; Survival
-    // keeps `ItemBucket`'s swap.
-    mc::item::ItemId becomes = used.becomes;
-    if (!survival && mc::item::def(heldItem).bucket != mc::item::ItemDef::kNotABucket) {
-        becomes = heldItem;
-    }
-    if (becomes != heldItem) {
-        hand->reequip();
-    }
-    overlay.replaceHeldItem(becomes);
 }
 
 // Pitch is clamped just short of straight up and straight down, because
@@ -1693,9 +667,9 @@ void joinWorker(void* handle)
 // `net` is the session this console *joined*, and `host` the one it is
 // running. They are never both set: a world is either somebody else's or this
 // console's, and hosting changes nothing about how the world is played -- see
-// platform/ctr/host_play.hpp.
+// core/play/host_play.hpp.
 int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngine& sound,
-            ctr::NdspBackend& audio, bool isNew3DS, bool haveCstick, ctr::NetPlay* net,
+            ctr::NdspBackend& audio, bool isNew3DS, bool haveCstick, play::NetPlay* net,
             ctr::HostPlay* host, ctr::GuestPlay* guest)
 {
     ctr::Renderer::Config config;
@@ -1829,7 +803,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     }
 
     // **A multiplayer world opens with nothing in it**: the server fills it. See
-    // WorldStreamer::openRemote and platform/ctr/net_play.hpp.
+    // WorldStreamer::openRemote and core/play/net_play.hpp.
     const bool opened = net != nullptr
                             ? world.openRemote(config.meshDistance)
                             : world.open(choice.worldPath.c_str(), config.meshDistance,
@@ -1864,7 +838,12 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // one choke point every edit goes through -- the player's, the tick's,
         // a fluid's -- so a session never has to be told about a change twice
         // and never misses one. See WorldStreamer::setBlockWatcher.
-        world.setBlockWatcher(&ctr::HostPlay::blockWatcher, host);
+        // **The core's own pointer, and the cast is not decoration**: a hook takes a
+        // `void*`, and this class keeps its radio in front of the core's half.
+        world.setBlockWatcher(&play::HostPlay::blockWatcher,
+                              static_cast<play::HostPlay*>(host));
+        // ...and the world the session acts on, from before its first guest can.
+        host->bindWorld(&world);
 
         std::string sessionError;
         // The menu's name for this road: the server's display name online.
@@ -1881,7 +860,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // joining console must not simply keep its own. See
         // `net::link::WorldRules`.
         host->setWorldRules(choice.gamemode, choice.difficulty);
-        host->setSkin(renderer.ownSkinPage());
+        host->setSkin(renderer.ownSkinPage().data(), renderer.ownSkinPage().size());
     }
 
     // **The bound under the render distance**, sized from the heap that the
@@ -1903,334 +882,41 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // against, with `admit` beside them saying whether it is biting at all.
     world.setMemoryBudget(mc::ctr::heapTotalBytes() / 8 * 5);
 
-    // **The two things spawnPosition can mean, told apart.**
+    // **The game itself is the core's**, the same one the Switch and the Wii U run:
+    // the player and their inventory, every entity, what a click does, what a tick
+    // runs and what the level is handed to save. What is left in this loop is the
+    // console -- the pad, the two screens, the streamer's budget and the sound. See
+    // core/play/game.hpp.
     //
-    // With a player in level.dat it returns `Pos` verbatim, and a1.1.2's `Pos[1]`
-    // is `posY`, which sits 1.62 above the feet because `yOffset` is 1.62 and
-    // `setPosition` puts the box at `posY - yOffset`. The real world's
-    // 70.62000000476837 is that 1.62 showing. With no player it returns
-    // `spawnY`, which is a block coordinate and therefore the feet.
-    //
-    // Adding 1.62 to both -- which is what this did -- is right for a fresh
-    // world and wrong for a saved one, and because the result was written
-    // straight back out by setPlayerState it compounded: **a saved player rose
-    // 1.62 blocks every time the world was opened and closed.** The body owns
-    // the feet, and both the camera and Pos[1] are derived from it.
-    double spawnX = 0.0;
-    double spawnY = 0.0;
-    double spawnZ = 0.0;
-    world.spawnPosition(&spawnX, &spawnY, &spawnZ);
-    const double feetY = world.level().player.present
-                             ? spawnY - double(mc::entity::kEyeHeight)
-                             : spawnY;
-
-    mc::entity::PlayerBody body;
-    body.setFeet(spawnX, feetY, spawnZ);
-
-    // **The player's health**, which is Survival's and which Creative keeps too,
-    // flagged invulnerable, so a mode change mid-world carries the counters
-    // across rather than inventing new ones. Loaded from the saved player
-    // below. Time-seeded: `aQ` is a an unseeded random generator in the
-    // original.
-    mc::entity::PlayerVitals vitals(i64(ctr::nowMillis()) ^ 0x7ea1);
-
-    // **Survival's break in progress** -- `nj`'s cell, progress and delay. See
-    // core/item/block_breaking.hpp. Creative never touches it.
-    mc::item::BlockBreaker breaker;
-
-    // **The particle pool and the two things a click can set off.** Both are
-    // stack objects with the lifetime of the world, which is what lets the core
-    // side take borrowed pointers and a headless build pass neither. The seed
-    // is a clock because the original's two particle generators are both
-    // time-seeded and nothing about a spray of dirt is meant to repeat.
-    //
-    // **On the heap, and that is not a style choice.** The pool is 512
-    // particles and a 3DSX main thread has 32 KB of stack that nothing in the
-    // binary can enlarge -- `-Werror=stack-usage` caught it the moment it was a
-    // local. One allocation when a world opens is what the streamer already
-    // does; what the rule forbids is allocating on a *frame*, and this never
-    // does.
-    auto particles = std::make_unique<mc::entity::ParticleSystem>(i64(ctr::nowMillis()));
-
-    // **The an unseeded random generator `World`'s field hands each block**, made once
-    // here rather
-    // than once a tick: the jar builds a fresh time-seeded one per call and
-    // reproduces nothing with it either, so what matters is that it is not the
-    // world's -- the *offsets* come off the world's generator and the block's
-    // own draws do not. See core/tick/display.hpp.
-    mc::JavaRandom displayRand(i64(ctr::nowMillis()) ^ 0x5eed);
-
-    // **What is hanging on the walls.** Thirty-two, on the heap for the same
-    // stack reason the particles are, and time-seeded because the art a
-    // painting comes out as is drawn at random from the ones that fit -- see
-    // core/entity/painting.hpp. Declared before `effects` because the click
-    // path reaches it through there.
-    auto paintings = std::make_unique<mc::entity::PaintingSystem>(
-        i64(ctr::nowMillis()) ^ 0x9a17);
-
-    // **What is in flight.** Thirty-two arrows, time-seeded because the launch
-    // scatter is `nextGaussian` in the original and nothing about a shot is
-    // meant to repeat. See core/entity/arrow.hpp.
-    auto arrows = std::make_unique<mc::entity::ArrowSystem>(i64(ctr::nowMillis()) ^ 0xa770);
-
-    // **What is thrown.** a1.1.2's `EntitySnowball`, its own pool for the same
-    // reason the arrows have one: a throw's scatter must not move anything
-    // else's stream. See core/entity/snowball.hpp.
-    auto snowballs =
-        std::make_unique<mc::entity::SnowballSystem>(i64(ctr::nowMillis()) ^ 0x5a0b);
-
-    // **What is floating.** Eight boats, and the pool owns which one is being
-    // ridden -- see core/entity/boat.hpp.
-    auto boats = std::make_unique<mc::entity::BoatSystem>(i64(ctr::nowMillis()) ^ 0xb0a7);
-
-    // **What is on the rails.** Eight carts; only the plain one can be ridden.
-    auto minecarts =
-        std::make_unique<mc::entity::MinecartSystem>(i64(ctr::nowMillis()) ^ 0xca27);
-
-    // **What is grazing.** The four peaceful animals, on the heap for the same
-    // stack reason the rest are, and time-seeded because everything an animal
-    // does is a draw -- where it wanders, what it drops, when it makes a noise.
-    // The pool holds 32 from construction, which is a1.1.2's spawn cap of 15
-    // plus room for a bred pen; past that it grows. See core/entity/mob.hpp.
-    auto mobs = std::make_unique<mc::entity::MobSystem>(i64(ctr::nowMillis()) ^ 0x1108);
-
-    // **Where every hit on the player lands** -- `PlayerVitals::attack`, which
-    // is `EntityPlayer`'s method: difficulty, armour, the window, the knockback, the
-    // sound and, at zero, death. See core/entity/player_vitals.hpp.
-    //
-    // The pools that deal damage reach it through a function pointer, because
-    // core/entity/ must not know what a player is; this is the other end of that
-    // seam, holding what a hit needs that the pools do not have. `world`,
-    // `difficulty` and `yawDegrees` are refreshed on every tick before anything
-    // that can hit runs. Creative's invulnerability is the vitals' own flag, so
-    // nothing here asks the gamemode.
-    //
-    // `taken` and `hits` are the Info page's running totals.
-    struct PlayerHarm {
-        mc::entity::PlayerVitals* vitals = nullptr;
-        mc::entity::PlayerBody* body = nullptr;
-        ctr::Overlay* overlay = nullptr;
-        mc::entity::ItemEntitySystem* drops = nullptr;
-        mc::tick::TickWorld* world = nullptr;
-        int difficulty = 2;
-        float yawDegrees = 0.0f;
-        int taken = 0;
-        int hits = 0;
-        // Set when a hit killed; the frame loop shows the game-over screen and
-        // clears it.
-        bool died = false;
-
-        bool ready() const
-        {
-            return vitals != nullptr && body != nullptr && overlay != nullptr && world != nullptr;
-        }
-
-        mc::entity::PlayerContext context()
-        {
-            mc::entity::PlayerContext ctx{*world, *body, overlay->editInventory()};
-            ctx.drops = drops;
-            ctx.difficulty = difficulty;
-            ctx.yawDegrees = yawDegrees;
-            return ctx;
-        }
-
-        // A hit that landed can have worn the armour, and one that killed has
-        // emptied the inventory; both are writes the bottom screen and the
-        // save have to hear about.
-        void record(const mc::entity::Harm& harm, int healthBefore)
-        {
-            if (harm.landed) {
-                taken += healthBefore - int(vitals->health);
-                ++hits;
-                overlay->inventoryEdited();
-            }
-            if (harm.died) {
-                died = true;
-            }
-        }
-
-        void deal(int amount, mc::entity::DamageSource source, double fromX, double fromZ)
-        {
-            if (!ready()) {
-                return;
-            }
-            mc::entity::PlayerContext ctx = context();
-            mc::entity::Attacker from;
-            from.source = source;
-            from.x = fromX;
-            from.z = fromZ;
-            const int before = vitals->health;
-            record(vitals->attack(ctx, amount, from), before);
-        }
-
-        void fall(float distance)
-        {
-            if (!ready()) {
-                return;
-            }
-            mc::entity::PlayerContext ctx = context();
-            const int before = vitals->health;
-            record(vitals->fall(ctx, distance), before);
-        }
-
-        void tick(bool inWater)
-        {
-            if (!ready()) {
-                return;
-            }
-            mc::entity::PlayerContext ctx = context();
-            const int before = vitals->health;
-            record(vitals->tick(ctx, inWater), before);
-        }
-
-        static void hurt(void* ctx, int amount, mc::entity::DamageSource source, double fromX,
-                         double fromZ)
-        {
-            static_cast<PlayerHarm*>(ctx)->deal(amount, source, fromX, fromZ);
-        }
-    };
-    PlayerHarm harm;
-
-    // a method of another original class's arrow, reaching the pool it belongs to. The mob tick has
-    // no arrow system and must not grow one -- see `MobSurroundings::shootArrow`
-    // -- so this is the seam's other end, and it carries the world with it
-    // because `shootFrom` reads the light where the arrow appears.
-    struct SkeletonBow {
-        mc::entity::ArrowSystem* arrows = nullptr;
-        const mc::tick::TickWorld* world = nullptr;
-
-        static void shoot(void* ctx, double x, double y, double z, double dx, double dy,
-                          double dz, float velocity, float inaccuracy, u32 shooterMob)
-        {
-            SkeletonBow& self = *static_cast<SkeletonBow*>(ctx);
-            if (self.arrows == nullptr || self.world == nullptr) {
-                return;
-            }
-            self.arrows->shootFrom(*self.world, x, y, z, dx, dy, dz, velocity, inaccuracy,
-                                   mc::entity::ArrowShooter::Skeleton, shooterMob);
-        }
-    };
-    SkeletonBow skeletonBow;
-
-    // The spawner's own stream. a1.1.2 draws it from the *world's* random --
-    // `SpawnerAnimals` has no `Random` of its own -- and ours is separate for the reason
-    // every other pool's is: a draw made here must not shift what the tick
-    // does. See core/entity/mob_spawn.hpp.
-    mc::JavaRandom spawnRand(i64(ctr::nowMillis()) ^ 0x5a2d);
-
-    // **Kept across the whole session**, because the numbers only mean anything
-    // as totals: three passes a tick each find nothing at all, and a single
-    // tick's worth of them says nothing about whether the spawner works. Shown
-    // on the Info page -- see Overlay::MobStats.
-    mc::entity::SpawnCounters monsterSpawns;
-
-    // **What is written on the walls.** A tile entity rather than an entity --
-    // see core/world/sign_store.hpp. Sign text still needs tile entity
-    // persistence, separate from the entity snapshot below.
-    auto signs = std::make_unique<mc::world::SignStore>();
-
-    // **What is in the cages.** The other tile entity with a store, and the
-    // only one of the four that ticks -- see core/entity/mob_spawner.hpp. Its
-    // contents come out of the chunk's `TileEntities` as columns arrive, so a
-    // dungeon written by the real client keeps the mob it was generated with.
-    auto spawners = std::make_unique<mc::entity::MobSpawnerStore>();
-    mc::entity::MobSpawnerCounters spawnerCounters;
-    TileEntities tileEntities{signs.get(), spawners.get()};
-
-    // **Where a saved spawner's mob comes from, and where a written sign's text
-    // goes.** The chunk's `TileEntities` is decoded into the column now rather
-    // than carried as an opaque tag, so this reads it on the way in and writes
-    // it on the way out. See core/world/tile_entity.hpp.
-    world.setColumnSinks(TileEntities::adopted, TileEntities::dropped, TileEntities::saving,
-                         &tileEntities);
+    // On the heap, because a 3DSX main thread has 32 KB of stack that nothing in the
+    // binary can enlarge. **Declared before the world closes and freed after it**:
+    // closing writes the entities out of the pools in here.
+    auto game = std::make_unique<play::Game>(world, renderer.chunks(), i64(ctr::nowMillis()));
+    game->setSound(&sound);
+    game->setMeshDistance(config.meshDistance);
+    game->setViewBobbing(menu.graphics().viewBobbing);
+    game->setFlySpeed(12.0f, 40.0f);
+    // A session before `begin`, which reads it: a remote world has no player to take
+    // out of a level.dat, and a host's guests are bodies in it from the first tick.
+    game->setNet(net);
+    game->setHost(host);
+    if (net != nullptr) {
+        // The skin this console wears, said to the host once it has logged in.
+        net->setOwnSkin(renderer.ownSkinPage().data(), renderer.ownSkinPage().size());
+    }
+    game->begin();
+    // After it, so that the hand a new Creative player gets is filled only once the
+    // level has said it has none.
+    game->setRules(choice.gamemode, choice.difficulty);
 
     // **What the game says to the player**, bottom left of the top screen --
     // a1.1.2's chat lines, which is where a spawn the heap refused is
-    // reported. Two kilobytes, on the heap for the stack reason below.
+    // reported. Two kilobytes, on the heap for the same reason.
     auto chat = std::make_unique<mc::gui::ChatLog>();
-    // The jukebox's "Now playing" line, beside the chat it is drawn with.
-    mc::gui::RecordMessage recordMessage;
-    RecordSink recordSink{&sound, &recordMessage};
-
-    mc::item::EntityPools pools;
-    pools.paintings = paintings.get();
-    pools.arrows = arrows.get();
-    pools.snowballs = snowballs.get();
-    pools.boats = boats.get();
-    pools.minecarts = minecarts.get();
-    pools.mobs = mobs.get();
-    pools.signs = signs.get();
-    // **The other people in the room, for the crosshair to find.** Whichever
-    // end of a session this console is; null in single player. A click on one
-    // is never resolved here -- see `EntityTarget::remote`.
-    pools.players = net != nullptr    ? &net->entities()
-                    : host != nullptr ? &host->entities()
-                                      : nullptr;
-    const mc::item::Effects effects{particles.get(), &sound, pools};
-
-    // **What is lying on the ground.** Sixty-four entities, on the heap for the
-    // same stack reason the particles are, and time-seeded for the same reason
-    // too: `EntityItem`'s scatter comes off `Math.random()` in the original and
-    // nothing about a thrown item is meant to repeat.
-    auto droppedItems = std::make_unique<mc::entity::ItemEntitySystem>(
-        i64(ctr::nowMillis()) ^ 0x5eed);
-    // **What is on its way down.** Sixteen entities, no random of its own --
-    // `EntityFallingSand`'s constructor draws nothing. See
-    // core/entity/falling_block.hpp for why the pool is this small and what
-    // happens when it is full.
-    auto fallingBlocks = std::make_unique<mc::entity::FallingBlockSystem>();
-    // **What is counting down.** Time-seeded, and the seed buys one thing: the
-    // little hop a primed block makes comes off `Math.random()` in the
-    // original, not off the world's generator, so lighting TNT must not move
-    // the block-tick stream. See core/entity/primed_tnt.hpp.
-    auto primedTnt = std::make_unique<mc::entity::PrimedTntSystem>(
-        i64(ctr::nowMillis()) ^ 0x746e74);
-
-    // **A server's items live in the same pool the single-player ones do**, so
-    // one render pass and one tick serve both. See core/net/entities.hpp.
-    if (net != nullptr) {
-        net->entities().bind(droppedItems.get());
-        net->entities().bindMobs(mobs.get());
-        net->entities().bindArrows(arrows.get());
-        net->entities().bindSnowballs(snowballs.get());
-        // The skin this console wears, said to the host once it has logged in.
-        net->setOwnSkin(renderer.ownSkinPage());
-        // **The paintings the host hangs**, and this console's own placements
-        // being guesses until it says -- see `Painting::predicted`.
-        net->entities().bindPaintings(paintings.get());
-        paintings->setPredictPlacements(true);
-        // **And the host's boats, carts, falling blocks and lit TNT**, the same
-        // way, so a world is one list and one draw whoever owns what is in it.
-        net->entities().bindVehicles(boats.get(), minecarts.get());
-        net->entities().bindFallers(fallingBlocks.get(), primedTnt.get());
-    }
-    // **A host's own guests, drawn from the same record.** Only the bodies arrive
-    // here -- the world's own entities go out with `broadcast` and never reach the
-    // local sink -- and a mob or a vehicle hook has nothing to do on this pool, but
-    // the hooks are what let `hitFrom` and a guest's seat find what they name.
-    if (host != nullptr) {
-        host->entities().bindMobs(mobs.get());
-        host->entities().bindPaintings(paintings.get());
-        host->entities().bindVehicles(boats.get(), minecarts.get());
-        host->entities().bindFallers(fallingBlocks.get(), primedTnt.get());
-        host->entities().bindArrows(arrows.get());
-        host->entities().bindSnowballs(snowballs.get());
-    }
-
-    world.bindEntities(mc::entity::EntityPools{paintings.get(), arrows.get(), boats.get(),
-        minecarts.get(), droppedItems.get(), fallingBlocks.get(), primedTnt.get(),
-        mobs.get(), snowballs.get()});
-
-    // `random.pop`'s pitch, which is `((r - r) * 0.7 + 1) * 2` per pickup. Its
-    // own generator so that drawing a pitch cannot shift the scatter on the
-    // next thing thrown.
-    mc::JavaRandom pickupRand(i64(ctr::nowMillis()));
-
-    // The harm sink's borrowed pointers, set once everything a hit reaches
-    // exists. `world` is the tick's and is set per tick. See `PlayerHarm` above.
-    harm.vitals = &vitals;
-    harm.body = &body;
-    harm.drops = droppedItems.get();
+    // Null when the pack has no font, and then there is nothing to draw a line with.
+    const auto fontWidths = [&menu]() -> const mc::u8* {
+        return menu.fontImage().empty() ? nullptr : menu.fontImage().widths;
+    };
 
     // **The fire tiles, still running.** `applyAnimatedTiles` baked a settled
     // flame into the atlas when the pack loaded, which is what the bottom
@@ -2278,33 +964,6 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     };
     seedCompass(choice.atlas);
 
-    // The world can ask about both of them from here on. `tick_` is built when
-    // the world opens and torn down when it closes, neither of which happens
-    // inside this loop, so this is set once.
-    EntityScene scene{&body,          droppedItems.get(),   mobs.get(),
-                      droppedItems.get(), world.worldTick(), fallingBlocks.get(),
-                      primedTnt.get()};
-
-    // **The boxes `moveEntity` has to stop at**, which is a different question
-    // from the one the scene above answers: a pressure plate wants to know what
-    // is standing on it, and the sweep wants what is in the way. The first two
-    // are solid to everything; the rest are what a moving boat or minecart
-    // alone collides with. See core/entity/entity_boxes.hpp.
-    mc::entity::EntityBoxes entityBoxes{boats.get(),      minecarts.get(),
-                                        mobs.get(),       droppedItems.get(),
-                                        arrows.get(),     paintings.get(),
-                                        primedTnt.get(),  fallingBlocks.get(),
-                                        &body};
-    // **A host's guests, where each last said they stand**, and each one's walk so
-    // far. Refreshed once a frame, before any tick, and shared with every pool that
-    // asks about players -- a1.1.2's world has one player list and every one of
-    // them walks it. On the stack is too much for a 3DSX, and nobody else wants it.
-    static mc::entity::RemoteTarget guestBodies[mc::net::WorldServer::kMaxPlayers];
-    static mc::entity::RemoteWalk guestWalks[mc::net::WorldServer::kMaxPlayers];
-    for (mc::entity::RemoteWalk& walk : guestWalks) {
-        walk = mc::entity::RemoteWalk{};
-    }
-    int guestBodyCount = 0;
     // A guest's chest, furnace or chest cart, between asking the host and hearing
     // back. See `core/net/tile_sync.hpp`.
     struct PendingTile {
@@ -2326,86 +985,10 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // The last count of refused writes the player has been told. See
     // `WorldStreamer::writeFailures`.
     mc::u32 toldWriteFailures = 0;
-    static PendingContainer pendingContainer;
-    pendingContainer = PendingContainer{};
-    if (mc::tick::TickWorld* entityWorld = world.worldTick()) {
-        entityWorld->setEntityQuery(anyEntityIn, &scene);
-        // **And the entity half of `getCollidingBoundingBoxes`.** Without this
-        // the block sweep is the whole of it and a player walks through a
-        // parked minecart; with it they stop at one and stand on it, and the
-        // cart in turn stops at the cow on the track. See
-        // core/entity/entity_boxes.hpp.
-        mc::entity::bindEntityBoxes(*entityWorld, &entityBoxes);
-        // **And what a block leaves behind when it falls off a wall.** Without
-        // this every `dropBlockAsItem` in core is a draw from the world's random
-        // and nothing else, which is what it was before there was a pool to put
-        // the answer in. See core/tick/drop.hpp.
-        // `dropBlockAsItem` returns at once on a multiplayer world -- the
-        // server drops the item and sends it -- so a session leaves both unset.
-        entityWorld->setDropSink(net != nullptr ? nullptr : &spawnDroppedItem, &scene);
-        entityWorld->setStackSink(net != nullptr ? nullptr : &spawnItemStack, &scene);
-        entityWorld->setColumnModifiedSink(markTileEntityColumn, &world);
-        // **And the screens a chest, a workbench and a furnace open.** Without
-        // it `blockActivated` still takes the click, which is what headless
-        // callers get: a container that opens nothing.
-        entityWorld->setContainerSink(requestContainer, &pendingContainer);
-        // **And the sand that is falling rather than teleporting.** Setting
-        // this is what turns `BlockSand.fallInstantly` off for the parts of the
-        // world a player is watching; nothing else in the process sets it, so
-        // world generation and the headless tools keep the instant path. See
-        // core/entity/falling_block.hpp.
-        entityWorld->setFallingBlockSink(spawnFallingBlock, &scene);
-        // **And the TNT that is now an entity rather than a comment.** Three
-        // block paths reach it -- a break, a fire and a blast -- and without
-        // this the block still disappears and still makes its noise, which is
-        // what every headless caller gets. See core/entity/primed_tnt.hpp.
-        entityWorld->setPrimedTntSink(spawnPrimedTnt, &scene);
-        // **And the click a plate makes.** A pressure plate is flush with the
-        // floor and its whole state is one bit of metadata, so without this the
-        // only way to know it had armed was to look at what it was wired to --
-        // which is why it was reported as feeling unresponsive rather than as
-        // being silent. The lever, the button and the door were in the same
-        // position. See core/tick/tick_world.hpp.
-        entityWorld->setSoundSink(playTickSound, &sound);
-        // **And the disc a jukebox is playing.** Unlike every other sound in
-        // the game this one keeps going after the call and has to be stopped
-        // again, so it is its own seam -- see `TickWorld::playRecord`. A
-        // headless caller with no sink gets a jukebox that takes and gives back
-        // discs in silence.
-        entityWorld->setRecordSink(playRecordSound, &recordSink);
-        // **And the text that goes with a sign.** Every removal of a sign
-        // block reaches this -- the player's break, and a sign dropped because
-        // the block it stood or hung on went. See core/tick/tick_world.hpp.
-        entityWorld->setTileEntityRemovedSink(TileEntities::removed, &tileEntities);
-        // **And the one that builds them.** `BlockContainer`'s field -- BlockContainer's
-        // onBlockAdded -- runs on every way a mob spawner can appear, not just
-        // on a click, which is why this hangs off the block dispatch.
-        entityWorld->setTileEntityAddedSink(TileEntities::added, &tileEntities);
-        // **And `World.spawnParticle` itself.** Every puff in the game past a
-        // broken block comes through here: a torch's smoke, a creeper's blast,
-        // an animal drowning, a boat's wake. Without it the block behaviours
-        // and the entity ticks run exactly as they do now and simply throw
-        // nothing, which is what the host harness gets. See
-        // core/entity/particle.hpp.
-        mc::entity::bindParticles(*entityWorld, particles.get());
-    }
-
-    // What the break/place repeat is paced against. Its own count rather than
-    // the world clock, which the pause menu stops: holding R through a pause
-    // should not bank a hundred placements.
-    i64 editTick = 0;
-    i64 lastEditTick = -1000;
-
-    // **What the hand is showing, which is not always what the hotbar
-    // selects.** `ItemRenderer`'s equip animation and the arm swing, both on
-    // the 20 Hz clock -- see core/render/held_item.hpp. Per world rather than
-    // per process: entering a world should raise the first item rather than
-    // inherit the last one's progress.
-    mc::render::HeldItemState hand;
-    // `EntityRenderer`'s field/`EntityRenderer`'s field, the fog brightness: the light at the player's head, eased
-    // a tenth of the way each tick. Per world, and from zero, as the original's
-    // renderer is -- a world fades in. See core/world/view_fog.hpp.
-    mc::world::FogBrightness fogBrightness;
+    // What the click repeat is paced against. Its own count rather than the world
+    // clock, which the pause menu stops: holding R through a pause should not bank a
+    // hundred placements.
+    i64 gameTicks = 0;
 
     // **The renderer outlives the world and this state does not.** Its held
     // item is whatever the last world left, and the generation loop below draws
@@ -2417,90 +1000,9 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     renderer.setBurning(false);
     renderer.setUnderwater(false, 0.0f, 0.0f, 0xFF);
 
-    // **Creative flight, and its double tap.** Off at world entry, every time:
-    // it is a state the player asked for with a gesture and there is nowhere to
-    // save it that would not be inventing a `level.dat` key. The tap window is
-    // frames rather than ticks because it is a gesture and not physics -- a
-    // fifth of a second is what a double click is everywhere else on this
-    // console.
-    bool flying = false;
-    float lastJumpTap = -1.0f;
-    float sinceStart = 0.0f;
-
-    // **Sneaking is a toggle**, held here rather than read off the button each
-    // frame. On a keyboard a crouch is a key you can rest a finger on; on this
-    // console Y is also the dismount, the descent while flying and half the
-    // page cycle, and a crouch that has to be held is a finger that cannot
-    // also be on the shoulders to break and place -- which is what a player
-    // sneaking at a cliff edge is doing.
-    //
-    // Off at world entry, like flight and the sprint: `level.dat` has no key
-    // for a stance and inventing one would make a world this build saved mean
-    // something to nothing else.
-    bool sneaking = false;
-    // **A respawn waits for its ground.** The spawn point can be far from where
-    // the player died, and a column that has not streamed in contributes no
-    // collision -- which is right at the edge of the world and wrong for a body
-    // that has just been put there. So the body holds still until the column
-    // under it is resident, and this is cleared by the first tick it moves.
-    bool respawnPending = false;
-    // **The lift `Entity`'s method owes this body**, paid on the tick its column becomes
-    // resident. See `liftIntoTheWorld`. A world with a saved player in it does
-    // not owe one: a1.1.2 builds the player, lifts it, and *then* reads `Pos`
-    // over the top of both -- so a saved position is used exactly as saved,
-    // however buried it is.
-    bool spawnLiftOwed = false;
-    // **And a bound on the wait**, which the original needs no equivalent of: a
-    // world whose spawn column never becomes resident -- an Alpha save opened
-    // with nothing to generate the missing chunk with -- would otherwise hold
-    // the body still for the rest of the session. Ten seconds of ticks, then
-    // the lift is taken against whatever is there and the player can move.
-    int spawnWaitTicks = 0;
-    // Off at world entry for the same reason flight is: it is a gesture, not a
-    // saved state. See core/entity/sprint_gesture.hpp for why it is not
-    // a1.1.2's at all.
-    mc::entity::SprintGesture sprintGesture;
-    if (world.level().player.present) {
-        body.motionX = world.level().player.motion[0];
-        body.motionY = world.level().player.motion[1];
-        body.motionZ = world.level().player.motion[2];
-        body.onGround = world.level().player.onGround;
-        body.fallDistance = world.level().player.fallDistance;
-        vitals.load(world.level().player);
-    }
-    // **Entering a world is the same standing start a respawn is.** The body is
-    // at a spawn point whose column has not arrived, so it waits for it -- and
-    // a world with no player in it yet gets the lift `EntityPlayer`'s constructor's
-    // `q()` would have given it. `spawnY` defaults to 64 whatever the ground
-    // there does, exactly as a1.1.2's does, and that lift is the whole of what
-    // stops a new world starting the player inside a hill.
-    respawnPending = true;
-    // The server places a multiplayer player, and a1.1.2 lets it fall from there.
-    spawnLiftOwed = net == nullptr && !world.level().player.present;
-    // Only Survival can be hurt. See core/entity/player_vitals.hpp.
-    //
-    // **Nor can anyone on a Java server**: protocol 2 carries no health, so a
-    // fall could hurt a player the server would never hear was hurt, and the
-    // two ends would disagree with no packet able to settle it.
-    //
-    // A session next door is the exception, and deliberately. Nothing carries
-    // health there either -- it is the same protocol -- but both ends are this
-    // port, both run the same `PlayerVitals`, and the damage a player takes is
-    // their own console's business in a1.1.2 anyway (`kHasServerSideDamage` is
-    // false for this version). So a guest in a Survival world is mortal, which
-    // is the whole of what makes it a Survival world.
-    const bool localGuest = guest != nullptr;
-    vitals.invulnerable = (net != nullptr && !localGuest)
-                          || choice.gamemode != settings::Gamemode::Survival;
-
-    ctr::Camera camera;
-    camera.x = body.x;
-    camera.y = body.eyeY();
-    camera.z = body.z;
-    if (world.level().player.present) {
-        camera.yaw = world.level().player.rotation[0] * kPi / 180.0f;
-        camera.pitch = world.level().player.rotation[1] * kPi / 180.0f;
-    }
+    // The eye, as the game last left it: where the streamer centres, what the map and
+    // the debug pages read, and what the look below turns before handing it back.
+    ctr::Camera camera = ctr::Camera::from(game->camera(1.0f));
 
     // **The world's own clock, absolute rather than a time of day.**
     //
@@ -2528,24 +1030,14 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // which card their worlds are on. `choice` outlives this call, which is why
     // the overlay may keep the pointer.
     overlay.begin(choice.worldName.c_str(), isNew3DS ? "New 3DS" : "Old 3DS");
-    // The last of the harm sink's pointers: a hit writes the inventory the
-    // overlay holds. See `PlayerHarm`.
-    harm.overlay = &overlay;
+    overlay.bindInventory(&game->editableInventory());
+    overlay.setFont(&menu.fontImage());
     overlay.setAudio(&audio);
     // **The bottom screen is the world's gamemode's**, which is why this is read
     // off the choice rather than assumed: Spectator gets the map and no hotbar,
     // Creative gets the palette page as well, and Survival gets the inventory
     // frame without one.
     overlay.setGamemode(choice.gamemode);
-    // **The world's difficulty**, which is the game's own setting rather than
-    // this port's -- `World`'s field. Unlike gamemode nothing in the overlay draws it,
-    // so it is a plain local that the pause menu writes back into; see
-    // core/settings/world_settings.hpp.
-    mc::settings::Difficulty difficulty = choice.difficulty;
-    // **What the world says the player is carrying.** After setGamemode,
-    // because a mode with no hotbar still loads it -- Spectator must not empty
-    // a hand the real client filled -- and after begin(), which clears it.
-    overlay.setInventory(world.level().player.inventory);
     overlay.configureMap(isNew3DS);
     // The same atlas the world is drawn with, for the map's colours and for the
     // block icons in the hotbar and the palette. `choice` outlives the game
@@ -2659,23 +1151,20 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // uses, which is what keeps it honest: the world is streamed, not
     // pre-generated by a second code path.
     //
-    // **It waits for the whole render distance now, not for the first quad.**
-    // It used to stop at "geometry exists, or nine columns are resident", which
-    // is the smallest thing that is not an empty screen -- and it is also
-    // exactly what a player then walks straight off the edge of. The target is
-    // every column inside the render distance *published*, which is the
-    // streamer's own word for "the renderer has it and it can be drawn"; that
-    // in turn requires the ring one chunk further out to be generated too,
-    // because a section cannot be meshed until its eight neighbours are in
-    // memory. So the world the player is handed reaches the horizon in every
-    // direction, and one chunk past it.
+    // **It waits for the simulated area and one ring more, whatever the render
+    // distance is**: `WorldStreamer::pregenRadius`, 21x21 columns. The world
+    // ticks 19x19 chunks around the player from the first tick, so a square that
+    // followed a short render distance left most of those to be generated while
+    // playing, and one that followed a long one made the player wait for ground
+    // that nothing simulates. Inside the view a column counts once it can be
+    // drawn, past it once it is in memory.
     //
     // Three ways out, because "generating" must never become "hung":
     //
-    //   * the square fills -- every column in range is drawable;
+    //   * the square fills -- every column in it is made;
     //   * the player presses START, which is the reason the hint is on both
     //     screens; or
-    //   * nothing new becomes drawable for 45 seconds, which is a generator
+    //   * nothing new is finished for 45 seconds, which is a generator
     //     that has stopped rather than one that is slow. The outer cap is six
     //     minutes and exists only so a console cannot sit here forever if even
     //     the stall detector is wrong.
@@ -2695,9 +1184,8 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // the player is standing where the tracker has already sent and unloaded,
     // the loop waits for something that is not coming and the session's own
     // read timeout is the only thing that ends it. The body does not need it
-    // anyway -- `respawnPending` already holds it still until its chunk is
-    // resident, for a bounded number of ticks, which is the same guard with an
-    // end to it. So the ground is waited for briefly and then given up on.
+    // anyway -- the game holds a guest still where no column has arrived, and lets
+    // go the moment one does. So the ground is waited for briefly and then given up on.
     // START leaves, as a closed connection does.
     constexpr i64 kGroundGraceMs = 5000;
     i64 placedAtMs = 0;
@@ -2717,7 +1205,6 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             progress.begin(ctr::ProgressScreen::Kind::Downloading, choice.worldName.c_str());
             progress.setNote("START to disconnect");
         }
-        const mc::u8* widths = menu.fontImage().empty() ? nullptr : menu.fontImage().widths;
         char note[96];
 
         while (aptMainLoop()) {
@@ -2736,11 +1223,13 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             if (guest != nullptr) {
                 guest->pump();
             }
-            net->pump(world, renderer.chunks(), overlay, *chat, widths, body, camera);
+            net->pump(world, renderer.chunks(), *game, *chat, fontWidths());
             if (net->closed()) {
                 leaveBeforePlay = true;
                 break;
             }
+            // Where the server has just put them, if it has.
+            camera = ctr::Camera::from(game->camera(1.0f));
             world.update(renderer.chunks(), camera.chunkX(), camera.chunkZ(), budget);
 
             const render::WorldStreamer::ProgressCount made =
@@ -2765,7 +1254,8 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                 placedAtMs = ctr::nowMillis();
             }
             const mc::tick::TickWorld* ground = world.worldTick();
-            if ((ground != nullptr && ground->chunkResident(body.chunkX(), body.chunkZ()))
+            if ((ground != nullptr
+                 && ground->chunkResident(game->body().chunkX(), game->body().chunkZ()))
                 || ctr::nowMillis() - placedAtMs > kGroundGraceMs) {
                 break;
             }
@@ -2785,13 +1275,8 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // The square is drawn at the same radius the wait is counted over, so
         // it is full exactly when the bar is -- a ring that could never turn
         // green would read as a stall rather than as an outer ring.
-        int radius = renderer.config().meshDistance;
-        if (radius > kMaxProgressRadius) {
-            radius = kMaxProgressRadius;
-        }
-        if (radius > ctr::ProgressScreen::maxGridRadius()) {
-            radius = ctr::ProgressScreen::maxGridRadius();
-        }
+        static_assert(render::WorldStreamer::kPregenRadius <= kMaxProgressRadius);
+        int radius = world.pregenRadius();
 
         ctr::ProgressScreen progress;
         const bool haveScreen = progress.init();
@@ -2814,6 +1299,11 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                                          camera.sectionY(), camera.chunkZ());
             world.update(renderer.chunks(), camera.chunkX(), camera.chunkZ(), budget);
 
+            // Only a tight heap moves this, and the count starts over with it.
+            if (world.pregenRadius() != radius) {
+                radius = world.pregenRadius();
+                mostDone = -1;
+            }
             const render::WorldStreamer::ProgressCount made =
                 world.progressWithin(camera.chunkX(), camera.chunkZ(), radius);
             if (made.done > mostDone) {
@@ -2862,8 +1352,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         }
         if (host != nullptr && !paused.chat.empty()) {
             host->say(paused.chat);
-            chat->add(menu.fontImage().empty() ? nullptr : menu.fontImage().widths,
-                      paused.chat);
+            chat->add(fontWidths(), paused.chat);
         }
 
         // Two things the menu took, where there used to be three. The top
@@ -2887,53 +1376,31 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             return true;
         }
 
-        // The world settings screen can change the gamemode without leaving
-        // the world, and the gamemode is which bottom screen this is.
+        // The world settings screen can change the gamemode without leaving the
+        // world, and the gamemode is which bottom screen this is. Who owns the
+        // position across the change -- a camera in Spectator, a body everywhere
+        // else -- is the game's: see `play::Game::setRules`.
         //
-        // **It is also which of the two movers owns the position**, and
-        // that hand-over has to be made explicitly. Spectator flies a bare
-        // camera and never touches the body; every other mode reads the
-        // camera straight off the body. So a mode change that did not carry
-        // the position across left the body wherever it was last ticked --
-        // at the spawn point, usually -- and re-entering Creative teleported
-        // the player back to it, frequently inside terrain. That is the
-        // "changing gamemode puts you in the ground" bug.
-        //
-        // Only one direction needs work. Leaving Spectator puts the body
-        // under the camera; entering it needs nothing, because the camera is
-        // already at the eye the body was handing it.
-        const settings::Gamemode previousMode = overlay.gamemode();
-        // A server's world has no World Settings row, so what the menu
-        // hands back is some other world's gamemode: a session keeps its own.
-        const settings::Gamemode pausedMode = net != nullptr ? previousMode : paused.gamemode;
-        overlay.setGamemode(pausedMode);
+        // A server's world has no World Settings row, so what the menu hands back is
+        // some other world's gamemode: a session keeps its own.
         if (net == nullptr) {
-            difficulty = paused.difficulty;
+            overlay.setGamemode(paused.gamemode);
+            game->setRules(paused.gamemode, paused.difficulty);
         }
         if (world.worldTick() != nullptr) {
             world.worldTick()->setImprovedFencePlacement(paused.improvedFencePlacement);
             world.worldTick()->setImprovedSlabPlacement(paused.improvedSlabPlacement);
             world.worldTick()->setBedrockBridging(paused.bedrockBridging);
         }
-        vitals.invulnerable = (net != nullptr && !localGuest)
-                              || pausedMode != settings::Gamemode::Survival;
         // **And the guests, who are playing this world's way.** The pause
         // menu can turn a Survival world Creative without anybody leaving
         // it, and a guest still flying in a world that has gone back to
         // Survival is the same bug as a guest who never learned it was
         // Survival in the first place.
         if (host != nullptr) {
-            host->setWorldRules(pausedMode, difficulty);
+            host->setWorldRules(paused.gamemode, paused.difficulty);
         }
-        breaker.reset();
-        if (previousMode == settings::Gamemode::Spectator
-            && pausedMode != settings::Gamemode::Spectator) {
-            // Spectator's camera is a bare eye with no crouch in it, so
-            // the body it hands over to is standing up.
-            sneaking = false;
-            placeBodyAtEye(body, camera, sneaking);
-            sprintGesture.cancel();
-        }
+        game->setViewBobbing(menu.graphics().viewBobbing);
 
         if (paused.atlasChanged) {
             if (!renderer.setAtlas(menu.atlas())) {
@@ -2982,6 +1449,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             settings.renderDistance = paused.renderDistance;
             renderer.setMeshDistance(settings.renderDistance);
             world.setMeshDistance(settings.renderDistance, renderer.chunks());
+            game->setMeshDistance(settings.renderDistance);
         }
 
         world.setAutosaveSeconds(paused.autosaveSeconds);
@@ -2998,105 +1466,24 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // START does in a session. See the note on the START branch below.
     bool pauseMenuUp = false;
 
-    // **The third-person views**, a lone tap of SELECT: first person, then from
-    // behind, then from the front. `EntityRenderer.orientCamera`'s 4-block boom,
-    // shortened to stop short of whatever it meets so the lens is not buried in a
-    // wall. Ray casts, footsteps and everything else that asks where the player is
-    // keep reading `camera`; this is only where the picture is taken from.
-    enum class ViewMode { First, Behind, Front };
-    ViewMode viewMode = ViewMode::First;
+    // SELECT is a modifier everywhere else, so a tap of it counts -- for the next of
+    // the three views, `play::Game::viewMode` -- only when nothing else was pressed
+    // while it was down.
+    bool selectAlone = false;
 
-    // **`EntityPlayer.cameraYaw` / `cameraPitch` and the previous tick's
-    // `distanceWalkedModified`** -- the three numbers `setupViewBobbing` reads --
-    // with last tick's sway and tilt, so a frame between ticks interpolates.
-    // `GuiIngame.prevVignetteBrightness`, eased toward one minus the light at
-    // the body a hundredth of the way each frame. 1 to start, as the jar's is.
-    float vignetteLevel = 1.0f;
-    // A guest's fog end in chunks, eased toward the complete ring; 0 off-line.
-    float guestFogChunks = 0.0f;
+    // How dark the edges of the picture are, and how far a guest's fog stands off.
+    mc::gui::VignetteLevel vignette;
+    mc::render::GuestFog guestFog;
     // `RenderGlobal`'s cloud counter starts again with each world.
     renderer.resetCloudTicks();
-    float bobPrevWalked = 0.0f;
-    float bobAmp = 0.0f;
-    float bobPrevAmp = 0.0f;
-    float bobTilt = 0.0f;
-    float bobPrevTilt = 0.0f;
 
-    // SELECT is a modifier everywhere else, so the tap counts only when nothing
-    // else was pressed while it was down.
-    bool selectAlone = false;
-    const auto viewCameraOf = [&](const ctr::Camera& eye) {
-        if (viewMode == ViewMode::First
-            || overlay.gamemode() == settings::Gamemode::Spectator) {
-            return eye;
-        }
-        constexpr double kBoom = 4.0;
-        constexpr double kClearance = 0.25;
-        float lx = 0.0f;
-        float ly = 0.0f;
-        float lz = 0.0f;
-        eye.look(&lx, &ly, &lz);
-        const double sign = viewMode == ViewMode::Behind ? -1.0 : 1.0;
-        const double dx = double(lx) * sign;
-        const double dy = double(ly) * sign;
-        const double dz = double(lz) * sign;
-        double reach = kBoom;
-        if (const mc::tick::TickWorld* tick = world.worldTick()) {
-            const mc::entity::RayHit boomHit =
-                mc::entity::rayTrace(*tick, eye.x, eye.y, eye.z, dx, dy, dz, kBoom);
-            if (boomHit.hit) {
-                const double hx = boomHit.hitX - eye.x;
-                const double hy = boomHit.hitY - eye.y;
-                const double hz = boomHit.hitZ - eye.z;
-                reach = std::sqrt(hx * hx + hy * hy + hz * hz) - kClearance;
-                reach = reach < 0.0 ? 0.0 : reach;
-            }
-        }
-        ctr::Camera view = eye;
-        view.x += dx * reach;
-        view.y += dy * reach;
-        view.z += dz * reach;
-        if (viewMode == ViewMode::Front) {
-            view.yaw += kPi;
-            view.pitch = -view.pitch;
-        }
-        return view;
+    // **Where the picture is taken from**: the eye, pulled out of the head in the
+    // third-person views, with the angle, the sway and the lean the player has
+    // coming. Ray casts, footsteps and everything else that asks where the player is
+    // keep reading the eye.
+    const auto shownCamera = [&]() {
+        return ctr::Camera::from(game->viewCamera(tickTimer.partialTicks()));
     };
-
-    // **The picture's angle and sway**, put on the camera the frame is drawn
-    // from. `EntityRenderer.d(F)`: 70 degrees, 60 with the head in water, and
-    // while dead divided by `(1 - 500 / (deathTime + partial + 500)) * 2 + 1`,
-    // which closes in as the death animation runs. Then `setupViewBobbing`,
-    // which the jar skips in third person (`fr.x`) and the Graphics page can
-    // turn off; Spectator has no walk to sway with.
-    const auto shownCamera = [&](const ctr::Camera& eye) {
-        ctr::Camera view = viewCameraOf(eye);
-        if (overlay.gamemode() == settings::Gamemode::Spectator) {
-            return view;
-        }
-        const float partial = tickTimer.partialTicks();
-        view.fovDegrees = 70.0f;
-        if (const mc::tick::TickWorld* wet = world.worldTick()) {
-            if (mc::entity::playerEyeInWater(*wet, body)) {
-                view.fovDegrees = 60.0f;
-            }
-        }
-        if (!vitals.alive()) {
-            const float t = float(vitals.deathTime) + partial;
-            view.fovDegrees /= (1.0f - 500.0f / (t + 500.0f)) * 2.0f + 1.0f;
-        }
-        if (menu.graphics().viewBobbing && viewMode == ViewMode::First) {
-            const float walked = body.distanceWalked - bobPrevWalked;
-            view.bobWalk = body.distanceWalked + walked * partial;
-            view.bobAmplitude = bobPrevAmp + (bobAmp - bobPrevAmp) * partial;
-            view.bobTilt = bobPrevTilt + (bobTilt - bobPrevTilt) * partial;
-        }
-        return view;
-    };
-    // This console's body as the views draw it: a stand-in in the shape another
-    // player has, so one mesh builder serves both. See `RemotePlayer::turnBody`.
-    auto selfBody = std::make_unique<mc::net::RemotePlayer>();
-    selfBody->renderYaw = selfBody->prevRenderYaw = camera.yaw * 180.0f / kPi;
 
     while (!leaveBeforePlay && aptMainLoop()) {
         hidScanInput();
@@ -3128,6 +1515,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         if (!pauseMenuUp && (down & KEY_START) != 0) {
             // Entity changes do not dirty block columns. Snapshot them on
             // pause too, including removal of the last entity in the world.
+            game->saveToLevel();
             world.saveNow(ctr::nowMillis());
 
             // **No target, no screen taken, nothing read off the card.** The
@@ -3151,7 +1539,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                 // with the menu over it.
                 // From where the picture was being taken, or a third-person view pauses inside
                 // the player's own head.
-                const ctr::Camera pausedView = viewCameraOf(camera);
+                const ctr::Camera pausedView = shownCamera();
                 PausedWorld backdropWorld{&renderer, &pausedView};
                 ctr::PauseBackdrop backdrop;
                 backdrop.context = &backdropWorld;
@@ -3167,7 +1555,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                 }
                 // **The press that closed the menu was never seen by this
                 // loop** -- `runPause` has its own -- so the claim above cannot
-                // be made from `screenHadB` and is made here instead. Without
+                // be made from `screenHadButtons` and is made here instead. Without
                 // it, leaving the pause menu with B jumps on the way out.
                 backHeldByScreen = true;
                 continue;
@@ -3215,10 +1603,6 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // held. Applying is the caller's job because a render distance means
         // rebuilding the field, the pool and the streamer's grid -- in that
         // order, since the streamer republishes into whatever field it finds.
-        const double cameraWasX = camera.x;
-        const double cameraWasY = camera.y;
-        const double cameraWasZ = camera.z;
-
         // **Read before the screen is stepped, because stepping it is what
         // takes it away.** A B press that lands on a focused bottom screen
         // closes it, and by the time the body is ticked further down there is
@@ -3228,7 +1612,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // `runPause` or `stepPause`, and `held` is already zero by this line
         // while it is up -- so its two claims are made where the press is
         // answered instead. See `backHeldByScreen`.
-        const bool focusHadB = overlay.uiFocused();
+        const bool screenHadButtons = overlay.uiFocused();
 
         // **Whether the bottom screen may treat the d-pad as its own**, which
         // it may not once the Controls row has pointed walking or looking at
@@ -3237,7 +1621,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         overlay.setDpadIsGameplay(settings::moveStick(controls) == settings::Stick::Dpad
                                   || settings::lookStick(controls) == settings::Stick::Dpad);
 
-        const bool settingsChanged = overlay.handleInput(down, held, &settings, &camera);
+        const bool settingsChanged = overlay.handleInput(down, held, &settings, camera);
 
         // **`held`, less the d-pad when a screen has taken it.** The focused
         // pages walk a cursor with it and the debug pages behind SELECT drive
@@ -3251,18 +1635,15 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
 
         // **A tap of SELECT on its own cycles the view**, on the way up so that a
         // chord -- SELECT with Y, X or the d-pad, which all mean something -- is
-        // never also a tap. See `viewCameraOf`.
+        // never also a tap.
+        bool viewTapped = false;
         if ((down & KEY_SELECT) != 0) {
             selectAlone = true;
         } else if ((held & KEY_SELECT) != 0 && down != 0) {
             selectAlone = false;
         }
         if ((hidKeysUp() & KEY_SELECT) != 0) {
-            if (selectAlone && !pauseMenuUp) {
-                viewMode = viewMode == ViewMode::First    ? ViewMode::Behind
-                           : viewMode == ViewMode::Behind ? ViewMode::Front
-                                                          : ViewMode::First;
-            }
+            viewTapped = selectAlone && !pauseMenuUp;
             selectAlone = false;
         }
 
@@ -3271,34 +1652,31 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // it was made for.
         if ((held & KEY_B) == 0) {
             backHeldByScreen = false;
-        } else if (focusHadB) {
+        } else if (screenHadButtons) {
             backHeldByScreen = true;
         }
 
-        // **A teleport moves the camera, and outside Spectator the camera is
-        // not where the position lives.** Every body mode overwrites it from the
-        // body at the end of the frame, so a teleport the body was not told
-        // about was undone before it was ever drawn. The debug page's teleport
-        // row is the only thing handleInput moves the camera for.
-        //
-        // A vehicle would pull the body straight back to its seat, so the
-        // teleport leaves it behind -- the same as pressing Y first.
-        if (overlay.gamemode() != settings::Gamemode::Spectator
-            && (camera.x != cameraWasX || camera.y != cameraWasY || camera.z != cameraWasZ)) {
-            boats->dismount();
-            minecarts->dismount();
-            placeBodyAtEye(body, camera, sneaking);
-            sprintGesture.cancel();
+        // **What a row of the debug page asked the world for.** The keyboard that
+        // typed a teleport has been and gone by here; the game does the rest.
+        const play::debug::Command command = overlay.takeDebugCommand();
+        if (command.kind != play::debug::Command::Kind::None
+            && !play::debug::apply(*game, command)) {
+            chat->post(fontWidths(), game->remote()
+                                         ? "\xC2\xA7\x37" "Only the host can do that."
+                                         : "\xC2\xA7\x37" "The world would not take that.");
         }
 
-        // **Death, and the screen that follows it.** `Minecraft.a(Lbh;)V` puts
-        // up `au` whenever no screen is open and the player's health is not
-        // above zero -- so a hit that killed, and equally a world saved with a
-        // dead player in it, both land here. The world keeps running under it.
-        harm.died = false;
-        if (overlay.gamemode() != settings::Gamemode::Spectator && !vitals.alive()
-            && !overlay.dead()) {
-            overlay.setDead(true, int(world.level().player.score));
+        // **Death, and the screen that follows it.** The jar puts `GuiGameOver` up
+        // whenever no screen is open and the player's health is not above zero -- so a
+        // hit that killed, and equally a world saved with a dead player in it, both
+        // land here. The world keeps running under it. A mode changed under it stands
+        // them up again, and takes it down.
+        if (game->dead() && !game->spectating()) {
+            if (!overlay.dead()) {
+                overlay.setDead(true, game->score());
+            }
+        } else if (overlay.dead()) {
+            overlay.setDead(false, 0);
         }
         // **What the world is allowed to hear this frame.** The death screen
         // answers A, and answering it clears `dead()` -- so every guard below
@@ -3310,31 +1688,13 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         const bool wasDead = overlay.dead();
         bool leaveWorld = false;
         switch (overlay.takeDeathChoice()) {
-        case ctr::Overlay::DeathChoice::Respawn: {
-            // `Minecraft.o()`: a new player at the spawn point, the old one
-            // gone with everything it carried, and a method of another original class turning the new
-            // one to face -180.
-            boats->dismount();
-            minecarts->dismount();
-            mobs->dismount();
-            vitals.respawn();
-            breaker.reset();
-            respawnBody(body, world.level());
-            respawnPending = true;
-            spawnLiftOwed = true;
-            spawnWaitTicks = 0;
-            sneaking = false;
-            sprintGesture.cancel();
-            camera.x = body.x;
-            camera.y = body.eyeY();
-            camera.z = body.z;
-            camera.yaw = -kPi;
-            camera.pitch = 0.0f;
+        case ctr::Overlay::DeathChoice::Respawn:
+            game->respawn();
+            camera = ctr::Camera::from(game->camera(1.0f));
             overlay.setDead(false, 0);
             break;
-        }
         case ctr::Overlay::DeathChoice::TitleMenu:
-            // `au`'s second button, which is the pause menu's Exit World: the
+            // `GuiGameOver`'s second button, which is the pause menu's Exit World: the
             // world is saved and closed on the way out, as it is there.
             leaveWorld = true;
             break;
@@ -3349,6 +1709,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             if (settings.renderDistance != renderer.config().meshDistance) {
                 renderer.setMeshDistance(settings.renderDistance);
                 world.setMeshDistance(settings.renderDistance, renderer.chunks());
+                game->setMeshDistance(settings.renderDistance);
             }
             // Same order and the same reason: the pool goes first because every
             // mesh in it is in the old encoding, and the streamer republishes
@@ -3399,71 +1760,6 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // suspended, not the player having moved that far.
         dt = dt > 0.25f ? 0.25f : dt;
 
-        // **Spectator flies; everything else has a body.** The body is not
-        // moved here -- it runs on the world's 20 Hz tick further down, because
-        // that is the rate every constant in it was measured at. Free flight is
-        // frame-rate movement and stays that way.
-        if (overlay.gamemode() == settings::Gamemode::Spectator) {
-            // X is sprint and also SELECT + X is a page back, so sprint waits
-            // for SELECT to be let go.
-            flyCamera(camera, dt, (held & KEY_X) != 0 && !(held & KEY_SELECT), controls,
-                      stickHeld);
-        }
-
-        // **Creative's flight toggle: double-tap jump.** It is the gesture the
-        // game this is modelled on uses, and on a console it is the only one
-        // going spare -- every face button and both shoulders are spoken for,
-        // and X is the bottom screen's focus.
-        //
-        // Timed in frames rather than ticks because it is a gesture and not
-        // physics: a fifth of a second is a double click everywhere else here,
-        // and it must mean the same thing at 30 fps as at 60.
-        sinceStart += dt;
-        if (overlay.gamemode() == settings::Gamemode::Creative && (down & KEY_B) != 0
-            && !overlay.uiFocused()) {
-            constexpr float kDoubleTapSeconds = 0.25f;
-            if (lastJumpTap >= 0.0f && sinceStart - lastJumpTap < kDoubleTapSeconds) {
-                flying = !flying;
-                // Consumed, so a third tap starts a new gesture rather than
-                // toggling again off the second one.
-                lastJumpTap = -1.0f;
-            } else {
-                lastJumpTap = sinceStart;
-            }
-        }
-        // Leaving Creative -- the pause menu can do it without leaving the
-        // world -- has to put the player back on the ground rather than leave
-        // them hanging with no way to switch it off.
-        flying = flying && overlay.gamemode() == settings::Gamemode::Creative;
-
-        // **Y toggles the crouch**, everywhere Y is not already spoken for.
-        //
-        // It is a toggle rather than a held button because of what a player
-        // sneaks *for*: edging out over a drop to place a block under
-        // themselves, which on this console means a thumb on the circle pad and
-        // a finger on a shoulder. A held Y takes the thumb that is steering.
-        // Nothing about the physics changes -- `PlayerInput::sneak` is still
-        // read once a tick and still means the same thing -- only where the
-        // state lives.
-        //
-        // **Three places already own Y and keep it**: Spectator descends with
-        // it, Creative's flight descends with it, and a rider dismounts with
-        // it. SELECT + Y is the bottom screen's page cycle, so a held SELECT
-        // takes the press as well.
-        const bool yIsSpokenFor = flying
-                                  || overlay.gamemode() == settings::Gamemode::Spectator
-                                  || boats->riddenIndex() >= 0
-                                  || minecarts->riddenIndex() >= 0
-                                  || mobs->riddenIndex() >= 0;
-        if ((down & KEY_Y) != 0 && !yIsSpokenFor && !(held & KEY_SELECT)
-            && !overlay.containerTakesY()) {
-            sneaking = !sneaking;
-        }
-        // ...and the same three stand the player back up, rather than leaving a
-        // toggle on that its own button can no longer reach. A crouch is
-        // something done on your own feet: there is none in a seat, none in the
-        // air, and none in a camera with no body.
-        sneaking = sneaking && !yIsSpokenFor;
         // **The focused circle pad, before the look.** It scrolls the map when
         // the map is the focused page and does nothing otherwise; the body's
         // heading is zeroed to match, further down.
@@ -3525,181 +1821,12 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         //
         // **And what the head is in.** Water turns the fog dark blue and
         // exponential, lava red and nearly solid; either way the fog colour is
-        // scaled by how lit the player's cell has been. Spectator has no head
-        // to put under, as it has no body to set alight.
-        mc::world::FogMedium medium = mc::world::FogMedium::Air;
-        if (const mc::tick::TickWorld* wet = world.worldTick();
-            wet != nullptr && overlay.gamemode() != settings::Gamemode::Spectator) {
-            if (mc::entity::playerEyeInWater(*wet, body)) {
-                medium = mc::world::FogMedium::Water;
-            } else if (mc::entity::playerEyeInLava(*wet, body)) {
-                medium = mc::world::FogMedium::Lava;
-            }
-        }
-        renderer.setWorldTime(dayTicks, tickTimer.partialTicks(), medium,
-                              fogBrightness.at(tickTimer.partialTicks()));
-
-        // **Where the player is and what time it is, for whatever saves next.**
-        // Four stores a frame; the autosave timer below, the flush when the
-        // pause menu opens, and close() on the way out all read it. Before this
-        // a world always reopened where it was first entered and at the time it
-        // was created.
-        //
-        // **The body's position, not the camera's, wherever there is a body.**
-        // The camera is interpolated between two ticks now (see the body tick
-        // below), and a position part way through a tick is a picture rather
-        // than a state: saving one writes a `Pos` the physics never produced,
-        // and reloading it starts the world a fraction of a block off. In
-        // Spectator there is no body and the camera is the whole truth.
-        // **Written back on the frame it changed, not every frame.** The
-        // streamer copies up to forty stacks and the NBT each one preserved, so
-        // this is on the edit rather than in the frame path -- see
-        // WorldStreamer::setPlayerInventory. The next autosave, the pause
-        // menu's flush and close() all pick it up from there.
-        if (overlay.takeInventoryChange()) {
-            std::vector<mc::item::ItemStack> stacks;
-            overlay.inventory().save(&stacks);
-            world.setPlayerInventory(stacks);
-        }
-
-        const bool hasBody = overlay.gamemode() != settings::Gamemode::Spectator;
-        world.setPlayerState(hasBody ? body.x : camera.x,
-                             hasBody ? body.eyeY() : camera.y,
-                             hasBody ? body.z : camera.z, camera.yaw * 180.0f / kPi,
-                             camera.pitch * 180.0f / kPi, worldTicks);
-        // Health beside it, and only from a mode with a body: Spectator must
-        // leave the counters the real client saved exactly as they were.
-        if (hasBody) {
-            world.setPlayerVitals(vitals.health, vitals.hurtTime, vitals.deathTime,
-                                  vitals.attackTime, vitals.air, vitals.fire);
-        }
-
-        // **What the crosshair is on, for the outline.** Once a frame rather
-        // than once an eye: both eyes look at the same block, and the ray walk
-        // is the same work either way.
-        if (overlay.gamemode() != settings::Gamemode::Spectator) {
-            tick::TickWorld* aimWorld = world.worldTick();
-            if (aimWorld != nullptr) {
-                float lx = 0.0f;
-                float ly = 0.0f;
-                float lz = 0.0f;
-                camera.look(&lx, &ly, &lz);
-                const mc::entity::RayHit aim = mc::entity::rayTrace(
-                    *aimWorld, camera.x, camera.y, camera.z, double(lx), double(ly), double(lz));
-                // **An entity in front of the block takes the crosshair**, and
-                // `drawSelectionBox` outlines tiles only -- so the outline goes
-                // rather than promising a block the click will not reach.
-                const bool onEntity =
-                    aim.hit
-                    && mc::item::pickEntity(effects.entities, camera.x, camera.y, camera.z,
-                                            double(lx), double(ly), double(lz), aim)
-                           .found();
-                // **Or the block a bridge placement will go against**, with
-                // Bedrock-Style Bridging and a block in hand over nothing, so
-                // the player can see where it lands.
-                const mc::entity::RayHit outlined =
-                    onEntity ? mc::entity::RayHit{}
-                             : bridgeAimFor(*aimWorld, aim, false,
-                                            overlay.inventory().selectedItem(), camera, body);
-                if (outlined.hit) {
-                    renderer.setSelection(
-                        mc::block::selectionBox(
-                            aimWorld->blockAt(outlined.x, outlined.y, outlined.z),
-                            aimWorld->dataAt(outlined.x, outlined.y, outlined.z))
-                            .offset(double(outlined.x), double(outlined.y),
-                                    double(outlined.z)));
-                } else {
-                    renderer.clearSelection();
-                }
-                // **The crack follows the break, not the crosshair**: it is
-                // drawn on the cell the controller is damaging, at the stage
-                // interpolated between its last two ticks, and only while there
-                // is progress to show. See core/item/block_breaking.hpp.
-                const int crack = overlay.gamemode() == settings::Gamemode::Survival
-                                      ? breaker.crackStage(tickTimer.partialTicks())
-                                      : -1;
-                if (crack >= 0) {
-                    renderer.setBreakOverlay(
-                        aimWorld->blockAt(breaker.x(), breaker.y(), breaker.z()),
-                        aimWorld->dataAt(breaker.x(), breaker.y(), breaker.z()), breaker.x(),
-                        breaker.y(), breaker.z(), crack);
-                } else {
-                    renderer.clearBreakOverlay();
-                }
-            }
-        } else {
-            renderer.clearSelection();
-            renderer.clearBreakOverlay();
-        }
-
-        // **The billboard basis, once a frame.** `EntityFX.renderParticle` is
-        // handed five products of the camera's yaw and pitch; two vectors say
-        // the same thing and can be checked against the camera's own `look()`
-        // by eye -- both are perpendicular to it and to each other.
-        //
-        // The eye rather than the body: a particle is drawn relative to where
-        // the camera is, and in Creative the two are not the same place.
-        {
-            const float sy = std::sin(camera.yaw);
-            const float cy = std::cos(camera.yaw);
-            const float sp = std::sin(camera.pitch);
-            const float cp = std::cos(camera.pitch);
-            const mc::render::Billboard basis{cy, 0.0f, sy, -sy * sp, cp, cy * sp};
-            renderer.setParticles(particles.get(), basis, camera.x, camera.y, camera.z,
-                                  tickTimer.partialTicks());
-            // The item sprites turn to face the camera about the vertical axis
-            // only -- `playerViewY` in the original, which is the same yaw the
-            // basis above is built from, in degrees.
-            renderer.setItemEntities(droppedItems.get(), camera.yaw * 180.0f / kPi,
-                                     camera.pitch * 180.0f / kPi, camera.x, camera.y,
-                                     camera.z, tickTimer.partialTicks());
-            // Full-size cubes, not turned to face anybody -- see
-            // core/render/falling_block_mesh.hpp. It rides the item pass's eye
-            // and partial, which the call above just set.
-            renderer.setFallingBlocks(fallingBlocks.get());
-            // The same cube again, with a swell and a flash on it -- see
-            // core/render/primed_tnt_mesh.hpp. It rides the item pass's eye
-            // and partial too.
-            renderer.setPrimedTnt(primedTnt.get());
-            // Paintings do not move and do not interpolate, so this is the pool
-            // and nothing else -- it uses the eye the item pass just set.
-            renderer.setPaintings(paintings.get());
-            // Arrows ride the item pass's eye and partial too; unlike a
-            // painting they do interpolate, because they move.
-            renderer.setArrows(arrows.get());
-            renderer.setSnowballs(snowballs.get());
-            renderer.setBoats(boats.get());
-            // The animals, which interpolate like a boat and pose like nothing
-            // else in the build -- see core/render/mob_mesh.hpp.
-            renderer.setMobs(mobs.get());
-            // Whichever end of the session this console is: a guest reads the
-            // stream it is sent, a host reads what it is sending everybody
-            // else. Both are `RemoteEntities`.
-            renderer.setRemotePlayers(net != nullptr    ? &net->entities()
-                                      : host != nullptr ? &host->entities()
-                                                        : nullptr);
-            // The same pool again, for the markers on the bottom screen. The
-            // host's own entity id is fixed -- it is the first of the reserved
-            // ones -- and a guest is told theirs by the Login packet.
-            overlay.setSession(net != nullptr    ? &net->entities()
-                               : host != nullptr ? &host->entities()
-                                                 : nullptr,
-                               net != nullptr    ? net->selfEntityId()
-                               : host != nullptr ? mc::net::kFirstPlayerEntityId
-                                                 : 0);
-            renderer.setSpawners(spawners.get());
-            // The only entity pass that needs the world: a cart leans along the
-            // track rather than along its own motion.
-            renderer.setMinecarts(minecarts.get(), world.worldTick());
-            renderer.setShadows(menu.graphics().entityShadows, world.worldTick());
-            renderer.setWeather(menu.graphics().clouds, world.worldTick());
-            // Two textures and therefore two passes: the board off the entity
-            // sheet and the text off the pack's font.
-            renderer.setSigns(signs.get(), &menu.fontImage());
-            renderer.setChat(chat.get(), &menu.fontImage());
-            renderer.setRecordMessage(&recordMessage, tickTimer.partialTicks());
-            renderer.setVersionText(menu.graphics().showVersion ? mcver::kDisplay : nullptr);
-        }
+        // scaled by how lit the player's cell has been.
+        renderer.setWorldTime(dayTicks, tickTimer.partialTicks(), game->fogMedium(),
+                              game->fogBrightness(tickTimer.partialTicks()));
+        // The look is the port's -- a drag, a C-stick, a pad on loan -- and the game
+        // takes the answer, in a1.1.2's degrees.
+        game->faceTowards(camera.yaw * 180.0f / kPi, camera.pitch * 180.0f / kPi);
 
         // Each phase timed on its own. The frame period alone cannot tell a
         // console that is at its refresh rate from one that is struggling --
@@ -3710,7 +1837,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         const u64 beforeWalk = svcGetSystemTick();
         // From where the picture is taken, which in a third-person view is not the
         // eye: the walk has to reach what the boom can see.
-        const ctr::Camera walkCamera = viewCameraOf(camera);
+        const ctr::Camera walkCamera = shownCamera();
         const Frustum frustum = renderer.cullFrustum(walkCamera);
         renderer.setEntityFrustum(frustum, walkCamera.chunkX(), walkCamera.chunkZ());
         renderer.chunks().beginFrame(++frameCounter, frustum, walkCamera.chunkX(),
@@ -3725,30 +1852,14 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             if (guest != nullptr) {
                 guest->pump();
 
-                // **The host changed how the world is played.** The same
-                // hand-over the pause menu makes below, for the same reason:
-                // Spectator flies a bare camera and every other mode reads the
-                // camera off the body, so leaving Spectator has to put the body
-                // under the eye or the next tick teleports the player back to
-                // wherever it was last ticked.
+                // **The host changed how the world is played**, and this console plays
+                // it their way: the same hand-over the pause menu makes.
                 if (guest->takeRulesChange()) {
-                    const settings::Gamemode previousMode = overlay.gamemode();
-                    const settings::Gamemode mode = guest->gamemode();
-                    overlay.setGamemode(mode);
-                    difficulty = guest->difficulty();
-                    vitals.invulnerable = mode != settings::Gamemode::Survival;
-                    breaker.reset();
-                    if (previousMode == settings::Gamemode::Spectator
-                        && mode != settings::Gamemode::Spectator) {
-                        sneaking = false;
-                        placeBodyAtEye(body, camera, sneaking);
-                        sprintGesture.cancel();
-                    }
+                    overlay.setGamemode(guest->gamemode());
+                    game->setRules(guest->gamemode(), guest->difficulty());
                 }
             }
-            net->pump(world, renderer.chunks(), overlay, *chat,
-                      menu.fontImage().empty() ? nullptr : menu.fontImage().widths, body,
-                      camera);
+            net->pump(world, renderer.chunks(), *game, *chat, fontWidths());
             if (net->closed()) {
                 break;
             }
@@ -3757,70 +1868,29 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // The other half of the same moment, for a console that is hosting:
         // what the guests said, answered before anything reads the world, and
         // then the world itself on its way out to them.
+        //
+        // **The pose first**, because the pump is what logs a waiting guest in and
+        // tells them where this console stands: every guest from the lobby arrives on
+        // the world's first frame, and saw the host at 0, 0, 0 the other way round.
         if (host != nullptr) {
-            host->pump(world, renderer.chunks(), effects, *droppedItems, *fallingBlocks,
-                       *primedTnt, *chat,
-                       menu.fontImage().empty() ? nullptr : menu.fontImage().widths);
-            host->reportPose(body, camera);
+            host->reportPose(game->body(), game->camera(1.0f));
+            host->pump(world, renderer.chunks(), game->effects(), game->editableDrops(),
+                       game->editableFallingBlocks(), game->editablePrimedTnt(), *chat,
+                       fontWidths());
         }
 
-        // **The guests, as bodies in this world**, once a frame and before any
-        // tick: where each last said they stand, for every pool that asks about
-        // players.
-        guestBodyCount = host != nullptr
-                             ? host->arrowTargets(guestBodies, mc::net::WorldServer::kMaxPlayers)
-                             : 0;
-        scene.guests = guestBodies;
-        scene.guestCount = guestBodyCount;
-        entityBoxes.guests = guestBodies;
-        entityBoxes.guestCount = guestBodyCount;
-        // **Only once the host has said it shares them** does this console leave
-        // TNT, sand and the host's vehicles to the host -- an older host or a Java
-        // server never sends them, and then this console's own stay as they were.
-        {
-            const bool guestShares = net != nullptr && net->vehiclesShared();
-            scene.serverOwnsBlocks = guestShares;
-            boats->setGuest(guestShares);
-            minecarts->setGuest(guestShares);
-        }
-
-        // **Who the cave sound listens for**: `getClosestPlayer(x, y, z, 8)` in
-        // the block tick that `world.update` runs. The eye, because `posY` is
-        // the eye in a1.1.2; a free camera is where the eye is.
-        if (mc::tick::TickWorld* listening = world.worldTick()) {
-            if (overlay.gamemode() == settings::Gamemode::Spectator) {
-                listening->setListener(camera.x, camera.y, camera.z);
-            } else {
-                listening->setListener(body.x, body.eyeY(), body.z);
-            }
-        }
         const u64 beforeStream = svcGetSystemTick();
         world.update(renderer.chunks(), camera.chunkX(), camera.chunkZ(), budget);
 
-        // **A guest's fog ends where the ground it has been sent does.** The
-        // host sends nearest-first at the pace its link allows -- six chunks
-        // out at most -- so the fog follows the largest complete ring rather
-        // than the render distance setting: it opens up as columns arrive and
-        // closes in if the player outruns them. A ring's meshes need the ring
-        // beyond it, hence one less, unless that is as far as the host sends.
-        // Eased, because the ring grows in whole chunks.
+        // A guest's fog ends where the ground it has been sent does. See
+        // core/render/guest_fog.hpp.
         if (world.remote()) {
             const int distance = renderer.config().meshDistance;
             const int limit =
                 distance < world.serverViewRadius() ? distance : world.serverViewRadius();
-            const int complete = world.completeRadius(limit);
-            const float target =
-                complete >= limit ? float(limit) : float(complete - 1 > 2 ? complete - 1 : 2);
-            if (guestFogChunks <= 0.0f) {
-                guestFogChunks = target;  // a world just opened: no fade from nothing
-            } else {
-                const float rate = target > guestFogChunks ? 1.5f : 4.0f;
-                const float step = dt * rate < 1.0f ? dt * rate : 1.0f;
-                guestFogChunks += (target - guestFogChunks) * step;
-            }
-            renderer.setFogChunks(guestFogChunks);
-        } else if (guestFogChunks != 0.0f) {
-            guestFogChunks = 0.0f;
+            renderer.setFogChunks(guestFog.step(limit, world.completeRadius(limit), dt));
+        } else {
+            guestFog.reset();
             renderer.setFogChunks(0.0f);
         }
 
@@ -3844,1015 +1914,307 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // section out of the draw list a frame before its replacement existed,
         // which is what made edited chunks flash transparent.
         const int ticksDue = tickTimer.elapsedTicks();
-        editTick += i64(ticksDue);
+        const float partial = tickTimer.partialTicks();
         renderer.advanceCloudTicks(ticksDue);
 
-        // **The body runs on the world's ticks, not on frames.** A gravity of
-        // 0.08 a tick and a drag of 0.98 a tick mean nothing at any other rate;
-        // scaling them by a frame time would be a different game that happened
-        // to look similar. A frame spanning no tick moves the player not at
-        // all, and one spanning three moves them three times.
-        if (overlay.gamemode() != settings::Gamemode::Spectator) {
-            // Reach, break and place. Before the body's tick, so the edit and
-            // the movement in one frame see the same world.
-            //
-            // **Suspended while the bottom screen is focused**, because the
-            // shoulders are the palette's pager then. One press does one thing;
-            // see Overlay::handleFocusedInput.
-            if (!overlay.uiFocused() && !wasDead) {
-                const ChatSink chatSink{
-                    chat.get(), menu.fontImage().empty() ? nullptr : menu.fontImage().widths};
-                editBlocks(world, renderer.chunks(), camera, body, overlay, down, held,
-                           editTick, &lastEditTick, effects, &hand, chatSink, &breaker,
-                           &vitals, net, host, &pendingContainer);
-                if (pendingContainer.open) {
-                    pendingContainer.open = false;
-                    const mc::u32 cart = pendingContainer.cart;
-                    pendingContainer.cart = 0;
-                    // **Protocol 2 has no window packets at all**, so a chest's or
-                    // a furnace's contents never reach this console by themselves.
-                    // A host that is this port sends them on request
-                    // (`packet::TileOpen`), and the screen opens when they arrive;
-                    // anything else cannot open one, and says so rather than
-                    // ignoring the click. A workbench holds nothing.
-                    const bool hostOwned =
-                        net != nullptr
-                        && (cart != 0
-                            || pendingContainer.kind
-                                   != mc::tick::TickWorld::ContainerKind::Workbench);
-                    if (hostOwned) {
-                        const int cartIndex = cart != 0 ? minecarts->indexOfId(cart) : -1;
-                        const mc::i32 cartEntity =
-                            cartIndex >= 0 ? (*minecarts)[cartIndex].entityId : 0;
-                        if (cart != 0 ? !net->vehiclesShared() || cartEntity == 0
-                                      : !net->extensionsAllowed()) {
-                            chat->post(chatSink.widths,
-                                       cart != 0
-                                           ? "Chest minecarts need a newer protocol than this "
-                                             "server speaks."
-                                           : "Chests and furnaces need a newer protocol than "
-                                             "this server speaks.");
-                        } else {
-                            pendingTile = PendingTile{};
-                            pendingTile.waiting = true;
-                            pendingTile.cart = cart != 0;
-                            pendingTile.cartId = cart;
-                            pendingTile.cartEntity = cartEntity;
-                            pendingTile.kind = pendingContainer.kind;
-                            pendingTile.x = pendingContainer.x;
-                            pendingTile.y = pendingContainer.y;
-                            pendingTile.z = pendingContainer.z;
-                            pendingTile.askedAtMs = ctr::nowMillis();
-                            if (cart != 0) {
-                                net->openTile(cartEntity, mc::net::kCartTileY, 0);
-                            } else {
-                                net->openTile(pendingContainer.x, pendingContainer.y,
-                                              pendingContainer.z);
-                            }
-                        }
-                    } else if (mc::tick::TickWorld* screenWorld = world.worldTick()) {
-                        if (cart != 0) {
-                            overlay.openMinecartChest(*screenWorld, *minecarts, cart);
-                        } else {
-                            overlay.openContainer(*screenWorld, pendingContainer.kind,
-                                                  pendingContainer.x, pendingContainer.y,
-                                                  pendingContainer.z);
-                        }
-                    }
-                }
+        // **What a press does, and then what the due ticks do.** The click and the
+        // gestures are read once a frame; the body, the entities and the blocks run at
+        // the world's 20 Hz, because a gravity of 0.08 a tick means nothing at any
+        // other rate.
+        //
+        // **Suspended while a screen has the buttons**: the pause menu a session runs
+        // under, a focused bottom screen, and the game-over screen. The last two by what
+        // they were when the frame began as well: the A that asks to respawn, or presses
+        // a sign's Done, has closed its screen by here and would drop a stack too.
+        Hands hands;
+        hands.down = down;
+        hands.held = held;
+        hands.stickHeld = stickHeld;
+        hands.screenUp = pauseMenuUp || overlay.uiFocused() || screenHadButtons || wasDead;
+        hands.backIsScreens = backHeldByScreen;
+        hands.containerTakesY = overlay.containerTakesY();
+        hands.viewTapped = viewTapped;
+        const play::GameInput input = readGameInput(hands, *game, controls);
+        game->frame(input, dt, gameTicks, partial);
+        gameTicks += i64(ticksDue);
 
-                // **A drops one of what is in the hand.** a1.1.2 has no drop
-                // key at all -- `dropOneItem` does not exist in it and the only
-                // callers of `dropPlayerItem` in the jar are the inventory
-                // screens spilling the stack on the cursor -- so the button is
-                // ours and the throw underneath it is the game's. A is the one
-                // going spare out here: focused, it is the bottom screen's
-                // pick, and this branch is the unfocused one. It used to be
-                // flight's held boost as well; that is gone.
-                //
-                // **The entity first, the stack second.** The pool can be full,
-                // and taking the item off the hand for an entity that was
-                // refused would destroy it. See Overlay::dropHeldItem.
-                if ((down & KEY_A) != 0) {
-                    if (mc::tick::TickWorld* dropWorld = world.worldTick()) {
-                        const mc::item::Inventory& inv = overlay.inventory();
-                        const mc::item::ItemId held = inv.selectedItem();
-                        const mc::u32 refusedBefore = droppedItems->refused();
-                        if (held != 0
-                            && droppedItems->dropFromPlayer(
-                                   *dropWorld, body.x, body.posY, body.z,
-                                   camera.yaw * 180.0f / kPi,
-                                   camera.pitch * 180.0f / kPi, held, 1,
-                                   inv.at(inv.selected).damage)) {
-                            overlay.dropHeldItem();
-                        } else if (droppedItems->refused() != refusedBefore) {
-                            chatSink.limitReached(mc::item::LimitedEntity::DroppedItem);
-                        }
-                    }
-                }
-            }
-
-            // **A guest's chest or furnace, once the host has answered -- or given
-            // up on it.** Five seconds: a host that is not answering is not going
-            // to, and a click that silently did nothing is worse than a sentence.
-            if (net != nullptr && pendingTile.waiting) {
-                const bool arrived =
-                    pendingTile.cart
-                        ? net->tileArrived(pendingTile.cartEntity, mc::net::kCartTileY, 0)
-                        : net->tileArrived(pendingTile.x, pendingTile.y, pendingTile.z);
-                if (arrived) {
-                    pendingTile.waiting = false;
-                    if (mc::tick::TickWorld* screenWorld = world.worldTick()) {
-                        if (pendingTile.cart) {
-                            overlay.openMinecartChest(*screenWorld, *minecarts,
-                                                      pendingTile.cartId);
-                        } else {
-                            overlay.openContainer(*screenWorld, pendingTile.kind, pendingTile.x,
-                                                  pendingTile.y, pendingTile.z);
-                        }
-                    }
-                    tileClicksSent = overlay.containerClicks();
-                } else if (ctr::nowMillis() - pendingTile.askedAtMs > 5000
-                           || net->takeTileClosed()) {
-                    pendingTile.waiting = false;
-                    net->closeTile();
-                    chat->post(menu.fontImage().empty() ? nullptr : menu.fontImage().widths,
-                               "The host did not open that.");
-                }
-            }
-            // **And the host is told what the open screen now holds**, because on a
-            // guest its contents are the host's and this console only mirrors them.
-            // Only a difference is sent. And when the screen shuts, by whichever
-            // road, the host stops watching it.
-            if (net != nullptr) {
-                const bool shared = overlay.containerOpen()
-                                    && overlay.containerKind() != mc::item::ScreenKind::Workbench;
-                if (shared && overlay.containerClicks() != tileClicksSent) {
-                    tileClicksSent = overlay.containerClicks();
-                    const mc::tick::TickWorld* screenWorld = world.worldTick();
-                    const mc::item::ContainerSession& open = overlay.containerSession();
-                    if (open.kind() == mc::item::ScreenKind::MinecartChest) {
-                        net->sendCartEdits(*minecarts, open.minecartChest());
-                    } else if (screenWorld != nullptr) {
-                        net->sendTileEdits(*screenWorld, open.x(), open.y(), open.z());
-                    }
-                }
-                if (tileScreenUp && !shared) {
-                    net->closeTile();
-                }
-                tileScreenUp = shared;
-                // The host broke it, or it went some other way, under an open
-                // screen.
-                if (shared && net->takeTileClosed()) {
-                    overlay.closeContainerIntoInventory();
-                }
-            }
-
-            // **X throws the whole of a stack picked up on the bottom screen**,
-            // which is the original's click outside an open container window
-            // rather than its drop key -- see Overlay::throwRequest.
-            //
-            // **Outside the focus guard above**, unlike A's single drop: a
-            // stack is picked up *with* the screen focused, so a throw that
-            // only ran unfocused could never be asked for in the first place.
-            // The press itself is the Overlay's and is already spent there.
-            if (const mc::item::ItemStack* throwing = overlay.throwRequest()) {
-                mc::tick::TickWorld* dropWorld = world.worldTick();
-                const mc::u32 refusedBefore = droppedItems->refused();
-                // The entity first and the stack second, for the reason the A
-                // path gives: a refused spawn must not have spent anything.
-                if (dropWorld != nullptr
-                    && droppedItems->dropFromPlayer(
-                           *dropWorld, body.x, body.posY, body.z, camera.yaw * 180.0f / kPi,
-                           camera.pitch * 180.0f / kPi, mc::item::ItemId(throwing->id),
-                           int(throwing->count), throwing->damage)) {
-                    overlay.finishThrow();
+        // **A chest, a workbench or a furnace the click opened.** Protocol 2 has no
+        // window packets at all, so on a guest a chest's or a furnace's contents never
+        // reach this console by themselves. A host that is this port sends them on
+        // request (`packet::TileOpen`), and the screen opens when they arrive;
+        // anything else cannot open one, and says so rather than ignoring the click. A
+        // workbench holds nothing.
+        const play::ContainerRequest asked = game->takeContainerRequest();
+        const u32 askedCart = game->takeMinecartChestRequest();
+        if (asked.open || askedCart != 0) {
+            const bool hostOwned =
+                net != nullptr
+                && (askedCart != 0
+                    || asked.kind != mc::tick::TickWorld::ContainerKind::Workbench);
+            if (hostOwned) {
+                const int cartIndex =
+                    askedCart != 0 ? game->minecarts().indexOfId(askedCart) : -1;
+                const i32 cartEntity =
+                    cartIndex >= 0 ? game->minecarts()[cartIndex].entityId : 0;
+                if (askedCart != 0 ? !net->vehiclesShared() || cartEntity == 0
+                                   : !net->extensionsAllowed()) {
+                    chat->post(fontWidths(),
+                               askedCart != 0
+                                   ? "Chest minecarts need a newer protocol than this "
+                                     "server speaks."
+                                   : "Chests and furnaces need a newer protocol than "
+                                     "this server speaks.");
                 } else {
-                    if (droppedItems->refused() != refusedBefore) {
-                        const ChatSink throwSink{chat.get(), menu.fontImage().empty()
-                                                                 ? nullptr
-                                                                 : menu.fontImage().widths};
-                        throwSink.limitReached(mc::item::LimitedEntity::DroppedItem);
-                    }
-                    overlay.cancelThrow();
-                }
-            }
-
-            // **The open container screen, and what shutting one left.** A
-            // furnace cooks under an open screen and a chest can be blown up
-            // under one, so it is re-read every frame; the cursor and a
-            // crafting grid go on the ground the way a throw does, and one the
-            // pool refuses goes back into the inventory.
-            overlay.tickContainer(world.worldTick());
-            while (const mc::item::ItemStack* closing = overlay.closedStack()) {
-                mc::tick::TickWorld* dropWorld = world.worldTick();
-                const bool spawned =
-                    dropWorld != nullptr
-                    && droppedItems->dropFromPlayer(
-                           *dropWorld, body.x, body.posY, body.z, camera.yaw * 180.0f / kPi,
-                           camera.pitch * 180.0f / kPi, mc::item::ItemId(closing->id),
-                           int(closing->count), closing->damage);
-                overlay.finishClosedStack(spawned);
-            }
-
-            // a method of another original class: everything the player threw this frame is the
-            // server's to make, and the client keeps none of it.
-            if (net != nullptr) {
-                net->forwardDrops(*droppedItems);
-            }
-
-            tick::TickWorld* tickWorld = world.worldTick();
-            if (tickWorld != nullptr) {
-                // **The body's ticks write blocks**, and they do it outside
-                // `stepTicks`: `moveEntity`'s tail tramples farmland and arms
-                // pressure plates. Held for the whole of the body loop rather
-                // than per write, and it is what keeps a trampled furrow from
-                // leaving its crop standing on screen. See
-                // WorldStreamer::RenderBracket.
-                mc::render::WorldStreamer::RenderBracket draws(world, renderer.chunks());
-                mc::entity::PlayerInput bodyInput =
-                    readBodyInput(camera, stickHeld, sneaking, controls);
-                // **A dead player does not move**: the game-over screen owns
-                // the buttons, and the body falls where it lies.
-                //
-                // **And neither does a player with the pause menu open**, for
-                // the same reason and by the same rule -- a screen is open, so
-                // nothing reaches the player. `held` is already zero by here;
-                // the stick is not, because `readBodyInput` reads the pad off
-                // the hardware itself.
-                if (!vitals.alive() || pauseMenuUp) {
-                    bodyInput.strafe = 0.0f;
-                    bodyInput.forward = 0.0f;
-                    bodyInput.jump = false;
-                    bodyInput.sneak = false;
-                    bodyInput.sprint = false;
-                }
-                // **A focused bottom screen has the stick and B**, which is
-                // a1.1.2's own rule rather than an addition: an open
-                // `GuiScreen` is what stops the original reading the movement
-                // keys at all, and every focused page here is a screen in that
-                // sense. The stick is panning a map or walking a cursor -- see
-                // `Overlay::uiCursorActive` -- and B is the back button;
-                // walking and jumping off the same press would be one control
-                // doing two things, which is what the focus exists to prevent.
-                //
-                // Y is left alone: nothing focused reads it.
-                if (overlay.uiFocused()) {
-                    bodyInput.strafe = 0.0f;
-                    bodyInput.forward = 0.0f;
-                    bodyInput.jump = false;
-                }
-                // **And the press that closed a screen is still not a jump.**
-                // The screen went on the press; the finger is still on B for a
-                // few frames after it, by which time `uiFocused` is false and
-                // the guard above has nothing left to say. See
-                // `backHeldByScreen`.
-                if (backHeldByScreen) {
-                    bodyInput.jump = false;
-                }
-                // **The double-tap sprint**, read once a frame off the same
-                // stick and handed to every tick this frame owes.
-                //
-                // **Creative only, because a1.1.2 has no sprint at all.** The
-                // gesture is the console editions' and the speed is Beta's, so
-                // it belongs with the other thing in this build that is openly
-                // not this version's -- Creative itself. Survival gets a1.1.2's
-                // walk, unmodified, which is the whole point of Survival here.
-                //
-                // Suppressed wherever the stick is not the player's -- a
-                // focused bottom screen, a panned map -- and while flying,
-                // which has one flat speed and nothing for a gesture to change.
-                // `uiFocused` now covers the panned map as well -- it is one
-                // of the screens the stick belongs to -- so the second flag it
-                // used to need is gone rather than merely redundant.
-                bodyInput.sprint = readSprint(
-                    sprintGesture, bodyInput, sinceStart,
-                    overlay.gamemode() != settings::Gamemode::Creative || flying
-                        || overlay.uiFocused());
-                for (int i = 0; i < ticksDue; ++i) {
-                    // **The hand, first and unconditionally.** `Minecraft.i()`
-                    // runs `ItemRenderer.updateEquippedItem` once a tick with a
-                    // world open, and `EntityPlayer.onUpdate` runs the arm
-                    // swing -- neither cares whether the player is walking,
-                    // flying or in a boat, and the riding branch below returns
-                    // early. See core/render/held_item.hpp.
-                    hand.tick(overlay.inventory().selectedItem());
-                    // `InventoryPlayer.decrementAnimations`, the pickup pop.
-                    overlay.tickInventoryAnimations();
-                    // `prevDistanceWalkedModified` and `prevCameraYaw`/`Pitch`,
-                    // taken at the top of the tick as the jar takes them.
-                    bobPrevWalked = body.distanceWalked;
-                    bobPrevAmp = bobAmp;
-                    bobPrevTilt = bobTilt;
-                    // `EntityRenderer.updateRenderer`, which `Minecraft.runTick` runs beside it: the
-                    // light at the floor of the player's position. A world
-                    // not there to ask reads as full light.
-                    {
-                        float light = 1.0f;
-                        if (const mc::tick::TickWorld* lit = world.worldTick()) {
-                            light = mc::world::lightBrightness(lit->lightValue(
-                                mc::MathHelper::floorDouble(body.x),
-                                int(mc::MathHelper::floorDouble(body.posY)),
-                                mc::MathHelper::floorDouble(body.z)));
-                        }
-                        fogBrightness.tick(light, settings.renderDistance);
-                    }
-
-                    // **The owed spawn lift, and it has to run before `y()`.**
-                    //
-                    // This used to sit down in the mover, below -- which put a
-                    // whole `onEntityUpdate` in front of it, run against a body
-                    // still standing where `respawnBody` left it. That is
-                    // `spawnY + 1`, and `spawnY` is 64 whatever the ground
-                    // there is doing, so as often as not it is inside a
-                    // hillside. `EntityLiving`'s method asks whether the eye is in an opaque
-                    // block and takes a point off for it, so a fresh Survival
-                    // world greeted the player with half a heart gone and
-                    // nothing on screen to say why.
-                    //
-                    // a1.1.2 cannot have that bug: `Entity`'s method is called from the
-                    // constructor, so the body is out of the ground before
-                    // anything ticks it at all. The order is the same here now
-                    // -- lift, then `y()`, then move -- and the wait for the
-                    // column is the whole of what is left of the difference.
-                    // See `liftIntoTheWorld`.
-                    //
-                    // **Flight is left out**, as the mover leaves it out: a
-                    // Creative player under their own power is not waiting for
-                    // the ground to arrive under them.
-                    bool spawnHolding = false;
-                    if (respawnPending && !flying) {
-                        if (++spawnWaitTicks < kSpawnWaitTicks
-                            && !tickWorld->chunkResident(body.chunkX(), body.chunkZ())) {
-                            // Held where it was put until its column arrives.
-                            // See `respawnPending`.
-                            spawnHolding = true;
-                        } else {
-                            if (spawnLiftOwed) {
-                                liftIntoTheWorld(body, *tickWorld, &camera);
-                            }
-                            respawnPending = false;
-                            spawnLiftOwed = false;
-                            spawnWaitTicks = 0;
-                        }
-                    }
-
-                    // **`Entity.onEntityUpdate`'s splash, which the player has
-                    // to be given explicitly.** `PlayerBody::tick` is
-                    // `onLivingUpdate` and `moveEntityWithHeading`; `y()` runs
-                    // before both, and the animals reach it inside
-                    // `MobSystem::updateCounters`. So this is the player's
-                    // `y()`, and it belongs here rather than in the body for
-                    // the reason `PlayerBody::updateWaterEntry` gives.
-                    //
-                    // **Before the riding branch**, which returns early: a
-                    // player rowing a boat into a lake still splashes, and in
-                    // the jar so does the boat, separately and at its own
-                    // volume.
-                    //
-                    // The volume comes off the motion the *previous* tick
-                    // left, which is the whole character of the sound: a dive
-                    // from a cliff is loud and wading in is not. The position
-                    // is the feet -- `posY - yOffset`, and the player's
-                    // `yOffset` is 1.62 -- which is what `playSoundAtEntity`
-                    // passes and what the footstep below already uses.
-                    //
-                    // **Skipped entirely while the body is held for its
-                    // column.** It is standing at an unlifted spawn point in a
-                    // chunk that is not there yet; `y()` against that is the
-                    // suffocation the lift above exists to prevent, and a
-                    // splash off water that has not streamed in would be a
-                    // sound with nothing under it.
-                    if (!spawnHolding) {
-                        const mc::entity::WaterEntryResult wet =
-                            body.updateWaterEntry(*tickWorld);
-                        if (wet.splash) {
-                            sound.playSoundAt(mc::entity::kSplashSound, body.x,
-                                              body.posY - double(mc::entity::kEyeHeight), body.z,
-                                              wet.volume,
-                                              mc::entity::splashPitch(pickupRand));
-                            // ...and the spray. The player is 0.6 across, so
-                            // thirteen bubbles and thirteen splashes off the
-                            // surface of the cell the feet are in. See
-                            // core/entity/water_entry.hpp.
-                            mc::entity::waterEntryParticles(
-                                *tickWorld, pickupRand, body.x, body.box.minY, body.z,
-                                body.width, body.motionX, body.motionY, body.motionZ);
-                        }
-
-                        // **The rest of `onEntityUpdate`, and `onLivingUpdate`'s
-                        // regeneration**: fire, lava, the void, suffocation,
-                        // drowning, the counters and death -- after the water
-                        // branch, which puts a fire out first, and before the
-                        // body moves. See PlayerVitals::tick.
-                        harm.world = tickWorld;
-                        harm.difficulty = int(difficulty);
-                        harm.yawDegrees = camera.yaw * 180.0f / kPi;
-                        harm.tick(wet.inWater);
-                    }
-
-                    // `Minecraft.a(IZ)V` -- **Survival's held button, once a
-                    // tick**: a method of another original class on the block under the crosshair
-                    // while R is down on one, a method of another original class -- reset -- on every tick
-                    // it is not. Before the body moves, as `runTick` runs it
-                    // before the world updates its entities.
-                    if (overlay.gamemode() == settings::Gamemode::Survival) {
-                        breaker.update();
-                        bool digging = false;
-                        if (vitals.alive() && !overlay.uiFocused() && !wasDead
-                            && (held & KEY_R) != 0) {
-                            float lx = 0.0f;
-                            float ly = 0.0f;
-                            float lz = 0.0f;
-                            camera.look(&lx, &ly, &lz);
-                            const mc::entity::RayHit aim = mc::entity::rayTrace(
-                                *tickWorld, camera.x, camera.y, camera.z, double(lx),
-                                double(ly), double(lz));
-                            const mc::item::EntityTarget onEntity = mc::item::pickEntity(
-                                effects.entities, camera.x, camera.y, camera.z, double(lx),
-                                double(ly), double(lz), aim);
-                            if (aim.hit && !onEntity.found()) {
-                                mc::item::BreakContext dig{*tickWorld, overlay.editInventory(),
-                                                           effects};
-                                dig.eyeInWater = mc::entity::playerEyeInWater(*tickWorld, body);
-                                dig.onGround = body.onGround;
-                                const auto dug = tickWorld->blockAt(aim.x, aim.y, aim.z);
-                                if (breaker.damage(dig, aim.x, aim.y, aim.z, int(aim.face))) {
-                                    overlay.inventoryEdited();
-                                }
-                                if (net != nullptr) {
-                                    net->digProgress(
-                                        aim.x, aim.y, aim.z, int(aim.face),
-                                        tickWorld->blockAt(aim.x, aim.y, aim.z) != dug,
-                                        int(overlay.inventory().selectedItem()));
-                                }
-                                digging = true;
-                            }
-                        }
-                        if (!digging) {
-                            breaker.reset();
-                            if (net != nullptr) {
-                                net->digStop();
-                            }
-                        }
-                    }
-
-                    // **The tail of the player's tick, which both branches below reach.**
-                    // It used to sit at the bottom of the walking branch, and the riding
-                    // one left the loop early past all of it: a rider picked nothing up,
-                    // took no blow until they got out, saw every other entity stand
-                    // still, and -- on a guest -- sent neither where they were nor where
-                    // the boat went.
-                    const auto finishPlayerTick = [&]() {
-                        // The walk, from the distance covered -- the same arithmetic
-                        // `RemoteEntities::tick` does for a visitor.
-                        {
-                            mc::net::RemotePlayer& me = *selfBody;
-                            const double mx = body.x - body.prevX;
-                            const double mz = body.z - body.prevZ;
-                            float speed = float(std::sqrt(mx * mx + mz * mz)) * 4.0f;
-                            speed = speed > 1.0f ? 1.0f : speed;
-                            me.prevLimbAmount = me.limbAmount;
-                            me.prevRenderYaw = me.renderYaw;
-                            me.yaw = camera.yaw * 180.0f / kPi;
-                            me.limbAmount += (speed - me.limbAmount) * 0.4f;
-                            me.limbSwing += me.limbAmount;
-                            me.turnBody(mx, mz);
-                            ++me.ticksExisted;
-                        }
-                        // **Walking over what is lying about**, once per tick.
-                        // `EntityPlayer.onUpdate` expands its own box by a block on
-                        // the two horizontal axes and by nothing on y before it
-                        // asks the world what is inside -- so an item is reached
-                        // from a step away sideways and never from a floor below.
-                        //
-                        // **A corpse picks nothing up.** `EntityPlayer`'s method guards the whole
-                        // sweep with the health-above-zero check, and it has to:
-                        // death drops
-                        // the inventory at the player's feet with the pool's own
-                        // pickup delay on it, and the death screen stands there for
-                        // longer than that delay. Without the guard the body
-                        // vacuums its own grave back up and the player respawns
-                        // holding everything, which is what "dying did not drop my
-                        // items" looks like from the outside.
-                        // **Nobody picks anything up on a multiplayer client.** The
-                        // server decides who collected what and says so with
-                        // Collect and Add To Inventory; a client that also took it
-                        // would be holding an item the server never gave it.
-                        //
-                        // **The player's own arrows are in the same sweep** --
-                        // `EntityArrow`'s method is called from the same loop as `EntityItem`'s method,
-                        // with the same pop. Only arrows this session's player
-                        // loosed, stuck and still: see `ArrowSystem::collect`.
-                        const AABB reach = body.box.expand(1.0, 0.0, 1.0);
-                        const bool sweeps = vitals.alive() && net == nullptr;
-                        int picked = sweeps ? overlay.collectItems(*droppedItems, reach) : 0;
-                        if (sweeps && arrows != nullptr) {
-                            picked += overlay.collectArrows(*arrows, reach);
-                        }
-                        for (int p = 0; p < picked; ++p) {
-                            // `random.pop` at volume 0.2, and the pitch is the
-                            // original's expression rather than a constant: two
-                            // draws subtracted, so most pickups land near 2.0 and
-                            // few at the edges.
-                            const float pitch =
-                                ((pickupRand.nextFloat() - pickupRand.nextFloat()) * 0.7f
-                                 + 1.0f) * 2.0f;
-                            sound.playSoundAt("random.pop", body.x,
-                                              body.posY - double(mc::entity::kEyeHeight),
-                                              body.z, 0.2f, pitch);
-                        }
-
-                        // a method of another original class, at the end of the player's tick, and the other
-                        // entities' own.
-                        if (net != nullptr) {
-                            net->tick(body, camera, overlay.inventory(), tickWorld,
-                                      vitals.alive());
-                        }
-                        // **A host has the same bodies to walk and no session to
-                        // do it.** Its guests are entities exactly as they are on
-                        // a guest's screen; the only difference is where the
-                        // packets describing them came from. See
-                        // `WorldServer::setLocalSink`.
-                        if (host != nullptr) {
-                            host->tickEntities(tickWorld);
-                            host->reportStance(body.sneaking, vitals.alive());
-                            host->reportHeld(int(overlay.inventory().selectedItem()));
-                            host->reportArmour(overlay.inventory());
-                        }
-
-                        // **A blow from another console, on the tick it arrived.**
-                        // No health crosses the link -- protocol 2 has no packet
-                        // for it -- so the wire carries only who swung and with
-                        // what, and the cost is worked out here by the same
-                        // `damageVsEntity` lookup the attacker's own console would
-                        // have used. `Other` rather than `Monster`: `EntityPlayer`'s method
-                        // scales by difficulty only for a `EntityMob` or a `EntityArrow`, and a
-                        // player is neither. See core/net/entities.hpp.
-                        mc::net::IncomingHit hit;
-                        const bool struck = net != nullptr    ? net->takeHit(&hit)
-                                            : host != nullptr ? host->takeHit(&hit)
-                                                              : false;
-                        if (struck) {
-                            // **An arrow is `EntityArrow`'s four, scaled by difficulty** as
-                            // `DamageSource::Arrow` -- the host's own player takes it
-                            // that way, so a guest does too -- a blow is the hand that
-                            // dealt it, and a mob's is that mob's, already priced by
-                            // `hitFrom`.
-                            const int amount =
-                                hit.mobDamage > 0 ? hit.mobDamage
-                                : hit.arrow       ? mc::entity::kArrowDamage
-                                                  : int(mc::item::def(mc::item::ItemId(hit.item))
-                                                            .damageVsEntity);
-                            // **Except a mob's on a Creative player**, who is not hunted
-                            // at home and is not hurt by a blast either: the host cannot
-                            // know this console's mode, so this end draws the line.
-                            const bool spared =
-                                hit.mobDamage > 0
-                                && overlay.gamemode() != mc::settings::Gamemode::Survival;
-                            if (amount > 0 && !spared) {
-                                harm.world = tickWorld;
-                                harm.difficulty = int(difficulty);
-                                harm.yawDegrees = camera.yaw * 180.0f / kPi;
-                                harm.deal(amount,
-                                          hit.mobDamage > 0
-                                              ? (hit.monster ? mc::entity::DamageSource::Monster
-                                                             : mc::entity::DamageSource::Other)
-                                          : hit.arrow ? mc::entity::DamageSource::Arrow
-                                                      : mc::entity::DamageSource::Other,
-                                          hit.fromX, hit.fromZ);
-                            }
-                        }
-
-                        // **The host's TNT or creeper went off near this player**: `Explosion`'s
-                        // phase two, worked out on this console over its own blocks, as
-                        // the host's own player's is -- the cost and the push, which `Explosion`
-                        // adds straight to the motion. Creative is not hurt by a blast,
-                        // as it is not by one at home. See `net::IncomingBlast`.
-                        mc::net::IncomingBlast blast;
-                        if (net != nullptr && net->takeBlast(&blast)
-                            && overlay.gamemode() == mc::settings::Gamemode::Survival) {
-                            harm.world = tickWorld;
-                            harm.difficulty = int(difficulty);
-                            harm.yawDegrees = camera.yaw * 180.0f / kPi;
-                            harm.deal(blast.damage,
-                                      blast.monster ? mc::entity::DamageSource::Monster
-                                                    : mc::entity::DamageSource::World,
-                                      blast.fromX, blast.fromZ);
-                            body.motionX += blast.vx;
-                            body.motionY += blast.vy;
-                            body.motionZ += blast.vz;
-                        }
-
-                        // **`Entity`'s method's tail for each guest**, on the host's own
-                        // world -- what a1.1.2's server runs for every player it moves,
-                        // and the two places a body writes to the world by walking on
-                        // it: the blocks their box overlaps, which is the pressure
-                        // plate, and the cell underfoot once per step, which is farmland
-                        // trampling and redstone ore lighting. The cactus is not here:
-                        // what touching one costs is the guest's console's, as all their
-                        // health is. See core/entity/remote_walk.hpp.
-                        if (host != nullptr) {
-                            mc::entity::RemoteWalk walks[mc::net::WorldServer::kMaxPlayers];
-                            for (int g = 0; g < guestBodyCount; ++g) {
-                                const mc::entity::RemoteTarget& guest = guestBodies[g];
-                                // How they stand, from the host's own copy of them.
-                                bool crouched = false;
-                                bool riding = false;
-                                const mc::net::RemoteEntities& bodies = host->entities();
-                                for (int i = 0; i < bodies.playerCount(); ++i) {
-                                    if (bodies.player(i).id == guest.entityId) {
-                                        crouched = bodies.player(i).sneaking;
-                                        riding = bodies.player(i).riding;
-                                        break;
-                                    }
-                                }
-                                // Their walk so far, kept by id across ticks and across
-                                // the list reordering as guests come and go.
-                                mc::entity::RemoteWalk walk;
-                                walk.entityId = guest.entityId;
-                                for (const mc::entity::RemoteWalk& kept : guestWalks) {
-                                    if (kept.entityId == guest.entityId) {
-                                        walk = kept;
-                                        break;
-                                    }
-                                }
-                                const double gx = (guest.box.minX + guest.box.maxX) * 0.5;
-                                const double gz = (guest.box.minZ + guest.box.maxZ) * 0.5;
-                                mc::i32 bx = 0;
-                                int by = 0;
-                                mc::i32 bz = 0;
-                                if (walk.step(*tickWorld, gx, guest.box.minY, gz, crouched, riding,
-                                              &bx, &by, &bz)) {
-                                    mc::tick::entityWalkedOnBlock(*tickWorld, bx, by, bz);
-                                }
-                                walks[g] = walk;
-                                mc::tick::entityCollidedWithBlocks(*tickWorld, guest.box);
-                            }
-                            for (int g = 0; g < mc::net::WorldServer::kMaxPlayers; ++g) {
-                                guestWalks[g] = walks[g];
-                            }
-                        }
-                    };
-
-                    // **Riding, which is neither walking nor flying.**
-                    //
-                    // The body keeps turning the stick into motion exactly as
-                    // it would on foot -- `EntityLiving` never checks whether
-                    // it is riding -- and the vehicle reads that motion and
-                    // hands back a seat. See PlayerBody::tickRiding.
-                    //
-                    // **Y dismounts**, which is the sneak button and is what
-                    // the original uses. It is tested before the tick so that
-                    // the tick the button is pressed on is a walking one.
-                    //
-                    // Still the held button rather than the crouch toggle: a
-                    // rider has no crouch -- `yIsSpokenFor` above suppresses
-                    // the toggle and stands the player up for as long as they
-                    // are in a seat -- so Y here means one thing only.
-                    const bool inBoat = boats->riddenIndex() >= 0;
-                    const bool inCart = minecarts->riddenIndex() >= 0;
-                    // **A saddled pig is the third thing that can be ridden**,
-                    // and the one that steers itself: `mv` reads nothing from
-                    // its rider, so the movement keys still become the
-                    // *player's* motion and go nowhere, and the pig walks where
-                    // its own AI says. See core/entity/mob.hpp.
-                    const bool onPig = mobs->riddenIndex() >= 0;
-                    if (inBoat || inCart || onPig) {
-                        if ((held & KEY_Y) != 0) {
-                            // **Getting off puts the player on the roof**, not
-                            // in the seat: that is `mountEntity`'s own tail
-                            // (see core/entity/rider.hpp), and with a boat and
-                            // a minecart now solid it is a place to stand
-                            // rather than a place to sink through.
-                            const mc::entity::RiderSeat leftBoat = boats->dismount();
-                            const mc::entity::RiderSeat leftCart = minecarts->dismount();
-                            const mc::entity::RiderSeat leftPig = mobs->dismount();
-                            const mc::entity::RiderSeat off =
-                                leftBoat.valid ? leftBoat
-                                               : (leftCart.valid ? leftCart : leftPig);
-                            if (off.valid) {
-                                body.setFeet(off.x, off.y, off.z);
-                            }
-                        } else {
-                            mc::entity::VehicleRider seat;
-                            seat.present = true;
-                            seat.motionX = body.motionX;
-                            seat.motionZ = body.motionZ;
-                            mc::entity::RiderSeat where;
-                            if (inBoat) {
-                                boats->tick(*tickWorld, seat);
-                                where = boats->seat();
-                            } else if (inCart) {
-                                minecarts->tick(*tickWorld, seat);
-                                where = minecarts->seat();
-                            } else {
-                                // The pig is ticked with every other animal,
-                                // below; all this needs is where it ended up.
-                                where = mobs->seat();
-                            }
-                            if (where.valid) {
-                                body.tickRiding(bodyInput, where.x, where.y, where.z);
-                                finishPlayerTick();
-                                continue;
-                            }
-                            // The vehicle went -- broken on a wall, or streamed
-                            // out from under us. Fall through to walking, which
-                            // is what being thrown clear looks like.
-                        }
-                    }
-                    if (flying) {
-                        // B and Y are up and down, which is exactly what they
-                        // are in Spectator's `flyCamera` -- the two movers
-                        // should not disagree about which button rises.
-                        //
-                        // **One speed.** A used to be a held boost here, copied
-                        // from Spectator's X; it is the drop now. See
-                        // core/entity/player_body.hpp for why Spectator keeps
-                        // its boost and Creative does not.
-                        body.tickFlying(*tickWorld, bodyInput, (held & KEY_B) != 0,
-                                        (held & KEY_Y) != 0, mc::entity::kFlightSpeed);
-                    } else if (spawnHolding) {
-                        // Held where it was put until its column arrives. The
-                        // wait, the lift and the counter are all decided above,
-                        // before anything is allowed to hurt the body.
+                    pendingTile = PendingTile{};
+                    pendingTile.waiting = true;
+                    pendingTile.cart = askedCart != 0;
+                    pendingTile.cartId = askedCart;
+                    pendingTile.cartEntity = cartEntity;
+                    pendingTile.kind = asked.kind;
+                    pendingTile.x = asked.x;
+                    pendingTile.y = asked.y;
+                    pendingTile.z = asked.z;
+                    pendingTile.askedAtMs = ctr::nowMillis();
+                    if (askedCart != 0) {
+                        net->openTile(cartEntity, mc::net::kCartTileY, 0);
                     } else {
-                        body.tick(*tickWorld, bodyInput);
+                        net->openTile(asked.x, asked.y, asked.z);
                     }
-
-                    // The footstep's other half, and out here for the same
-                    // reason the loop below is: `moveEntity` hands the cell
-                    // underfoot to `onEntityWalking` before it runs the
-                    // collision scan, and that is what trample a field back to
-                    // dirt as it is crossed. See tick::entityWalkedOnBlock.
-                    if (body.steppedOn) {
-                        mc::tick::entityWalkedOnBlock(*tickWorld, body.stepBlockX,
-                                                      body.stepBlockY, body.stepBlockZ);
-                    }
-
-                    // `EntityLiving`'s method -- **fall damage**, which `moveEntity` deals
-                    // the moment it lands and before its tail runs. The body
-                    // only reports the distance; see PlayerBody::landedFall.
-                    if (body.landedFall > 0.0f) {
-                        harm.fall(body.landedFall);
-                        body.landedFall = 0.0f;
-                    }
-
-                    // `moveEntity`'s tail, which `PlayerBody` cannot run
-                    // itself because it moves against a const world. This is
-                    // what arms a pressure plate the moment it is stood on;
-                    // see tick::entityCollidedWithBlocks.
-                    mc::tick::entityCollidedWithBlocks(*tickWorld, body.box);
-
-                    // **The same tail's two costs**, in its order: a cactus
-                    // pricks once per cell the box is in, and then fire and
-                    // lava catch or a burning player goes under and hisses.
-                    // Both are `attackEntityFrom(null, 1)` -- see
-                    // core/entity/block_contact.hpp and fire_entry.hpp.
-                    {
-                        const int pricks = mc::entity::blockContactHits(*tickWorld, body.box);
-                        for (int n = 0; n < pricks; ++n) {
-                            harm.deal(mc::entity::kContactDamage, mc::entity::DamageSource::World,
-                                      0.0, 0.0);
-                        }
-                        const mc::entity::FireEntryResult burn = mc::entity::updateFireEntry(
-                            &vitals.fire, mc::entity::boundingBoxBurning(*tickWorld, body.box),
-                            mc::entity::fireWetProbe(*tickWorld, body.box),
-                            mc::entity::kPlayerFireResistance);
-                        if (burn.damage) {
-                            harm.deal(1, mc::entity::DamageSource::World, 0.0, 0.0);
-                        }
-                        if (burn.fizz) {
-                            sound.playSoundAt(mc::entity::kFizzSound, body.x,
-                                              body.posY - double(body.yOffset), body.z, 0.7f,
-                                              mc::entity::fizzPitch(pickupRand));
-                        }
-                    }
-
-                    // A flying Creative player still has the ordinary player
-                    // body, so it must participate in minecart collisions.
-                    // The cart supplies the equal-and-opposite impulse; the
-                    // body carries it into its next movement tick.
-                    minecarts->collideWithPlayer(body.box, body.x, body.z,
-                                                  &body.motionX, &body.motionZ);
-
-                    // **The footstep, once per tick and not once per frame.**
-                    // `move()` decides whether this tick earned one and which
-                    // block it belongs to; all that is left here is a listener
-                    // and a pool key, which is the half core cannot have. The
-                    // position is the feet -- `posY - yOffset` --  because
-                    // that is what `playSoundAtEntity` passes.
-                    const mc::audio::SoundCue step =
-                        mc::audio::stepCue(body.stepSoundDue);
-                    if (step.playable()) {
-                        sound.playSoundAt(step.key, body.x,
-                                          body.posY - double(mc::entity::kEyeHeight),
-                                          body.z, step.volume, step.pitch);
-                    }
-
-                    // **`EntityPlayer.onLivingUpdate`'s camera sway**, after the
-                    // move: the horizontal speed capped at 0.1 and only on the
-                    // ground, the fall's `atan(-motionY * 0.2) * 15` only off it,
-                    // both eased toward and nothing at all while dead.
-                    {
-                        float amp = float(std::sqrt(body.motionX * body.motionX
-                                                    + body.motionZ * body.motionZ));
-                        float tilt = float(std::atan(-body.motionY * 0.2) * 15.0);
-                        const bool alive = vitals.alive();
-                        amp = amp > 0.1f ? 0.1f : amp;
-                        if (!body.onGround || !alive) {
-                            amp = 0.0f;
-                        }
-                        if (body.onGround || !alive) {
-                            tilt = 0.0f;
-                        }
-                        bobAmp += (amp - bobAmp) * 0.4f;
-                        bobTilt += (tilt - bobTilt) * 0.8f;
-                    }
-
-                    finishPlayerTick();
+                }
+            } else if (mc::tick::TickWorld* screenWorld = game->screenWorld()) {
+                if (askedCart != 0) {
+                    overlay.openMinecartChest(*screenWorld, game->minecarts(), askedCart);
+                } else {
+                    overlay.openContainer(*screenWorld, asked.kind, asked.x, asked.y, asked.z);
                 }
             }
-            // **Between two ticks, not on the last one.** The body runs at
-            // 20 Hz and this screen draws at 30 or 60, so pinning the camera to
-            // `body.x` left it still for one or two frames and then jumping a
-            // whole tick's travel -- a fifth of a block at a walk, which reads
-            // as moving in steps rather than walking. This is
-            // `EntityRenderer.orientCamera`'s own line: the position the body
-            // was at when the tick began, plus the fraction of a tick the frame
-            // is being drawn at. See PlayerBody::renderX.
-            const float partial = tickTimer.partialTicks();
-            camera.x = body.renderX(partial);
-            // **Not `renderEyeY`**: a crouching player's camera sits 0.08
-            // lower, and this is the only place that difference is applied.
-            // The aim ray is cast from `camera` too, so the crosshair drops
-            // with the view rather than staying at a standing eye.
-            camera.y = body.cameraEyeY(partial);
-            camera.z = body.renderZ(partial);
         }
 
-        // **The one thing on the top screen that is not the world**, and the
-        // one renderer hand-over that is *after* the ticks rather than before
-        // them. Every pass above takes a pool that the tick loop then advances,
-        // which costs a frame of latency nobody can see on a boat; the hand's
-        // whole animation is five ticks long and a frame behind on it reads as
-        // the item lagging the button. It needs no eye and no origin either --
-        // it is drawn in camera space -- so there is nothing tying it to that
-        // block.
-        //
-        // **Spectator has no hand**, for the same reason it has no hotbar:
-        // there is no body to hold anything.
-        {
+        // **A guest's chest or furnace, once the host has answered -- or given
+        // up on it.** Five seconds: a host that is not answering is not going
+        // to, and a click that silently did nothing is worse than a sentence.
+        if (net != nullptr && pendingTile.waiting) {
+            const bool arrived =
+                pendingTile.cart
+                    ? net->tileArrived(pendingTile.cartEntity, mc::net::kCartTileY, 0)
+                    : net->tileArrived(pendingTile.x, pendingTile.y, pendingTile.z);
+            if (arrived) {
+                pendingTile.waiting = false;
+                if (mc::tick::TickWorld* screenWorld = game->screenWorld()) {
+                    if (pendingTile.cart) {
+                        overlay.openMinecartChest(*screenWorld, game->minecarts(),
+                                                  pendingTile.cartId);
+                    } else {
+                        overlay.openContainer(*screenWorld, pendingTile.kind, pendingTile.x,
+                                              pendingTile.y, pendingTile.z);
+                    }
+                }
+                tileClicksSent = overlay.containerClicks();
+            } else if (ctr::nowMillis() - pendingTile.askedAtMs > 5000
+                       || net->takeTileClosed()) {
+                pendingTile.waiting = false;
+                net->closeTile();
+                chat->post(fontWidths(), "The host did not open that.");
+            }
+        }
+        // **And the host is told what the open screen now holds**, because on a
+        // guest its contents are the host's and this console only mirrors them.
+        // Only a difference is sent. And when the screen shuts, by whichever
+        // road, the host stops watching it.
+        if (net != nullptr) {
+            const bool shared = overlay.containerOpen()
+                                && overlay.containerKind() != mc::item::ScreenKind::Workbench;
+            if (shared && overlay.containerClicks() != tileClicksSent) {
+                tileClicksSent = overlay.containerClicks();
+                const mc::tick::TickWorld* screenWorld = game->screenWorld();
+                const mc::item::ContainerSession& open = overlay.containerSession();
+                if (open.kind() == mc::item::ScreenKind::MinecartChest) {
+                    net->sendCartEdits(game->minecarts(), open.minecartChest());
+                } else if (screenWorld != nullptr) {
+                    net->sendTileEdits(*screenWorld, open.x(), open.y(), open.z());
+                }
+            }
+            if (tileScreenUp && !shared) {
+                net->closeTile();
+            }
+            tileScreenUp = shared;
+            // The host broke it, or it went some other way, under an open
+            // screen.
+            if (shared && net->takeTileClosed()) {
+                overlay.closeContainerIntoInventory();
+            }
+        }
+
+        // **A sign just placed wants its words.** `ItemSign.onItemUse` ends with
+        // `displayGUIEditSign`; here that is the bottom screen's, and the store hands
+        // the index back once. Each line is on the board the moment its keyboard
+        // closes, and the column is marked then: text is not a block, so nothing else
+        // would ever carry it to the card.
+        if (const int placed = game->takeJustPlacedSign(); placed >= 0) {
+            const mc::world::SignText& sign = game->signs()[placed];
+            overlay.openSign(&game->signs(), sign.x, sign.y, sign.z);
+        }
+        if (overlay.takeSignWritten()) {
+            world.markColumnModified(overlay.signX(), overlay.signZ());
+        }
+
+        // **X throws the whole of a stack picked up on the bottom screen**,
+        // which is the original's click outside an open container window
+        // rather than its drop key -- see Overlay::throwRequest. The entity
+        // first and the stack second: a refused spawn must not have spent
+        // anything.
+        if (const mc::item::ItemStack* throwing = overlay.throwRequest()) {
+            if (game->throwStack(*throwing)) {
+                overlay.finishThrow();
+            } else {
+                overlay.cancelThrow();
+            }
+        }
+
+        // **The open container screen, and what shutting one left.** A
+        // furnace cooks under an open screen and a chest can be blown up
+        // under one, so it is re-read every frame; the cursor and a
+        // crafting grid go on the ground the way a throw does, and one the
+        // pool refuses goes back into the inventory.
+        overlay.tickContainer(game->screenWorld());
+        while (const mc::item::ItemStack* closing = overlay.closedStack()) {
+            overlay.finishClosedStack(game->throwStack(*closing));
+        }
+
+        // **Where the player is told a spawn was refused**, in Legacy Console
+        // Edition's words: whichever click or throw above it was.
+        if (const char* refused = mc::item::limitMessage(game->takeRefusal())) {
+            chat->post(fontWidths(), refused);
+        }
+
+        // What was moved on the bottom screen is the game's to save, and what the
+        // ticks change is the bottom screen's to draw.
+        if (overlay.takeInventoryChange()) {
+            game->noteInventoryEdited();
+        }
+        if (ticksDue > 0) {
+            overlay.followInventoryPop();
+        }
+        const u64 beforeTick = svcGetSystemTick();
+        game->tick(input, ticksDue);
+        timing.tickMs = ctr::millisFromTicks(svcGetSystemTick() - beforeTick);
+        timing.ticksRun = ticksDue;
+        overlay.followInventory(game->inventorySerial());
+        if (ticksDue > 0) {
+            overlay.setMobStats(game->entityStats());
+        }
+
+        // **Between two ticks, not on the last one.** The body runs at 20 Hz and this
+        // screen draws at 30 or 60, so the eye is the position the body was at when
+        // the tick began plus the fraction of a tick the frame is drawn at.
+        camera = ctr::Camera::from(game->camera(partial));
+        const ctr::Camera view = shownCamera();
+
+        // ---- what the frame draws, all of it after the ticks that moved it ----
+
+        // **What the crosshair is on, for the outline**: the block, unless an entity
+        // in front of it takes the click, or the neighbour a bridge placement would go
+        // against. Once a frame rather than once an eye.
+        const mc::tick::TickWorld* shownWorld = world.worldTick();
+        const mc::entity::RayHit& outlined = game->outlineAim();
+        if (shownWorld != nullptr && outlined.hit && !game->entityAimed()) {
+            renderer.setSelection(
+                mc::block::selectionBox(shownWorld->blockAt(outlined.x, outlined.y, outlined.z),
+                                        shownWorld->dataAt(outlined.x, outlined.y, outlined.z))
+                    .offset(double(outlined.x), double(outlined.y), double(outlined.z)));
+        } else {
+            renderer.clearSelection();
+        }
+        // **The crack follows the break, not the crosshair**: it is drawn on the cell
+        // being damaged, at the stage interpolated between its last two ticks, and
+        // only while there is progress to show. See core/item/block_breaking.hpp.
+        const mc::item::BlockBreaker& breaker = game->breaker();
+        const int crack = shownWorld != nullptr && !game->spectating()
+                              ? breaker.crackStage(partial)
+                              : -1;
+        if (crack >= 0) {
+            renderer.setBreakOverlay(
+                shownWorld->blockAt(breaker.x(), breaker.y(), breaker.z()),
+                shownWorld->dataAt(breaker.x(), breaker.y(), breaker.z()), breaker.x(),
+                breaker.y(), breaker.z(), crack);
+        } else {
+            renderer.clearBreakOverlay();
+        }
+
+        // **Everything in the world that is not a block**, the player's own body
+        // included in the third-person views.
+        game->syncSelfBody(partial);
+        renderer.setScene(game->scene(), view, partial, &menu.fontImage());
+        renderer.setShadows(menu.graphics().entityShadows);
+        renderer.setWeather(menu.graphics().clouds);
+        renderer.setChat(chat.get(), &menu.fontImage());
+        renderer.setRecordMessage(&game->recordMessage(), partial);
+        renderer.setVersionText(menu.graphics().showVersion ? mcver::kDisplay : nullptr);
+        // The other players again, for the markers on the bottom screen. The host's own
+        // entity id is fixed -- it is the first of the reserved ones -- and a guest is
+        // told theirs by the Login packet.
+        overlay.setSession(net != nullptr    ? &net->entities()
+                           : host != nullptr ? &host->entities()
+                                             : nullptr,
+                           net != nullptr    ? net->selfEntityId()
+                           : host != nullptr ? mc::net::kFirstPlayerEntityId
+                                             : 0);
+
+        // **What lies over the view, which only the player's own eyes have**: the hand,
+        // the flames, the water and the block their head is in. A third-person view
+        // looks at the body from outside, and Spectator has none -- no hand, which is
+        // not an empty one: an empty hand draws the player's arm.
+        const bool ownEyes = !game->spectating() && !game->thirdPerson();
+        if (ownEyes) {
+            const mc::entity::PlayerBody& body = game->body();
             u8 handLight = 0;
-            if (const mc::tick::TickWorld* lit = world.worldTick()) {
+            if (shownWorld != nullptr) {
                 const i32 hx = mc::MathHelper::floorDouble(body.x);
                 const int hy = int(mc::MathHelper::floorDouble(body.posY));
                 const i32 hz = mc::MathHelper::floorDouble(body.z);
-                handLight = u8((lit->skyLightAt(hx, hy, hz) << 4)
-                               | lit->blockLightAt(hx, hy, hz));
+                handLight = u8((shownWorld->skyLightAt(hx, hy, hz) << 4)
+                               | shownWorld->blockLightAt(hx, hy, hz));
             }
-            const float handPartial = tickTimer.partialTicks();
-            // **The body the views draw**, once a frame and after the ticks, because
-            // the camera is read after them: a stand-in filled before them would
-            // interpolate last tick's positions with this frame's fraction, and the
-            // body would jump against the camera.
-            const bool thirdPerson = viewMode != ViewMode::First
-                                     && overlay.gamemode() != settings::Gamemode::Spectator;
-            if (thirdPerson) {
-                mc::net::RemotePlayer& me = *selfBody;
-                me.x = body.x;
-                me.y = body.y;
-                me.z = body.z;
-                me.prevX = body.prevX;
-                me.prevZ = body.prevZ;
-                me.prevY = body.prevEyeY - (body.posY - body.y);
-                // The look is read every frame, so the head is smooth between
-                // ticks; the body's own heading is `turnBody`'s, run on the tick.
-                me.yaw = me.prevYaw = camera.yaw * 180.0f / kPi;
-                me.pitch = me.prevPitch = camera.pitch * 180.0f / kPi;
-                me.heldItem = i16(overlay.inventory().selectedItem());
-                for (int slot = 0; slot < 4; ++slot) {
-                    const mc::item::ItemStack& piece = overlay.inventory().armour[3 - slot];
-                    me.armour[slot] = piece.empty() ? -1 : mc::render::armourMaterialOf(piece.id);
-                }
-                me.swing = me.prevSwing = hand.swingProgress(handPartial);
-                me.sneaking = body.sneaking;
-                me.riding = boats->riddenIndex() >= 0 || minecarts->riddenIndex() >= 0
-                            || mobs->riddenIndex() >= 0;
-                me.hurtTime = vitals.hurtTime;
-                me.deathTime = vitals.deathTime;
-                me.dead = !vitals.alive();
-                me.light = handLight;
-            }
-            renderer.setSelfPlayer(thirdPerson ? selfBody.get() : nullptr);
-            if (overlay.gamemode() == settings::Gamemode::Spectator || thirdPerson) {
-                // **Not an empty hand -- no hand.** An empty hand draws the
-                // player's arm, which is exactly what a camera with no body
-                // should not have -- nor one looking at the body from outside.
-                renderer.clearHeldItem();
-            } else {
-                renderer.setHeldItem(hand.item(), hand.equippedProgress(handPartial),
-                                     hand.swingProgress(handPartial), handLight);
-            }
-            // **The flames over the view** while the fire counter runs --
-            // `ItemRenderer`'s method asks nothing else. Spectator has no body to be alight.
-            renderer.setBurning(vitals.fire > 0 && !thirdPerson
-                                && overlay.gamemode() != settings::Gamemode::Spectator);
-            // **The vignette**, `GuiIngame.renderVignette`: one minus the light
-            // at `getEntityBrightness`'s cell, two thirds up the body, clamped
-            // and eased once a frame -- the jar's rate is per frame, not per
-            // tick. In every view, as the jar draws it; Spectator reads the
-            // camera's cell, having no body.
-            if (menu.graphics().vignette) {
-                const mc::tick::TickWorld* lit = world.worldTick();
-                if (lit != nullptr) {
-                    const bool spectating =
-                        overlay.gamemode() == settings::Gamemode::Spectator;
-                    const double probeY =
-                        spectating ? camera.y
-                                   : body.box.minY + (body.box.maxY - body.box.minY) * 0.66;
-                    const double probeX = spectating ? camera.x : body.x;
-                    const double probeZ = spectating ? camera.z : body.z;
-                    float target =
-                        1.0f
-                        - mc::world::lightBrightness(lit->lightValue(
-                            mc::MathHelper::floorDouble(probeX),
-                            int(mc::MathHelper::floorDouble(probeY)),
-                            mc::MathHelper::floorDouble(probeZ)));
-                    target = target < 0.0f ? 0.0f : (target > 1.0f ? 1.0f : target);
-                    vignetteLevel = float(double(vignetteLevel)
-                                          + double(target - vignetteLevel) * 0.01);
-                }
-                renderer.setVignetteLevel(vignetteLevel);
-            } else {
-                renderer.setVignetteLevel(-1.0f);
-            }
-            // **The block over the view** while the eye is inside an opaque one
-            // -- looked up at the body's own cell, not the eye probe the test
-            // used, as the jar does, and nothing when that cell is air.
-            {
-                int insideTile = -1;
-                const mc::tick::TickWorld* solid = world.worldTick();
-                if (solid != nullptr && overlay.gamemode() != settings::Gamemode::Spectator
-                    && !thirdPerson && mc::entity::playerInsideOpaqueBlock(*solid, body)) {
-                    const mc::block::BlockId inside = solid->blockAt(
-                        mc::MathHelper::floorDouble(body.x),
-                        int(mc::MathHelper::floorDouble(body.posY)),
-                        mc::MathHelper::floorDouble(body.z));
-                    if (inside != mc::block::kAir) {
-                        insideTile = int(mc::block::def(inside).faces[2]);
-                    }
-                }
-                renderer.setInsideBlock(insideTile);
-            }
-            // **The water over the view** while the head is under -- the same
-            // question the fog asked this frame. Lit at `getEntityBrightness`'s
-            // cell, two thirds of the way up the body, not the hand's.
-            {
-                constexpr float kDegreesPerRadian = 180.0f / 3.14159265f;
-                bool underwater = false;
-                u8 waterLight = 0xFF;
-                const mc::tick::TickWorld* wet = world.worldTick();
-                if (wet != nullptr && overlay.gamemode() != settings::Gamemode::Spectator
-                    && !thirdPerson && mc::entity::playerEyeInWater(*wet, body)) {
-                    underwater = true;
-                    const double probeY =
-                        body.box.minY + (body.box.maxY - body.box.minY) * 0.66;
-                    const i32 wx = mc::MathHelper::floorDouble(body.x);
-                    const int wy = int(mc::MathHelper::floorDouble(probeY));
-                    const i32 wz = mc::MathHelper::floorDouble(body.z);
-                    waterLight = u8((wet->skyLightAt(wx, wy, wz) << 4)
-                                    | wet->blockLightAt(wx, wy, wz));
-                }
-                renderer.setUnderwater(underwater, camera.yaw * kDegreesPerRadian,
-                                       camera.pitch * kDegreesPerRadian, waterLight);
-            }
-
-            // **The hearts**, Survival's alone -- `GuiIngame` draws the rows only while
-            // `PlayerController.shouldDrawHUD` is true, and a Creative or
-            // Spectator player has nothing for them to count. Dead or alive:
-            // the game-over screen is drawn over the overlay, not instead of it.
-            if (overlay.gamemode() == settings::Gamemode::Survival) {
-                mc::render::HudInput hud;
-                hud.health = vitals.health;
-                hud.prevHealth = vitals.prevHealth;
-                hud.hurtResistant = vitals.hurtResistant;
-                hud.armour = mc::entity::armourValue(overlay.inventory());
-                hud.air = vitals.air;
-                const mc::tick::TickWorld* wet = world.worldTick();
-                hud.eyeInWater = wet != nullptr && mc::entity::playerEyeInWater(*wet, body);
-                // `GuiIngame`'s field counts ticks; the world's tick count is the same clock.
-                hud.updateCounter = u32(editTick);
-                renderer.setHud(hud);
-            } else {
-                renderer.clearHud();
-            }
-
-            // **The band that says the bottom screen has the buttons.** Set
-            // every frame rather than on the edge, because it costs a bool and
-            // the alternative is two places that have to agree about a mode.
-            renderer.setFocusHint(overlay.uiFocused());
+            const mc::render::HeldItemState& hand = game->hand();
+            renderer.setHeldItem(hand.item(), hand.equippedProgress(partial),
+                                 hand.swingProgress(partial), handLight);
+        } else {
+            renderer.clearHeldItem();
         }
+        renderer.setBurning(ownEyes && game->vitals().fire > 0);
+        renderer.setInsideBlock(ownEyes ? game->insideBlockTile() : -1);
+        const bool underwater = ownEyes && game->eyeInWater();
+        renderer.setUnderwater(underwater, game->yaw(), game->pitch(),
+                               underwater ? game->waterOverlayLight() : u8(0xFF));
+        // **The vignette**, `GuiIngame.renderVignette`, in every view as the jar draws
+        // it. Eased once a frame, so it goes on easing while it is not being looked at.
+        const float edges = vignette.step(game->eyeBrightness());
+        renderer.setVignetteLevel(menu.graphics().vignette ? edges : -1.0f);
+
+        // **The hearts**, Survival's alone -- `GuiIngame` draws the rows only while
+        // `PlayerController.shouldDrawHUD` is true, and a Creative or
+        // Spectator player has nothing for them to count. Dead or alive:
+        // the game-over screen is drawn over the overlay, not instead of it.
+        if (overlay.gamemode() == settings::Gamemode::Survival) {
+            const mc::entity::PlayerVitals& vitals = game->vitals();
+            mc::render::HudInput hud;
+            hud.health = vitals.health;
+            hud.prevHealth = vitals.prevHealth;
+            hud.hurtResistant = vitals.hurtResistant;
+            hud.armour = mc::entity::armourValue(game->inventory());
+            hud.air = vitals.air;
+            hud.eyeInWater = game->eyeInWater();
+            // `GuiIngame` counts ticks; the game's tick count is the same clock.
+            hud.updateCounter = u32(gameTicks);
+            renderer.setHud(hud);
+        } else {
+            renderer.clearHud();
+        }
+
+        // **The band that says the bottom screen has the buttons.** Set
+        // every frame rather than on the edge, because it costs a bool and
+        // the alternative is two places that have to agree about a mode.
+        renderer.setFocusHint(overlay.uiFocused());
 
         // **The ears go where the camera is**, once a frame, as
         // `SoundManager.setListener` does off the render view entity. Every
@@ -4862,11 +2224,6 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // both to the backend, which pans every positional sound against it.
         sound.setListenerYaw(camera.yaw * 180.0f / kPi);
         sound.setListener(camera.x, camera.y, camera.z);
-
-        const u64 beforeTick = svcGetSystemTick();
-        world.stepTicks(renderer.chunks(), ticksDue);
-        timing.tickMs = ctr::millisFromTicks(svcGetSystemTick() - beforeTick);
-        timing.ticksRun = ticksDue;
 
         // **The music counter, on the same ticks the world ran.** a1.1.2 calls
         // `SoundManager`'s method from the last statement of `PlayerControllerSP.onUpdate`,
@@ -4885,261 +2242,6 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // lasts its ten seconds of game time at any frame rate and waits out a
         // pause.
         chat->tick(ticksDue);
-        recordMessage.tick(ticksDue);
-
-        // The particles are entities and run on the world's clock, not the
-        // frame's -- so a console at 24 fps sees the same cloud a console at 60
-        // does, only sampled less often.
-        if (mc::tick::TickWorld* fxWorld = world.worldTick()) {
-            // The same bracket, for the same reason: a mob's footstep tramples
-            // a field, a falling block lands, a dropped stack presses a plate
-            // -- all of it out here rather than inside `stepTicks`, and all of
-            // it invisible without a renderer held. One scope for every pool
-            // and every tick in the frame, so the light it queues is drained
-            // once. See WorldStreamer::RenderBracket.
-            mc::render::WorldStreamer::RenderBracket draws(world, renderer.chunks());
-            for (int i = 0; i < ticksDue; ++i) {
-                particles->tick(*fxWorld);
-                // **`World`'s method -- a thousand darts at the blocks round the
-                // player**, which is where almost every particle in quiet play
-                // comes from: the torch that smokes, the fire that smoulders,
-                // the redstone that glitters, the lava that spits. It runs on
-                // the world's clock beside the pool it feeds and is skipped
-                // entirely by anything with no particle sink. See
-                // core/tick/display.hpp.
-                mc::tick::displayTick(*fxWorld,
-                                      mc::MathHelper::floorDouble(camera.x),
-                                      int(mc::MathHelper::floorDouble(camera.y)),
-                                      mc::MathHelper::floorDouble(camera.z),
-                                      displayRand);
-                droppedItems->tick(*fxWorld);
-                // **The one entity here that writes blocks**, which is why it
-                // takes the world by reference where the other two do not: it
-                // empties the cell it came from and fills the one it lands in.
-                fallingBlocks->tick(*fxWorld);
-                // **Cheap and not skippable.** A painting's tick is a light
-                // sample and, one tick in a hundred, the check that its wall is
-                // still there -- which is what makes a picture fall when the
-                // block behind it is mined.
-                paintings->tick(*fxWorld);
-                // **Boats that nobody is in.** The ridden one is ticked in the
-                // body loop above, because it needs the rider's motion from
-                // that same tick; this covers the rest. `present` false is what
-                // tells it there is nothing steering.
-                if (boats->riddenIndex() < 0) {
-                    boats->tick(*fxWorld, mc::entity::VehicleRider{});
-                }
-                if (minecarts->riddenIndex() < 0) {
-                    minecarts->tick(*fxWorld, mc::entity::VehicleRider{});
-                }
-                // **The animals.** They need to know where the player is --
-                // they despawn by distance, watch one that comes close and are
-                // shoved by one that walks into them -- and the shove goes both
-                // ways, which is why the body's motion is handed over by
-                // pointer. See core/entity/mob.hpp.
-                {
-                    // **The camera, not the body**, because Spectator has no
-                    // body to speak of: it flies and leaves `body` wherever it
-                    // was last placed, and animals would then spawn and despawn
-                    // around a ghost. In every other mode the camera *is* the
-                    // body's eye -- it is assigned from it at the end of each
-                    // tick -- so this is the same number.
-                    const bool hasBody =
-                        overlay.gamemode() != settings::Gamemode::Spectator;
-                    mc::entity::MobSurroundings around;
-                    around.player.present = true;
-                    around.player.x = camera.x;
-                    around.player.y = camera.y;
-                    around.player.z = camera.z;
-                    // **Creative is not hunted.** Present all the same: the
-                    // animals still despawn around this position and a cow
-                    // still turns its head. See core/entity/mob.hpp.
-                    // Nor is Spectator: a free camera has no body to hunt, and
-                    // a mob that chased it would only stand there staring.
-                    around.player.targetable =
-                        overlay.gamemode() != settings::Gamemode::Creative
-                        && overlay.gamemode() != settings::Gamemode::Spectator && vitals.alive();
-                    // What a hit from this tick's mobs needs and the pools do
-                    // not carry. See `PlayerHarm`.
-                    harm.world = fxWorld;
-                    harm.difficulty = int(difficulty);
-                    harm.yawDegrees = camera.yaw * 180.0f / kPi;
-                    if (hasBody) {
-                        // Only a body can be shoved, and only a body is
-                        // something to shove against -- and only a body can be
-                        // hit or thrown by a blast. **Spectator is not
-                        // invulnerable by a special case**; it simply has
-                        // nothing for a fist to reach.
-                        around.player.box = body.box;
-                        around.player.motionX = &body.motionX;
-                        around.player.motionY = &body.motionY;
-                        around.player.motionZ = &body.motionZ;
-                        around.hurtPlayer.sink = &PlayerHarm::hurt;
-                        around.hurtPlayer.ctx = &harm;
-                    }
-                    around.difficulty = int(difficulty);
-                    skeletonBow.arrows = arrows.get();
-                    skeletonBow.world = fxWorld;
-                    around.shootArrow = &SkeletonBow::shoot;
-                    around.shootArrowCtx = &skeletonBow;
-                    // A creeper's blast and TNT's both destroy what is lying
-                    // near them. See `MobSurroundings::items`.
-                    around.items = droppedItems.get();
-                    // **And everybody else in the world**: a host's guests, each a
-                    // player to every mob as the host is -- hunted, watched,
-                    // despawned by. See `MobSystem::nearestFor`.
-                    mc::entity::MobPlayer guestPlayers[mc::net::WorldServer::kMaxPlayers];
-                    for (int g = 0; g < guestBodyCount; ++g) {
-                        const mc::AABB& guestBox = guestBodies[g].box;
-                        mc::entity::MobPlayer& guest = guestPlayers[g];
-                        guest.present = true;
-                        guest.entityId = guestBodies[g].entityId;
-                        guest.x = (guestBox.minX + guestBox.maxX) * 0.5;
-                        guest.y = guestBox.minY + double(mc::entity::kEyeHeight);
-                        guest.z = (guestBox.minZ + guestBox.maxZ) * 0.5;
-                        guest.box = guestBox;
-                    }
-                    around.guests = guestPlayers;
-                    around.guestCount = guestBodyCount;
-                    if (host != nullptr) {
-                        around.guestStruck = &ctr::HostPlay::mobStruck;
-                        around.guestStruckCtx = host;
-                    }
-                    mobs->tick(*fxWorld, around);
-
-                    // **Primed TNT, ticked here and not beside the falling
-                    // blocks above**, because the last tick of a fuse is a
-                    // blast and a blast needs to know who is standing in it --
-                    // which is the `around` this block has just built and
-                    // nothing outside it has. It writes blocks like a falling
-                    // block does, over a five-block radius rather than one
-                    // cell. See core/entity/primed_tnt.hpp.
-                    primedTnt->tick(*fxWorld, mobs.get(), &around);
-
-                    // `PlayerControllerSP`'s method -- the spawner, every tick and not on a timer.
-                    // a1.1.2 has no world-generation spawning at all, so this
-                    // is the only thing that ever makes an animal.
-                    mc::entity::SpawnContext spawnAt;
-                    spawnAt.playerPresent = true;
-                    spawnAt.playerX = camera.x;
-                    spawnAt.playerY = camera.y;
-                    spawnAt.playerZ = camera.z;
-                    spawnAt.spawnX = world.level().spawnX;
-                    spawnAt.spawnY = world.level().spawnY;
-                    spawnAt.spawnZ = world.level().spawnZ;
-                    spawnAt.difficulty = int(difficulty);
-                    spawnAt.worldSeed = world.level().randomSeed;
-                    spawnAt.guests = guestPlayers;
-                    spawnAt.guestCount = guestBodyCount;
-                    // `PlayerControllerSP`'s method runs both spawners every tick, monsters first,
-                    // out of the same random. The order is observable -- the
-                    // two share `world.rand` -- so it is the jar's.
-                    // A multiplayer client spawns nothing: the server does.
-                    if (net == nullptr) {
-                        mc::entity::spawnMonsters(*fxWorld, *mobs, spawnRand, spawnAt,
-                                                  &monsterSpawns);
-                        mc::entity::spawnAnimals(*fxWorld, *mobs, spawnRand, spawnAt);
-                    }
-
-                    // **The tile-entity tick list, and it has one member.**
-                    // `World`'s own loop walks every tile entity and calls
-                    // a method of another original class; only `TileEntityFurnace` (furnace) and `TileEntityMobSpawner` (mob spawner)
-                    // override it, and the furnace is not ported -- so this is
-                    // the whole of it. The draws come out of the *world's*
-                    // random, which is `fxWorld`'s and not `spawnRand`. See
-                    // core/entity/mob_spawner.hpp.
-                    mc::entity::tickMobSpawners(*spawners, *fxWorld, *mobs,
-                                                fxWorld->random(), spawnAt,
-                                                &spawnerCounters);
-
-                    // **A pig moves after its rider does**, unlike a boat or a
-                    // cart: it ignores the rider entirely, so it is ticked here
-                    // with the other animals rather than in the body loop, and
-                    // the rider is put back on it afterwards. See
-                    // PlayerBody::followSeat.
-                    if (mobs->riddenIndex() >= 0) {
-                        const mc::entity::RiderSeat seat = mobs->seat();
-                        if (seat.valid) {
-                            body.followSeat(seat.x, seat.y, seat.z);
-                        } else {
-                            mobs->dismount();
-                        }
-                    }
-
-                    // The Info page's mob line. Counts only; see
-                    // Overlay::MobStats on why the damage is one of them.
-                    ctr::Overlay::MobStats stats;
-                    stats.animals = mobs->animalCount();
-                    stats.monsters = mobs->monsterCount();
-                    stats.searches = mobs->pathFinder().searches();
-                    stats.exhausted = mobs->pathFinder().exhausted();
-                    stats.peakSearches = mobs->peakSearchesPerTick();
-                    stats.taken = harm.taken;
-                    stats.hits = harm.hits;
-                    stats.spawned = monsterSpawns.spawned;
-                    stats.chunksTried = unsigned(monsterSpawns.chunksTried);
-                    stats.floors = unsigned(monsterSpawns.positions - monsterSpawns.noFloor);
-                    stats.cages = spawners->count();
-                    stats.cagesFired = spawnerCounters.fired;
-                    stats.cagesSpawned = spawnerCounters.spawned;
-                    overlay.setMobStats(stats);
-                }
-                // A tile entity does not tick, but its light does: a torch put
-                // beside a sign has to brighten it, and the store is the only
-                // thing that knows where the signs are.
-                signs->refreshLight(*fxWorld);
-                spawners->refreshLight(*fxWorld);
-                // **Arrows, which move by ray rather than by sweep.** One
-                // `rayTraceBlocks` per live arrow per tick, and a stuck one
-                // costs a block read and nothing else -- see
-                // core/entity/arrow.hpp.
-                {
-                    // **Arrows reach the mobs and the player now**, which is
-                    // the other half of the bow landing and the whole of a
-                    // skeleton being dangerous.
-                    mc::entity::ArrowTargets hits;
-                    hits.paintings = paintings.get();
-                    hits.boats = boats.get();
-                    hits.minecarts = minecarts.get();
-                    hits.mobs = mobs.get();
-                    hits.tnt = primedTnt.get();
-                    hits.sand = fallingBlocks.get();
-                    if (overlay.gamemode() != mc::settings::Gamemode::Spectator
-                        && vitals.alive()) {
-                        hits.playerPresent = true;
-                        hits.playerBox = body.box;
-                        hits.hurtPlayer = &PlayerHarm::hurt;
-                        hits.hurtPlayerCtx = &harm;
-                    }
-                    // **And the guests, on a host**: an arrow that reaches one
-                    // is named to them and they spend their own health on it.
-                    if (host != nullptr) {
-                        hits.remotePlayers = guestBodies;
-                        hits.remotePlayerCount = guestBodyCount;
-                        hits.hurtRemote = &ctr::HostPlay::arrowStruck;
-                        hits.hurtRemoteCtx = host;
-                    }
-                    arrows->tick(*fxWorld, hits);
-
-                    // **Thrown snowballs**, against the same targets and the
-                    // same ray. They hurt for nothing, but the player and the
-                    // guests are still things they land on (the thrower
-                    // included once five ticks old), so the boxes go in; a
-                    // guest's health is theirs and a blow of 0 needs no
-                    // `hurtRemote`.
-                    mc::entity::ArrowTargets snowHits = hits;
-                    snowHits.hurtRemote = nullptr;
-                    snowHits.hurtRemoteCtx = nullptr;
-                    snowballs->tick(*fxWorld, snowHits);
-                }
-                // Same tail, per item: a wooden plate is pressed by a dropped
-                // stack and a stone one is not. Particles are not entities in
-                // the original's sense and never run it.
-                for (int n = 0; n < droppedItems->count(); ++n) {
-                    mc::tick::entityCollidedWithBlocks(*fxWorld, (*droppedItems)[n].box);
-                }
-            }
-        }
 
         // **Fire, on the world's clock and pushed once a frame.**
         //
@@ -5193,10 +2295,11 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             // scanning out of. The `|| moved` is after the call on purpose: the
             // step has to run for every tick due, whatever the last one said.
             bool moved = false;
+            double px, py, pz;
+            game->feet(&px, &py, &pz);
             for (int i = 0; i < ticksDue; ++i) {
-                moved = compass->tick(world.level().spawnX, world.level().spawnZ,
-                                      hasBody ? body.x : camera.x, hasBody ? body.z : camera.z,
-                                      camera.yaw * 180.0f / kPi)
+                moved = compass->tick(world.level().spawnX, world.level().spawnZ, px, pz,
+                                      game->yaw())
                         || moved;
             }
             if (moved) {
@@ -5217,7 +2320,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                 std::snprintf(line, sizeof(line),
                               "\xC2\xA7\x63" "The SD card refused %u chunk writes (at %d, %d).",
                               unsigned(refused), int(failedX), int(failedZ));
-                chat->post(menu.fontImage().empty() ? nullptr : menu.fontImage().widths, line);
+                chat->post(fontWidths(), line);
             }
         }
         // The autosave timer. It writes level.dat and refreshes session.lock,
@@ -5250,11 +2353,11 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             // calls back for the world, here the world owns it and calls back
             // for the menu. The bottom screen is the menu's while it is up, so
             // the HUD is not drawn over its console.
-            renderer.drawFrame(shownCamera(camera), &menu, &ctr::Menu::pauseOverlayEntry);
+            renderer.drawFrame(view, &menu, &ctr::Menu::pauseOverlayEntry);
         } else {
-            renderer.drawFrame(shownCamera(camera));
+            renderer.drawFrame(view);
 
-            overlay.setTickPartial(tickTimer.partialTicks());
+            overlay.setTickPartial(partial);
             overlay.draw(renderer, world, camera, timing, dt * 1000.0f, timeOfDay, settings);
         }
 
@@ -5309,10 +2412,10 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // saved without it. Then the inventory is handed over one last time.
     overlay.closeContainerIntoInventory();
     if (overlay.takeInventoryChange()) {
-        std::vector<mc::item::ItemStack> stacks;
-        overlay.inventory().save(&stacks);
-        world.setPlayerInventory(stacks);
+        game->noteInventoryEdited();
     }
+    overlay.bindInventory(nullptr);
+    game->end();
 
     // **The generation thread is told to stop first of all**, so it is already
     // winding down when the save needs it joined rather than being asked for the
@@ -5338,32 +2441,20 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         saving.begin(ctr::ProgressScreen::Kind::Saving, choice.worldName.c_str());
         // The same view the world was last drawn from, worked out while there is a
         // world to clip the boom against.
-        const ctr::Camera savingView = viewCameraOf(camera);
+        const ctr::Camera savingView = shownCamera();
         SaveScreen saveScreen{&saving, &renderer, &savingView, &world};
         world.close(ctr::nowMillis(), &saveScreen, drawSaveProgress);
         saving.shutdown();
     } else {
         world.close(ctr::nowMillis());
     }
-    // **The one thing the renderer borrows from the world, given back the
-    // moment the world is gone.** Every other entity pass borrows a pool that
-    // is still on this stack; the cart pass also holds the `TickWorld`, which
-    // `close()` has just destroyed. Nothing draws between here and
-    // `shutdown()` today, so this is the invariant written down rather than a
-    // second fix -- the first is that `close()` now keeps the tick world alive
-    // until after the last frame the save screen draws. See
-    // crashlogs/009-save-with-a-minecart/.
-    renderer.setMinecarts(nullptr, nullptr);
-    renderer.setRemotePlayers(nullptr);
-    renderer.setSelfPlayer(nullptr);
-    // **And the one the *streamer* borrows.** `world` is static and outlives
-    // this call (see the note on its declaration), while the spawner store is a
-    // local; leaving the sinks bound would point the next world's first
-    // adoption at freed memory. `close()` above still needs them -- it drops
-    // every cell, and each drop is a column's spawners leaving -- so this is
-    // after it and not before.
-    world.setColumnSinks(nullptr, nullptr, nullptr, nullptr);
-    renderer.setSpawners(nullptr);
+    // **What the renderer borrows, given back the moment the world is gone**: the
+    // pools are still in `game`, but the scene also holds the `TickWorld` a cart leans
+    // along, which `close()` has just destroyed. Nothing draws between here and
+    // `shutdown()`, so this is the invariant written down; what keeps the save
+    // screen's own frames safe is that `close()` keeps the tick world alive until the
+    // last of them. See crashlogs/009-save-with-a-minecart/.
+    renderer.clearScene();
     renderer.shutdown();
     return 0;
 }
@@ -5448,7 +2539,7 @@ int runMultiplayer(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::So
                               "The network thread could not be started.");
         return 0;
     }
-    auto net = std::make_unique<ctr::NetPlay>(*session);
+    auto net = std::make_unique<play::NetPlay>(*session);
 
     const int result =
         runGame(choice, menu, sound, audio, isNew3DS, haveCstick, net.get(), nullptr, nullptr);
@@ -5503,7 +2594,7 @@ int runJoinedLocal(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::So
 
     // On the heap for the same reason the server one is: NetPlay's scratch
     // packets have no business on a 32 KB main-thread stack.
-    auto net = std::make_unique<ctr::NetPlay>(guest->channel());
+    auto net = std::make_unique<play::NetPlay>(guest->channel());
     // The other end is this port, so it understands the packets protocol 2
     // does not have. See `packet::UseEntity` and `packet::EntityAction`.
     net->allowExtensions(true);
@@ -5731,7 +2822,11 @@ int main()
     //   measured in docs/mobs-a1.1.2.md, nobody sees the difference, and
     //   without it a mob in a big cave allocates without limit on a 21 MiB heap.
     mc::gui::setIconCubeHalfWidth(mc::gui::kIconCubeEvenColumns);
+    // - Where its log lines go: the debugger's output, which costs nothing when
+    //   nobody is attached. At most one a click, never one a frame.
     mc::entity::PathFinder::setNodeLimit(mc::entity::PathFinder::kInitialNodes);
+    mc::diag::setLogSink(
+        [](const char* line) { svcOutputDebugString(line, s32(std::strlen(line))); });
 
     // **Before the first allocation that could fail**, which is to say before
     // anything at all. Running out of newlib heap ends this process with a

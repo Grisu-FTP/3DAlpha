@@ -4,6 +4,7 @@
 
 #include "core/block/registry.hpp"
 #include "core/gui/item_icon.hpp"
+#include "core/gui/overlay_effects.hpp"
 #include "core/item/creative_palette.hpp"
 #include "core/item/registry.hpp"
 #include "core/texture/atlas_image.hpp"
@@ -526,10 +527,9 @@ void drawCount(const gui::Surface& surface, int x, int y, int w, int h, int coun
 // **The wear bar under a damaged item** is core's `gui::drawWearBar`: the
 // jar's own integer arithmetic, scaled by the icon's size.
 
-// **The pickup pop**, `GuiIngame.renderInventorySlot`'s: with `f = 1 + (animationsToGo -
-// partial) / 5` the icon is scaled by `(1 / f, (f + 1) / 2)` about the point 8 texels
-// across and 12 down -- narrower and taller, standing on its own lower quarter -- and the
-// count and wear bar after it are not scaled at all.
+// **The pickup pop**, `GuiIngame.renderInventorySlot`'s: narrower and taller for a moment,
+// with the count and wear bar after it not scaled at all. The size is core's
+// `gui::pickupPop`.
 //
 // The icon painters here only draw squares, so the icon is painted twice into a scratch
 // square, once over black and once over white: a pixel the icon covers comes out the
@@ -556,15 +556,13 @@ void drawPoppedIcon(const gui::Surface& surface, int iconX, int iconY, int fit,
     gui::drawItemIcon(black, 0, 0, fit, sheets, id);
     gui::drawItemIcon(white, 0, 0, fit, sheets, id);
 
-    const float f = 1.0f + pop / 5.0f;
-    const float sx = 1.0f / f;
-    const float sy = (f + 1.0f) * 0.5f;
-    const float anchorX = float(iconX) + float(fit) * 0.5f;
-    const float anchorY = float(iconY) + float(fit) * 0.75f;
-    const int w = int(std::lround(float(fit) * sx));
-    const int h = int(std::lround(float(fit) * sy));
-    const int x0 = int(std::lround(anchorX - float(fit) * 0.5f * sx));
-    const int y0 = int(std::lround(anchorY - float(fit) * 0.75f * sy));
+    // Worked out on a 16-pixel icon and scaled up to this one.
+    const gui::IconRect popped = gui::pickupPop(0.0f, 0.0f, 0, -pop);
+    const float scale = float(fit) / 16.0f;
+    const int w = int(std::lround(popped.w * scale));
+    const int h = int(std::lround(popped.h * scale));
+    const int x0 = iconX + int(std::lround(popped.x * scale));
+    const int y0 = iconY + int(std::lround(popped.y * scale));
     if (w <= 0 || h <= 0) {
         return;
     }

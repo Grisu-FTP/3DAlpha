@@ -420,7 +420,7 @@ it follows it. **The share lives as long as the login**: the screen keeps
 the worker), and a login that was replaced -- `ac::Client` logs in again on its
 own after a long suspension -- shows "No longer shared".
 
-**All of it runs on a `Net` worker** (`platform/ctr/online_share`): the walk,
+**All of it runs on a `Net` worker** (`core/play/online_share`): the walk,
 the deflate, the inflate, the card writes and the blocking socket. The menu reads
 atomics. The only wait on the main thread is the destructor's join, bounded by
 the eight-second connect.

@@ -29,8 +29,8 @@ to remove.
 
 - [ ] Nothing in `src/core/` includes `<3ds.h>`, `<citro3d.h>`, or any devkitPro header.
 - [ ] Nothing in `src/core/` has an `#ifdef _3DS`.
-- [ ] New platform functionality is added to the interface *and* to both `platform/ctr/` and
-      `platform/host/`.
+- [ ] New platform functionality is added to the interface *and* to `platform/ctr/`; the host
+      harness is the core's own (`AlphaCore/src/host/`).
 - [ ] New core logic has a host-side test.
 
 ### Performance

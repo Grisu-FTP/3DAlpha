@@ -50,10 +50,9 @@
 #include "core/settings/control_scheme.hpp"
 #include "core/settings/online_privacy.hpp"
 #include "core/settings/sensitivity.hpp"
-#include "platform/ctr/guest_play.hpp"
-#include "platform/ctr/host_play.hpp"
-#include "platform/ctr/online.hpp"
-#include "platform/ctr/online_share.hpp"
+#include "core/play/online.hpp"
+#include "core/play/online_share.hpp"
+#include "platform/ctr/radio_session.hpp"
 #include "platform/ctr/world_transfer.hpp"
 #include "platform/ctr/local_link.hpp"
 #include "core/audio/sound_engine.hpp"
@@ -115,7 +114,7 @@ struct MenuChoice {
         // **Another 3DS, anywhere.** The same session the Local link runs --
         // the same handshake, the same world server, the same terrain coming
         // back -- over a UDP socket that AlphaComputer introduced the two
-        // consoles through. See platform/ctr/online.hpp.
+        // consoles through. See core/play/online.hpp.
         Online,
     };
 
@@ -315,7 +314,7 @@ public:
     // Handed to `HostPlay` so a hosted world serves the guests the rendezvous
     // server introduces, and kept by the menu because the login was made here
     // and has to be taken down here.
-    SessionLink* onlineLink();
+    play::SessionLink* onlineLink();
 
     // After an online session: the socket, the login and the directory entry
     // all go. Safe when there was never one.
@@ -535,13 +534,13 @@ private:
         // bar as `Transfer`, plus the one thing a room does not need: on the
         // sending console, the code the other one types -- shown before the
         // upload is done, and for as long as the world stays shared, which is
-        // as long as this screen is up. See platform/ctr/online_share.hpp.
+        // as long as this screen is up. See core/play/online_share.hpp.
         OnlineTransfer,
         // **Who this console is online**, at the bottom of Options: which
         // server it talks to, what that server calls it, and the one button
         // that puts it on an account or takes it off one. It is the only screen
         // outside multiplayer that opens a socket, and it opens one only while
-        // it is on screen. See platform/ctr/online.hpp.
+        // it is on screen. See core/play/online.hpp.
         Profile,
         // **How far this world is about to reach**, asked before the world is
         // even chosen: the answer is what the rendezvous server is told when
@@ -948,6 +947,9 @@ private:
     // the console has nothing else to do.
     void runConvert();
 
+    // swkbd for the new name, then the folder's: a world is called what its folder is.
+    void renameSelectedWorld();
+
     // swkbd for the new name, then a tree copy. The copy keeps whichever
     // format the source is in -- it is a backup, not a conversion.
     void copySelectedWorld();
@@ -974,7 +976,9 @@ private:
     // screen shows that state as `Random` rather than as a number it has
     // already picked, so the row says what will happen instead of pretending
     // the choice is made.
-    bool askWorldName(std::string_view current, std::string* out);
+    // `taken` is the worlds whose names are refused, or null for every one listed.
+    bool askWorldName(std::string_view current, std::string* out,
+                      const std::vector<world::WorldEntry>* taken = nullptr);
     bool askSeed(bool* chosen, i64* out);
 
     // The same keyboard and the same validation as askWorldName, with the
@@ -1449,7 +1453,7 @@ private:
     // `Screen::OnlineTransfer`. `shareLeaving_` is the screen waiting for the
     // worker to finish a cancel or a withdrawal before it goes; `shareError_`
     // is a job that could not start at all.
-    std::unique_ptr<OnlineShare> share_;
+    std::unique_ptr<play::OnlineShare> share_;
     bool shareLeaving_ = false;
     std::string shareError_;
     net::share::Progress shareDrawn_;
@@ -1492,7 +1496,7 @@ private:
     // **Null until somebody asks to be online.** Constructing it costs a
     // socket, a key read off the card and a name lookup, and a player who never
     // opens the Profile screen and never picks Internet pays for none of it.
-    std::unique_ptr<Online> online_;
+    std::unique_ptr<play::Online> online_;
 
     // What the Profile screen is showing, and where `message_` points while it
     // is up -- `message_` is a borrowed pointer, so the string it names has to

@@ -9,6 +9,8 @@
 
 #include "core/mesh/vertex.hpp"
 #include "core/net/entities.hpp"
+#include "core/play/camera.hpp"
+#include "core/play/entities.hpp"
 #include "core/render/remote_player_mesh.hpp"
 #include "core/render/player_model.hpp"
 #include "core/render/break_overlay.hpp"
@@ -76,6 +78,14 @@ struct Camera {
     float bobWalk = 0.0f;
     float bobAmplitude = 0.0f;
     float bobTilt = 0.0f;
+    // `hurtCameraEffect`'s three, in degrees: the roll a dying player's view takes,
+    // and how far a hit leans it and around which way. See core/play/camera.hpp.
+    float deathRoll = 0.0f;
+    float hurtRoll = 0.0f;
+    float hurtYaw = 0.0f;
+
+    // The core's camera, whose angles are a1.1.2's degrees.
+    static Camera from(const mc::play::Camera& camera);
 
     void look(float* dx, float* dy, float* dz) const;
 
@@ -412,123 +422,38 @@ public:
     }
     void clearBreakOverlay() { breakVisible_ = false; }
 
-    // **What the particles are this frame**, handed over once and drawn inside
-    // the world passes where they belong.
+    // **Everything in the world that is not a block**, this frame: the pools of
+    // `play::Game::scene`, borrowed and drawn where each belongs in the passes.
     //
-    // The pointer is borrowed for the frame and may be null, which is what a
-    // world with nothing broken in it looks like. `camera` is the billboard
-    // basis -- see core/render/particle_mesh.hpp -- and the eye is where the
-    // quads are made relative to, because a particle is always within a few
-    // blocks of it and a 16-bit position has no room for a world coordinate.
-    void setParticles(const mc::entity::ParticleSystem* particles,
-                      const mc::render::Billboard& camera,
-                      double eyeX, double eyeY, double eyeZ, float partial);
-
-    // **What is lying on the ground this frame**, on the same terms as the
-    // particles: borrowed for the frame, null for a world with nothing dropped
-    // in it, and made relative to the eye because the entity encoding
-    // (core/render/entity_units.hpp) counts finest near its origin.
+    // `camera` is the one the picture is taken from. Its eye is where every mesh
+    // is made relative to, because the entity encoding
+    // (core/render/entity_units.hpp) counts finest near its origin; its yaw and
+    // pitch are what the sprites and the particles turn to face. `partial` is how
+    // far into the next tick this frame is drawn. `font` is the pack's, for what is
+    // written on a sign and over a player's head; empty is a blank board.
     //
-    // `viewYawDegrees` is `playerViewY` -- the sprites are turned to face it,
-    // and the blocks are not, which is `RenderItem`'s own split.
-    // `viewPitchDegrees` is `playerViewX`, which only a snowball turns to.
-    void setItemEntities(const mc::entity::ItemEntitySystem* items, float viewYawDegrees,
-                         float viewPitchDegrees, double eyeX, double eyeY, double eyeZ,
-                         float partial);
-
-    // **What is thrown**, on the item pass's eye and partial. A snowball is a
-    // `gui/items.png` sprite like a dropped item's and rides the same draw.
-    void setSnowballs(const mc::entity::SnowballSystem* snowballs) { snowballs_ = snowballs; }
-
-    // **What is on its way down this frame**, on the same terms again. It
-    // shares the item entities' eye and partial -- both are set from the same
-    // two lines of the frame loop -- so this takes only the pool.
-    void setFallingBlocks(const mc::entity::FallingBlockSystem* blocks)
-    {
-        fallingBlocks_ = blocks;
-    }
-
-    // **What is counting down this frame**, on the same terms as the falling
-    // blocks: it shares the item entities' eye and partial, so this takes only
-    // the pool. Two passes come out of it -- see core/render/primed_tnt_mesh.hpp.
-    void setPrimedTnt(const mc::entity::PrimedTntSystem* tnt)
-    {
-        primedTnt_ = tnt;
-    }
-
-    // **What is hanging on the walls**, on the same terms and sharing the same
-    // eye. A painting does not move and does not interpolate, so unlike the two
-    // above it needs neither a yaw nor a partial -- only the pool.
-    void setPaintings(const mc::entity::PaintingSystem* paintings)
-    {
-        paintings_ = paintings;
-    }
-
-    // **What is in flight**, on the item pass's eye and partial. Unlike a
-    // painting an arrow moves, so it interpolates.
-    void setArrows(const mc::entity::ArrowSystem* arrows) { arrows_ = arrows; }
-
-    // **What is floating**, on the same eye and partial. A boat is the first
-    // thing here drawn from a box model -- see core/render/box_model.hpp.
-    void setBoats(const mc::entity::BoatSystem* boats) { boats_ = boats; }
-
-    // **What is grazing.** Sixteen animals in range, posed and rebuilt every
-    // frame like every other entity pass -- see core/render/mob_mesh.hpp, which
-    // also explains why eleven texture pages are still one bind.
-    void setMobs(const mc::entity::MobSystem* mobs) { mobs_ = mobs; }
-
-    // The mob spawner blocks, whose contents ride the mob pass. Null is a build
-    // with no spawner store, which draws the cages and nothing inside them.
-    void setSpawners(const mc::entity::MobSpawnerStore* spawners) { spawners_ = spawners; }
-
-    // **The other people on a server.** Bipeds off the same entity sheet the
-    // mobs use, appended to the same buffer and the same draw call -- see
-    // core/render/remote_player_mesh.hpp. Null in single player.
-    void setRemotePlayers(const mc::net::RemoteEntities* entities)
-    {
-        remotePlayers_ = entities;
-    }
-
-    // **This console's own body**, for the third-person views. Null in first
-    // person, which is most of the time and costs a compare. Borrowed: the caller
-    // keeps it alive and up to date. See core/render/remote_player_mesh.hpp.
-    void setSelfPlayer(const mc::net::RemotePlayer* self) { selfPlayer_ = self; }
+    // The pools outlive the world by a moment -- closing it writes them out, over
+    // this same picture -- so whoever owns them calls `clearScene` before they go.
+    void setScene(const mc::play::EntityScene& scene, const Camera& camera, float partial,
+                  const mc::texture::FontImage* font);
+    void clearScene() { scene_ = mc::play::EntityScene{}; }
 
     // **The skin this console is wearing**, for a session to send -- the page of
     // the entity sheet `buildEntitySkins` filled. Empty until there is a sheet.
     // See core/net/player_skin.hpp.
     const std::vector<u8>& ownSkinPage() const { return atlas_.ownSkinPage(); }
 
-    // **What is on the rails.** Unlike every other entity pass this one needs
-    // the world, because a cart is tilted along the *track* rather than along
-    // its own motion -- see core/render/minecart_mesh.hpp.
-    void setMinecarts(const mc::entity::MinecartSystem* carts, const mc::tick::TickWorld* world)
-    {
-        minecarts_ = carts;
-        minecartWorld_ = world;
-    }
-
     // **Entity shadows**, the Graphics page's: `Render.renderShadow` under every
     // mob, item, cart, boat, falling block and player in the pools already set,
-    // on the tops of the blocks beneath. `world` is read for those blocks;
-    // null, or `enabled` false, draws none. See core/render/shadow_mesh.hpp.
-    void setShadows(bool enabled, const mc::tick::TickWorld* world)
-    {
-        shadowsEnabled_ = enabled;
-        shadowWorld_ = world;
-    }
+    // on the tops of the blocks beneath. See core/render/shadow_mesh.hpp.
+    void setShadows(bool enabled) { shadowsEnabled_ = enabled; }
     // The pack's `shadow.png`, or the stand-in disc.
     bool setShadowSheet(const std::vector<u8>& sheet) { return atlas_.initShadow(sheet); }
 
     // **Clouds and falling snow.** `clouds` is the Graphics page's switch for
     // `RenderGlobal.renderClouds`; the snow is `EntityRenderer.renderSnow` and
-    // falls only in a world that rolled snow-covered, which `world` says, and
-    // whose columns it reads. A null world draws neither.
-    void setWeather(bool clouds, const mc::tick::TickWorld* world)
-    {
-        cloudsEnabled_ = clouds;
-        weatherWorld_ = world;
-    }
+    // falls only in a world that rolled snow-covered, over the scene's columns.
+    void setWeather(bool clouds) { cloudsEnabled_ = clouds; }
     // `RenderGlobal`'s tick counter, which scrolls the clouds and the snow:
     // one per game tick, from zero when a world opens.
     void advanceCloudTicks(int ticks) { cloudTicks_ += ticks; }
@@ -537,15 +462,6 @@ public:
     bool setCloudSheet(const std::vector<u8>& sheet) { return atlas_.initClouds(sheet); }
     bool setSnowSheet(const std::vector<u8>& sheet) { return atlas_.initSnow(sheet); }
 
-    // **What is written on the walls.** Two passes rather than one: the board
-    // comes off the entity sheet and the text off the pack's font, and the
-    // detail pipeline samples one texture at a time. `font` may be empty, which
-    // is a blank board -- see core/render/sign_mesh.hpp.
-    void setSigns(const mc::world::SignStore* signs, const mc::texture::FontImage* font)
-    {
-        signs_ = signs;
-        signFont_ = font;
-    }
     // **The lines in the bottom left of the top screen** -- a1.1.2's chat
     // overlay, which is where a spawn the heap refused is reported. Drawn last
     // in each eye, at the screen plane, off the pack's font; with no font
@@ -794,8 +710,8 @@ private:
     // This frame's angle and walk sway, from the camera `drawFrame` was handed.
     // The hand, the overlays and the sky are drawn under the same ones.
     float fovDegrees_ = 70.0f;
-    C3D_Mtx bob_;
-    bool hasBob_ = false;
+    C3D_Mtx lean_;
+    bool hasLean_ = false;
 
     // Kept because the VBO budget is recomputed whenever the render distance
     // changes, and it is measured against the model.
@@ -830,10 +746,10 @@ private:
         int uLocSeam = -1;
         int uLocSeamDir = -1;
 
-        // Only the detail program declares this: the bool that switches its
-        // position decode to the entity encoding. libctru's location, which is
-        // what `C3D_BoolUnifSet` takes; see `buildPipeline`.
-        int uBoolEntityUnits = -1;
+        // Only the detail program declares this: where its position decode
+        // changes step, which is what tells the entity encoding from the rest.
+        // `bindPipeline` puts them out of reach and `setDetailMvp` brings them in.
+        int uLocUnitSeams = -1;
     };
 
     bool buildPipeline(Pipeline* pipeline, const void* shbin, u32 shbinSize, bool detail);
@@ -947,12 +863,10 @@ private:
     void* snowVerts_ = nullptr;
     int snowVertices_ = 0;
     bool cloudsEnabled_ = false;
-    const mc::tick::TickWorld* weatherWorld_ = nullptr;
     int cloudTicks_ = 0;
     float cloudColour_[3] = {1.0f, 1.0f, 1.0f};
     void* shadowVerts_ = nullptr;
     bool shadowsEnabled_ = false;
-    const mc::tick::TickWorld* shadowWorld_ = nullptr;
 
     // **The hand, last in the eye and in camera space.** It takes the eye's
     // interocular separation rather than a view-projection, because it builds
@@ -1076,28 +990,16 @@ private:
     static constexpr int kMaxHeldVertices = mc::render::kMaxHeldItemVertices;
 
     void* itemVerts_ = nullptr;
-    const mc::entity::ItemEntitySystem* items_ = nullptr;
-    const mc::entity::SnowballSystem* snowballs_ = nullptr;
     void* fallingVerts_ = nullptr;
-    const mc::entity::FallingBlockSystem* fallingBlocks_ = nullptr;
     void* tntVerts_ = nullptr;
     void* tntFlashVerts_ = nullptr;
-    const mc::entity::PrimedTntSystem* primedTnt_ = nullptr;
     void* paintingVerts_ = nullptr;
-    const mc::entity::PaintingSystem* paintings_ = nullptr;
     void* arrowVerts_ = nullptr;
-    const mc::entity::ArrowSystem* arrows_ = nullptr;
     void* boatVerts_ = nullptr;
-    const mc::entity::BoatSystem* boats_ = nullptr;
     void* minecartVerts_ = nullptr;
     void* minecartBlockVerts_ = nullptr;
-    const mc::entity::MinecartSystem* minecarts_ = nullptr;
     void* mobVerts_ = nullptr;
     void* entityFireVerts_ = nullptr;
-    const mc::entity::MobSystem* mobs_ = nullptr;
-    const mc::entity::MobSpawnerStore* spawners_ = nullptr;
-    const mc::net::RemoteEntities* remotePlayers_ = nullptr;
-    const mc::net::RemotePlayer* selfPlayer_ = nullptr;
     void* playerHeldVerts_[2] = {nullptr, nullptr};
     void* playerArmourVerts_ = nullptr;
     // The revision of each remote-skin slot as last written into the entity
@@ -1105,15 +1007,15 @@ private:
     u32 skinRevision_[mc::net::PlayerSkins::kSlots] = {};
     // Writes whichever slots changed since the last frame. See `Atlas::updateEntityPage`.
     void syncPlayerSkins(const mc::net::PlayerSkins& skins);
-    const mc::tick::TickWorld* minecartWorld_ = nullptr;
     // `gq`'s render pass 0 and nothing else: one box per slime on screen.
     void* mobShellVerts_ = nullptr;
     // `ok`'s render pass 0: the spider's head again from the eye page, blended
     // at the alpha the lightmap works out. One box per spider on screen.
     void* mobEyeVerts_ = nullptr;
     void* signVerts_ = nullptr;
-    const mc::world::SignStore* signs_ = nullptr;
     const mc::texture::FontImage* signFont_ = nullptr;
+    // What every pool above is drawn from. See `setScene`.
+    mc::play::EntityScene scene_;
     void* heldVerts_ = nullptr;
     // Eight vertices, 128 bytes, written once at init: the overlay has no
     // inputs, and the flames move because the tiles they sample do.
@@ -1186,7 +1088,6 @@ private:
     // is not empty, which is the one place in the frame path that is allowed to
     // because it neither allocates nor touches the card.
     void* particleVerts_ = nullptr;
-    const mc::entity::ParticleSystem* particles_ = nullptr;
     mc::render::Billboard particleCamera_{};
     double particleEyeX_ = 0.0;
     double particleEyeY_ = 0.0;

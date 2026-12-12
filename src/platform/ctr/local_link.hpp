@@ -26,8 +26,9 @@
 // blind attempt.
 
 #include "core/net/link.hpp"
+#include "core/net/local_beacon.hpp"
 #include "core/util/types.hpp"
-#include "platform/ctr/session_link.hpp"
+#include "core/play/session_link.hpp"
 
 #include <3ds.h>
 
@@ -36,18 +37,10 @@
 
 namespace mc::ctr {
 
-// **What a beacon is offering**, which is not always a game.
-//
-// A world on its way to another console uses the same radio, the same
-// passphrase and the same frames as a session -- what it does not use is any of
-// the session's meaning: nobody joins, nothing ticks, and the two consoles say
-// goodbye when the last file lands. So the beacon says which it is, and the two
-// lists stay separate: a player looking for somebody to play with is not shown
-// a console that is only handing a folder over, and the other way round.
-enum class LocalKind : u8 {
-    Session = 0,
-    WorldOffer = 1,
-};
+// What a beacon is offering: a session to join, or a world on its way to another
+// console, which uses the same radio but is none of a session's meaning. The bytes
+// on the air are core's -- see core/net/local_beacon.hpp.
+using net::LocalKind;
 
 // A host that answered a scan: everything the Join list shows, and the network
 // struct `LocalLink::join` needs to reach it.
@@ -102,6 +95,8 @@ bool localWirelessReleasedWithin(u32 ms);
 // text field, to be used by none of them.
 using LinkPauseFn = void (*)(void* ctx, u32 expectedMs);
 void setLinkPauseHook(LinkPauseFn hook, void* ctx);
+// Takes the hook away again, if it is still the one `ctx` installed.
+void clearLinkPauseHook(const void* ctx);
 
 // Called immediately before `swkbdInputText` and anything else that hands the
 // console over. Does nothing when no session is open.
@@ -116,7 +111,7 @@ bool scanLocalSessions(std::vector<LocalSession>* out, std::string* error);
 // One console's end of a local session. Hosting creates the network and puts
 // the beacon up; joining connects to one. Either way what comes out is a
 // `Datagrams` for core/net/session.hpp to run over.
-class LocalLink : public SessionLink {
+class LocalLink : public play::SessionLink {
 public:
     ~LocalLink() override;
 

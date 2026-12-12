@@ -1,7 +1,54 @@
 # Current work
 
-Last verified: 2026-12-06. A compact handoff, not a substitute for inspecting the current diff.
+Last verified: 2026-12-12. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
+
+## World creation waits for a fixed square (2026-12-12)
+
+**Uncommitted, in this repo and in `AlphaCore/`.** "Generating world" makes 21x21 columns at every render distance
+(`WorldStreamer::pregenRadius`: the 9 simulated chunks plus one), no longer the render distance. `progressWithin` and
+`progressGrid` call a column past the render distance done once it is held. Host tests: 2387/2387 passed; 3DS build
+ok. How long the wait takes on a console is not measured.
+
+## Slow new ground, and far mobs drawn near (2026-12-12)
+
+**Uncommitted, in this repo and in `AlphaCore/`.**
+
+* **The lag came with the Dec 6 core merge**, not with the move onto `Game`. Since a1.1.2's leaf pass spreads decay
+  distances through fresh trees, those writes touch many more sections, and every write re-flooded its section's
+  visibility mask (4,096 cells, render thread), re-meshed it and asked for relighting. Two new `TickAccess` hooks:
+  `opacityChanged`, the only thing that marks a mask now, and `unseenChanged`, where a leaf's metadata goes instead
+  of `changed` (still saved, mapped and shared). Test: `only_a_write_that_can_be_seen_or_seen_through_says_so`.
+* Main-thread CPU of 3,000 frames flying over new ground, on the host: `WorldStreamer::update` 2,400 ms before the
+  merge, 4,800 after, 620 now; ticks 1,900, 1,950, 1,260; meshes thrown away 300, 1,200, 280. Azahar at 100 % clock,
+  same flight, frame at 10/20/40 s: 34/58/210 before the merge, 60/106/250+ after, 25/25/55 now.
+* **Far mobs: fixed, confirmed by the player on the 16:11 build (2026-12-12).** Reported twice; what is described is the entity encoding read as plain
+  1/1024 units. Not reproduced in Azahar (OpenGL, Vulkan, emulated shader units, stereo), and R55 sets the flag
+  correctly. The `.bool` was the one part of the decode nothing else in the game uses, so it is gone: `unitseams` is a
+  float uniform sent with `mvp`, and the arithmetic has no branch. Costs a detail vertex 8 more instructions.
+  Why the bool failed is not known. Do not bring one back into a shader here without a console check.
+
+## The 3DS plays through the core's `Game` (2026-12-12)
+
+All 19 items of the Switch checklist (Dec 6 to 12) are in. **Uncommitted, in this repo and in `AlphaCore/`.**
+
+* `ctr/main.cpp` no longer has a game loop of its own: it fills a `play::GameInput`, steps `play::Game` and draws
+  what it holds (5,777 lines to about 2,870). `net_play`, `host_play`, `guest_play`, `online`, `online_share` and
+  `session_link` are the core's; `ctr/radio_session` puts host and guest on the radio. The host harness is
+  `AlphaCore/src/host`.
+* New on the 3DS: sign editor, dragging a stack over slots (stylus, or A/Y held), Rename in World Settings, spawn
+  mob / set time / teleport on the debug page, Creative's tower, hurt lean and death roll.
+* **Teardown order matters:** `Game::end`, then `world.close`, then `Game` is freed. `Entities::end` leaves the column
+  sinks in place for a local world, because the close writes the last sign text through them.
+* **Core edits that change the Switch and Wii U too:** splash and fizz of the player, saved motion/ground/fall
+  restored (a PC save's fall was applied again at every load), sign text written since the last autosave is no longer
+  lost on leaving, respawn dismounts, no view sway while riding, 200 ticks of waiting for the ground at spawn, a
+  message when a throw is refused, the vignette starts at 1.0. `setFlySpeed` and the sprint gesture are opt-in.
+  Both build against it in scratch copies; their pointers are not moved.
+* Checked: 2385/2385 host tests, 3DS build, and in the Azahar emulator: walk, views, teleport, mob spawn, time, fall
+  death and respawn, pause, gamemode change, signs, chest, drag, tower, flight, rename, save and reload.
+* **Not run: multiplayer of any kind (radio, internet, Java server), the stylus, sound by ear, and real hardware,**
+  so frame time and memory on a console are unknown.
 
 ## The core is the AlphaCore submodule (2026-12-06)
 
@@ -597,7 +644,7 @@ Internet on Import/Export now works, through AlphaComputer's new TCP world-shari
 uncommitted `src/transfer/`). **Both repos moved to protocol 3**: `AuthOk` carries
 `transfer_port` (0 = sharing off); vectors regenerated, now with the `ACWT` frames. Core:
 `net/world_share` (framing, the zlib `3DAW` archive, `Upload`/`Download` jobs); console:
-`platform/ctr/online_share` (a `Net` worker) and `Screen::OnlineTransfer`; harness:
+`core/play/online_share` (a `Net` worker) and `Screen::OnlineTransfer`; harness:
 `--online <server> export|import`. Deflate level 2, because level 1 *grew* the real world 2.9%.
 1932/1932 host tests, cargo 155; real-server round trip of a real world copy identical, also
 under TSan. **Not run on hardware.** `status.md` 62.
@@ -821,7 +868,7 @@ never holds a world. **`docs/online-play.md` is the derivation and `status.md` 5
 
 **Nothing above the link changed.** `HostSession`, `GuestSession`, `WorldServer` and the terrain
 sharing are untouched; the seam was already there in `net::link::Datagrams`, and
-`platform/ctr/session_link.hpp` adds the three questions `HostPlay`/`GuestPlay` additionally wanted
+`core/play/session_link.hpp` adds the three questions `HostPlay`/`GuestPlay` additionally wanted
 so that `LocalLink` and `Online` drop into the same slot.
 
 **Single player waits for none of it, and that is a requirement rather than an optimisation.**
@@ -3769,15 +3816,13 @@ writes `core/render/entity_units.hpp`'s piecewise encoding about the eye's block
 block to 16 blocks, 1/256 to 48, 1/64 to 164. That is not a scale, so the old scaled matrix
 cannot express it:
 
-- `shaders/detail.v.pica` decodes it behind a bool uniform, `entityunits` (`ifu`). The meshers
-  and overlays leave it off and keep their single multiply.
-- `Renderer::setDetailMvp(mvp, entityUnits)` sets the matrix and the flag together, for every
-  detail draw. All twelve entity passes set it: particles, items, falling blocks, TNT,
+- `shaders/detail.v.pica` decodes it with a float uniform, `unitseams`. The meshers and overlays
+  put both seams out of reach. (A bool and an `ifu` until 2026-12-12; see the top of this file.)
+- `Renderer::setDetailMvp(mvp, entityUnits)` sets the matrix and the seams together, for every
+  detail draw but the terrain's, which `bindPipeline` covers. All twelve entity passes set it: particles, items, falling blocks, TNT,
   paintings, arrows, boats, mobs (with the players' armour and held items), fire, carts, cart
   blocks and signs.
-- libctru reports a bool's location from the float base, so `b0` is 104. citro3d re-sends its
-  bool copy after every program bind (both read from the disassembly).
-- The renderer refuses to start without the flag.
+- The renderer refuses to start without the uniform.
 - **Worth a look on a console:** a mob 20 to 40 blocks away and a sign 50 blocks away. Inside
   16 blocks both decodes are the same.
 

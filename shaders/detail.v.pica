@@ -19,12 +19,18 @@
 ; PICA byte/short attributes arrive as raw values converted to float -- they are
 ; NOT normalised -- so the scaling happens here, exactly as in world.v.pica.
 ;
-; **Entities count differently**, and `entityunits` says so: every entity
+; **Entities count differently**, and `unitseams` says so: every entity
 ; builder writes core/render/entity_units.hpp's encoding about the eye's block,
 ; 1/1024 of a block out to 16 blocks, 1/256 out to 48 and 1/64 beyond, so a
 ; short reaches a1.1.2's entity draw distances. The decode is piecewise, so it
-; cannot be folded into the matrix as a scale; the meshers and the overlays
-; leave the flag off and pay one multiply, as before.
+; cannot be folded into the matrix as a scale. **The same arithmetic runs for
+; everything**: the meshers and the overlays put both seams past the end of a
+; short, so the two coarse stretches are empty and it is 1/1024 throughout.
+;
+; This was a `.bool` and an `ifu`, which every emulator setting drew right. On a
+; console mobs were reported nearer than they stood, which is what the branch
+; not being taken looks like. A float uniform travels the way `mvp` does, in the
+; same call, so the decode cannot fail on its own.
 
 .constf consts(0.0, 1.0, 0.00006103515625, 0.00097656250)
 .alias zeros     consts.xxxx
@@ -35,12 +41,10 @@
 .constf colourconst(0.00392156862745, 0.0, 0.0, 0.0)
 .alias div255    colourconst.xxxx
 
-; The entity encoding's two seams, in units, and its two coarser steps.
-.constf entityconst(16384.0, 24576.0, 0.00390625, 0.015625)
-.alias nearunits entityconst.xxxx   ; 16 blocks at 1/1024
-.alias midunits  entityconst.yyyy   ; 48 blocks: 16 more at 1/256
-.alias div256    entityconst.zzzz
-.alias div64     entityconst.wwww
+; The entity encoding's two coarser steps.
+.constf entityconst(0.00390625, 0.015625, 0.0, 0.0)
+.alias div256    entityconst.xxxx
+.alias div64     entityconst.yyyy
 
 ; 1/16 to scale a 0..15 light level into UV, and 0.5/16 to land on a texel
 ; centre so nearest filtering cannot pick up a neighbour.
@@ -51,10 +55,11 @@
 
 .fvec mvp[4]
 
-; On for a pass in the entity encoding; see the header. Set it with
-; `C3D_BoolUnifSet` at this uniform's location as libctru returns it (104 for
-; b0): citro3d takes the bool registers' base off itself.
-.bool entityunits
+; Where the 1/1024 stretch ends and where the 1/256 one does, in units: 16384 and
+; 24576 for an entity pass, past any short for the rest. See the header.
+.fvec unitseams
+.alias nearunits unitseams.xxxx
+.alias midunits  unitseams.yyyy
 
 ; Linear fog in view-space distance, identical to world.v.pica -- the two must
 ; agree or a flower would fade at a different rate from the block it stands on.
@@ -72,21 +77,17 @@
 
 .entry vmain
 .proc vmain
-	ifu entityunits
-		; Each stretch clamped out of the value and scaled on its own, as
-		; `render::entityBlocks` does: lo, then mid - lo, then the rest.
-		min r4.xyz, nearunits, in_xyz
-		max r4.xyz, -nearunits, r4.xyz
-		min r5.xyz, midunits, in_xyz
-		max r5.xyz, -midunits, r5.xyz
-		add r6.xyz, r5.xyz, -r4.xyz
-		add r7.xyz, in_xyz, -r5.xyz
-		mul r0.xyz, div1024, r4.xyz
-		mad r0.xyz, r6.xyz, div256, r0.xyz
-		mad r0.xyz, r7.xyz, div64, r0.xyz
-	.else
-		mul r0.xyz, div1024, in_xyz
-	.end
+	; Each stretch clamped out of the value and scaled on its own, as
+	; `render::entityBlocks` does: lo, then mid - lo, then the rest.
+	min r4.xyz, nearunits, in_xyz
+	max r4.xyz, -nearunits, r4.xyz
+	min r5.xyz, midunits, in_xyz
+	max r5.xyz, -midunits, r5.xyz
+	add r6.xyz, r5.xyz, -r4.xyz
+	add r7.xyz, in_xyz, -r5.xyz
+	mul r0.xyz, div1024, r4.xyz
+	mad r0.xyz, r6.xyz, div256, r0.xyz
+	mad r0.xyz, r7.xyz, div64, r0.xyz
 	mov r0.w,   ones
 
 	dp4 out_pos.x, mvp[0], r0

@@ -77,7 +77,8 @@ endforeach()
 if(NINTENDO_3DS)
 	file(GLOB_RECURSE PLATFORM_SOURCES CONFIGURE_DEPENDS "src/platform/ctr/*.cpp")
 else()
-	file(GLOB_RECURSE PLATFORM_SOURCES CONFIGURE_DEPENDS "src/platform/host/*.cpp")
+	# The host harness is the core's own (AlphaCore/src/host): a desktop CLI over it.
+	file(GLOB_RECURSE PLATFORM_SOURCES CONFIGURE_DEPENDS "${CORE_DIR}/src/host/*.cpp")
 endif()
 
 # zlib decodes chunk files (gzip) and Map Chunk payloads (zlib). On 3DS it comes

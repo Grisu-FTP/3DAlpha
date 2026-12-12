@@ -1,6 +1,7 @@
 #include "platform/ctr/audio.hpp"
 
 #include "core/audio/sound_engine.hpp"
+#include "core/audio/voice_pick.hpp"
 #include "core/util/worker.hpp"
 
 #include <cmath>
@@ -136,7 +137,6 @@ void NdspBackend::shutdown()
         }
     }
     sampleCount_ = 0;
-    nextVoice_ = 0;
     for (VoiceState& state : voiceState_) {
         state = VoiceState{};
     }
@@ -334,31 +334,17 @@ int NdspBackend::startVoice(audio::SampleId id, float gain, float pitch, float p
         return -1;
     }
 
-    // **A free voice if there is one, otherwise the one nearest its end.**
-    // a1.1.2 rotates through 256 source names and never looks whether the one
-    // it reuses is still playing; with four voices here that cut off whatever
-    // started four sounds ago, however long it had left. Taking the voice
-    // furthest through its sample loses the least -- the Switch port's rule.
-    // Still a steal when all four are busy: waiting would mean a click that
-    // sometimes does not happen, which is worse than one that cuts another off.
-    int voice = -1;
-    float bestProgress = -1.0f;
+    // **A free voice if there is one, otherwise the one nearest its end** -- see
+    // core/audio/voice_pick.hpp.
+    audio::VoiceUse use[kEffectVoices];
     for (int i = 0; i < kEffectVoices; ++i) {
-        const int v = (nextVoice_ + i) % kEffectVoices;
-        if (!voiceBusy(v)) {
-            voice = v;
-            break;
-        }
-        const u32 frames = voiceState_[v].frames;
-        const float progress =
-            frames == 0 ? 1.0f
-                        : float(ndspChnGetSamplePos(kFirstEffectChannel + v)) / float(frames);
-        if (progress > bestProgress) {
-            bestProgress = progress;
-            voice = v;
-        }
+        const u32 frames = voiceState_[i].frames;
+        use[i].playing = voiceBusy(i);
+        use[i].progress = frames == 0
+                              ? 1.0f
+                              : float(ndspChnGetSamplePos(kFirstEffectChannel + i)) / float(frames);
     }
-    nextVoice_ = (voice + 1) % kEffectVoices;
+    const int voice = audio::pickVoice(use, kEffectVoices);
     const int channel = kFirstEffectChannel + voice;
 
     // Detach before touching the wave buffer: the DSP may still be reading the

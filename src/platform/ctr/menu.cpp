@@ -6968,6 +6968,11 @@ bool Menu::handleOnlineHost(u32 down, MenuChoice* choice)
     settings::loadWorldSettings(fs_, onlineWorldPath_, &worldSettings);
     choice->gamemode = worldSettings.gamemode;
     choice->difficulty = worldSettings.difficulty;
+    // **And the member, which is what the pause menu hands back.** `beginPause`
+    // reads no settings file while a session is up, so left alone this was the
+    // default -- and closing the pause menu put the host, and every guest with
+    // it, into Spectator.
+    worldSettings_ = worldSettings;
 
     onlineLobbyOpen_ = false;
     hostingOnline_ = false;

@@ -3,6 +3,22 @@
 Last verified: 2026-12-12. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
 
+## Closing the pause menu no longer puts an online host in Spectator (2026-12-13)
+
+**Uncommitted, in this repo only; the 3DSX builds, not on hardware.** `handleOnlineHost` read the world's
+settings into a local and left `worldSettings_` at its default, which `endPause` then applied to the host and its
+guests. It also switched the improved fences, slabs and bridging off. The world's own file was never written.
+
+## A guest's save follows their account (2026-12-12)
+
+**Uncommitted: in `AlphaCore/`, the same there in all three ports, and in AlphaComputer.** Host tests pass; not on
+hardware. Guests' places and packs are now kept in `<world>/alpha-guests.dat` (they used to be lost when the world
+closed), per account when the console is linked: [online-play.md](online-play.md), *A guest's save*.
+
+* **Deploy AlphaComputer first.** This build sends protocol 7 and an older server refuses it at `Hello`.
+* To check on two consoles: both join unlinked, link both, and the newer pack is on both; unlink, and the older
+  one is back. Joining from the second while the first is in the world sends the first one out.
+
 ## Entities are built once for both eyes (2026-12-12)
 
 **Uncommitted, in this repo only.** On a New 3DS with 24 animals in view and 3D on, submit 13.5 -> 8.1 ms and the frame

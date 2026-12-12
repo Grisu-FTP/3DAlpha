@@ -137,6 +137,8 @@ S -> C  0x25 SessionList      u8 count, [SessionInfo; count]
 C -> S  0x26 JoinRequest      [16] token, opt<string> code, u64 id, opt<addr> local
 S -> C  0x27 PunchNow         u64 id, string peer_name, [Candidate], [16] punch_token,
                               u16 window_ms
+S -> C  0x2E PunchNowGuest    what a host gets instead: the same, then whose save the
+                              guest plays -- see "A guest's save" below
 C -> S  0x28 PunchResult      [16] token, u64 id, bool connected
 S -> C  0x29 RelayAllocated   u64 id, addr relay, [16] token
 C -> S  0x2A RequestLinkCode  [16] token
@@ -439,6 +441,31 @@ Two tests hold the line —
 `a_connection_that_was_never_begun_is_inert` — and the one call that *would*
 block, turning a host name into an address, runs on a worker with the screen
 saying what it is doing.
+
+## A guest's save
+
+A host keeps every guest's place and pack in `<world>/alpha-guests.dat` (`core/net/guest_saves`),
+written with `level.dat`. Which save a guest plays:
+
+| The guest | Their save |
+|---|---|
+| On a console linked to an AlphaComputer account | the **account's**, from any console on it |
+| On a console linked to nothing | that console's |
+| On local wireless, where there is no server to ask | the one kept under their name |
+
+**The first time an account is seen in a world, the newest save any of its consoles has there becomes
+the account's.** It is moved, not copied. The other consoles' saves are left as they are, and are what
+those consoles go back to once they are unlinked; the console whose save was moved starts afresh. An
+account that already has a save keeps it, whatever is linked later.
+
+* **The host is told by the server, never by the guest**: `PunchNowGuest` (0x2E, protocol 7) is the
+  `PunchNow` a host gets, with random save ids in it. They are not the identity, because a friend code
+  is enough to take one (`AlphaComputer/docs/identity.md`, *Save ids*).
+* **One save, one console at a time.** Joining from a second console of the account sends the first one
+  out of the world (`HostPlay::admit`), or both would hold the same pack.
+* "Newest" is a counter in the file, not a clock: a console's clock can be wrong.
+* A conversion between folder and packed carries the file and does not put it in the manifest.
+* The host's own player is `level.dat`'s, linked or not.
 
 ## Testing
 

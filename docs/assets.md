@@ -36,7 +36,7 @@ practice means **the pre-1.5 jar layout**, which is what every alpha- and beta-e
 
 **This table was read out of a real client jar, not written from memory**, and the earlier version of
 it here was wrong in three places. `core/texture/pack_list.cpp` holds the same 58 names as
-`kA112Files[]`, which is what the pack screen's "n/58" counts against, and `tests/pack_test.cpp`
+`kA112Files[]`, which is what the jar importer keeps, and `tests/pack_test.cpp`
 asserts the three corrections still hold so the table cannot drift back.
 
 | Where | n | Files |

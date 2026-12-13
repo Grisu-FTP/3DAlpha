@@ -617,7 +617,14 @@ private:
     // the current page, `message_`, and the controls for `kind`. Sets
     // `infoPages_`, which the top screen reads to give the selected button the
     // same arrows.
-    void paintSettingInfo(const char* title, RowKind kind);
+    //
+    // `keys` replaces the controls line, for a screen whose buttons are not a
+    // settings row's.
+    void paintSettingInfo(const char* title, RowKind kind, const char* keys = nullptr);
+
+    // The same box for the multiplayer screens and for Import and Export. False
+    // when `screen_` is not one of them.
+    bool paintMultiplayerInfo();
 
     // The pack's darkened dirt as bottom-screen texels, built into
     // `bottomTile_` on demand; null when the pack has not handed one over.
@@ -1456,7 +1463,7 @@ private:
     std::unique_ptr<play::OnlineShare> share_;
     bool shareLeaving_ = false;
     std::string shareError_;
-    net::share::Progress shareDrawn_;
+    net::share::Stage shareStageShown_ = net::share::Progress().stage;
 
     // What an incoming world will be called on this card. Asked on a keyboard
     // before the radio is touched, because a keyboard suspends the console --

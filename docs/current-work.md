@@ -1,7 +1,24 @@
 # Current work
 
-Last verified: 2026-12-12. A compact handoff, not a substitute for inspecting the current diff.
+Last verified: 2026-12-13. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
+
+## The multiplayer screens explain themselves on the bottom screen (2026-12-13)
+
+**Uncommitted, in this repo only; the 3DSX builds, not on hardware.** Local or Internet, the server editor and its
+delete question, the online privacy, join-code and joining screens, the disconnect screen, and Import and Export now
+paint the settings screens' box on the dirt instead of printing white on black. One function has all the text,
+`Menu::paintMultiplayerInfo`. Each text is one page, at most 41 characters a line and 15 lines, because these screens
+do not turn pages. A transfer repaints the bottom screen when its stage changes and no longer for every file.
+
+* Still printed on black: the world texture pack, convert and delete questions, the jar list, and the pack and skin
+  lists in the pause menu. The Multiplayer list, the title and the pause menu stay bare dirt on purpose.
+
+## Pack rows show the version dot and no file count (2026-12-13)
+
+**Uncommitted, in this repo only; the 3DSX builds, not on hardware.** The "n/58 files" text is gone from the Texture
+Packs and World Texture Pack lists, and the second of those now has the red or green version dot the first one and the
+world list already had. The pack's name gets the freed width.
 
 ## The menu's bottom-screen previews are the right size again (2026-12-13)
 

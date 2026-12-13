@@ -1358,7 +1358,7 @@ void Menu::paintBackdropOnly()
     bottom::flush();
 }
 
-void Menu::paintSettingInfo(const char* title, RowKind kind)
+void Menu::paintSettingInfo(const char* title, RowKind kind, const char* keys)
 {
     gui::Surface surface;
     if (!hud::bottomSurface(&surface)) {
@@ -1432,10 +1432,15 @@ void Menu::paintSettingInfo(const char* title, RowKind kind)
     }
 
     char controls[96];
-    std::snprintf(controls, sizeof(controls), "%s%sB: Back%s",
-                  kind == RowKind::Value ? "Left/Right: Change   " : "",
-                  kind == RowKind::Action ? "A: Select   " : "",
-                  paged ? (kind == RowKind::Value ? "   L/R: Page" : "   Left/Right: Page") : "");
+    if (keys != nullptr) {
+        std::snprintf(controls, sizeof(controls), "%s", keys);
+    } else {
+        std::snprintf(controls, sizeof(controls), "%s%sB: Back%s",
+                      kind == RowKind::Value ? "Left/Right: Change   " : "",
+                      kind == RowKind::Action ? "A: Select   " : "",
+                      paged ? (kind == RowKind::Value ? "   L/R: Page" : "   Left/Right: Page")
+                            : "");
+    }
     gui::drawText(surface, (kBottomWidth - texture::textWidth(font.widths, controls)) / 2,
                   kControlsY, font, controls, grey, true);
 
@@ -1846,6 +1851,12 @@ void Menu::printConsoleHelp()
         return;
     }
 
+    // After the previews, because the online lobby is drawn as one whenever
+    // there is a render target for it.
+    if (paintMultiplayerInfo()) {
+        return;
+    }
+
     std::printf("\x1b[2J\x1b[1;1H");
     std::printf("\x1b[32m3DAlpha %s\x1b[0m\n\n", mcver::kDisplay);
 
@@ -1876,82 +1887,6 @@ void Menu::printConsoleHelp()
         std::printf("with online-mode=false. The list\n");
         std::printf("is kept at:\n");
         std::printf("  \x1b[33m%s\x1b[0m\n", net::kServerListPath);
-        break;
-    case Screen::Session:
-        std::printf("B        leave the session\n\n");
-        std::printf("The two consoles are talking:\n");
-        std::printf("this screen is the handshake and\n");
-        std::printf("the player list.\n\n");
-        std::printf("The world itself does not cross\n");
-        std::printf("the link yet -- that is the next\n");
-        std::printf("piece of work.\n");
-        break;
-    case Screen::NetMode:
-        std::printf("Up/Down  choose\n");
-        std::printf("A        select\n");
-        std::printf("B        back\n\n");
-        std::printf("\x1b[33mLocal\x1b[0m is the 3DS's own wireless:\n");
-        std::printf("the other console has to be in\n");
-        std::printf("the same room, and neither needs\n");
-        std::printf("a network or the internet.\n\n");
-        std::printf("Turn the wireless switch on\n");
-        std::printf("before either console tries.\n");
-        break;
-    case Screen::ImportScan:
-        std::printf("Up/Down  choose\n");
-        std::printf("A        take that world\n");
-        std::printf("X        look again\n");
-        std::printf("B        back\n\n");
-        std::printf("On the other console:\n");
-        std::printf("  world list, \x1b[33mX\x1b[0m on a world,\n");
-        std::printf("  then \x1b[33mExport\x1b[0m.\n\n");
-        std::printf("Both consoles need the wireless\n");
-        std::printf("switch on and have to be in the\n");
-        std::printf("same room.\n");
-        break;
-    case Screen::Transfer:
-        std::printf("B        stop\n");
-        std::printf("A        close when it is done\n\n");
-        std::printf("The world is copied file for\n");
-        std::printf("file, in whichever format it is\n");
-        std::printf("already in. A transfer is a\n");
-        std::printf("backup that travelled, not a\n");
-        std::printf("conversion.\n\n");
-        std::printf("\x1b[33mThe original is only read.\x1b[0m\n");
-        std::printf("Nothing is written to the world\n");
-        std::printf("being sent, and a transfer that\n");
-        std::printf("stops half way leaves nothing\n");
-        std::printf("behind on either console.\n");
-        break;
-    case Screen::OnlineTransfer:
-        std::printf("B        stop, or stop sharing\n");
-        std::printf("A        close when it is done\n\n");
-        std::printf("The world goes through the server\n");
-        std::printf("in your Profile, compressed, and\n");
-        std::printf("is only read on this console.\n\n");
-        std::printf("\x1b[33mA shared world lasts as long as\x1b[0m\n");
-        std::printf("\x1b[33mthis screen is open.\x1b[0m The server\n");
-        std::printf("deletes it when you leave, and\n");
-        std::printf("nobody can download it after.\n\n");
-        std::printf("The code is unlisted, not secret:\n");
-        std::printf("anyone who types it gets a copy.\n");
-        break;
-    case Screen::EditServer:
-        std::printf("Up/Down  choose\n");
-        std::printf("A        change or select\n");
-        std::printf("B        back without saving\n\n");
-        std::printf("An address is a host name or an\n");
-        std::printf("IP. Port is %u unless the server\n", unsigned(net::kDefaultPort));
-        std::printf("was moved off it.\n\n");
-        std::printf("A host:port typed into Address\n");
-        std::printf("fills both rows.\n");
-        break;
-    case Screen::ConfirmDeleteServer:
-        std::printf("A        delete it from the list\n");
-        std::printf("B        keep it\n");
-        break;
-    case Screen::Disconnected:
-        std::printf("A/B      back to the server list\n");
         break;
     case Screen::Pause:
         std::printf("Up/Down  choose\n");
@@ -2037,46 +1972,18 @@ void Menu::printConsoleHelp()
     case Screen::Options:
     case Screen::Graphics:
     case Screen::Profile:
-        break;  // painted above, not printed
+    case Screen::NetMode:
+    case Screen::Session:
+    case Screen::Disconnected:
+    case Screen::EditServer:
+    case Screen::ConfirmDeleteServer:
+    case Screen::ImportScan:
+    case Screen::Transfer:
+    case Screen::OnlineTransfer:
     case Screen::OnlinePrivacy:
-        std::printf("Up/Down  choose\n");
-        std::printf("A        select\n");
-        std::printf("B        back\n\n");
-        std::printf("The session is \x1b[33munlisted\x1b[0m whichever\n");
-        std::printf("of these it is: a world on your\n");
-        std::printf("console is never a public server.\n\n");
-        std::printf("Friends need a friend list, which\n");
-        std::printf("the server does not hand a console\n");
-        std::printf("yet. Code only is the one that works\n");
-        std::printf("today.\n");
-        break;
     case Screen::OnlineHost:
-        // **Only when there is no render target for the bottom screen.** With
-        // one, the lobby's player list is drawn on the dirt instead -- see
-        // `drawLobbyPlayers` -- and this never runs.
-        std::printf("START    start the session\n");
-        std::printf("B        cancel\n\n");
-        if (onlineLobbyOpen_) {
-            std::printf("In the lobby:\n");
-            for (const net::link::Player& player : lobbyPlayers_) {
-                std::printf("  \x1b[33m%s\x1b[0m%s\n", player.name.c_str(),
-                            player.playerId == net::link::kHostPlayerId ? "  (you)" : "");
-            }
-            std::printf("\nOthers can still join after the\n");
-            std::printf("world opens.\n");
-        } else {
-            std::printf("Waiting for the server to give this\n");
-            std::printf("world a join code.\n");
-        }
-        break;
     case Screen::OnlineJoin:
-        std::printf("Up/Down  move\n");
-        std::printf("A        select\n");
-        std::printf("B        back\n\n");
-        std::printf("Ask the host for the six characters\n");
-        std::printf("their console is showing. A session\n");
-        std::printf("can be joined after it has started.\n");
-        break;
+        break;  // painted above, not printed
     case Screen::TexturePacks:
         std::printf("Up/Down  choose\n");
         std::printf("A        use it, or extract a jar\n");
@@ -3982,6 +3889,28 @@ void Menu::drawExtraSettings()
                      kExtraSettingsTop);
 }
 
+namespace {
+
+constexpr float kDotSize = float(gui::kVersionDotSize);
+constexpr float kDotGap = 6.0f;  // between the dot and whatever is left of it
+
+// **A version dot**: red for older, green for newer. See core/gui/version_dot.hpp.
+void drawVersionDot(float x, float y, int mark)
+{
+    for (int row = 0; row < gui::kVersionDotSize; ++row) {
+        for (int col = 0; col < gui::kVersionDotSize; ++col) {
+            const u32 argb = gui::versionDotPixel(mark, col, row);
+            if (argb != 0) {
+                C2D_DrawRectSolid(x + float(col), y + float(row), 0.4f, 1.0f, 1.0f,
+                                  C2D_Color32(u8(argb >> 16), u8(argb >> 8), u8(argb),
+                                              u8(argb >> 24)));
+            }
+        }
+    }
+}
+
+}  // namespace
+
 void Menu::drawWorldPack()
 {
     drawLabelCentered("World Texture Pack", kScreenWidth * 0.5f, 16.0f, 0.7f, kInk, true);
@@ -4005,8 +3934,11 @@ void Menu::drawWorldPack()
             drawLabel("*", rect.x + 8.0f, rect.y + 5.0f, 0.55f, kInkWarn, C2D_AlignLeft, true);
         }
 
+        // What stands at the right end: which pack Default is, "built in" for
+        // Dev Art, and for a pack off the card only the version dot.
         const char* name = nullptr;
-        char detail[32];
+        char detail[32] = "";
+        int mark = 0;
         if (index == 0) {
             name = "Default";
             std::snprintf(detail, sizeof(detail), "%s",
@@ -4017,16 +3949,21 @@ void Menu::drawWorldPack()
             if (pack.builtIn) {
                 std::snprintf(detail, sizeof(detail), "built in");
             } else {
-                std::snprintf(detail, sizeof(detail), "%d/%d files", pack.textureCount,
-                              texture::kA112FileCount);
+                mark = gui::versionMark(pack.gameVersion);
             }
         }
 
-        constexpr float kDetailWidth = 84.0f;
+        const float endRoom = detail[0] != '\0' ? 84.0f : mark != 0 ? kDotSize + kDotGap : 0.0f;
         drawLabelClipped(name, rect.x + 22.0f, rect.y + 3.0f, 0.55f, kInk,
-                         rect.w - 32.0f - kDetailWidth);
-        drawLabel(detail, rect.x + rect.w - 10.0f, rect.y + 6.0f, 0.4f, kInkDim,
-                  C2D_AlignRight, true);
+                         rect.w - 32.0f - endRoom);
+        if (detail[0] != '\0') {
+            drawLabel(detail, rect.x + rect.w - 10.0f, rect.y + 6.0f, 0.4f, kInkDim,
+                      C2D_AlignRight, true);
+        }
+        if (mark != 0) {
+            drawVersionDot(rect.x + rect.w - 10.0f - kDotSize,
+                           rect.y + (rect.h - kDotSize) * 0.5f, mark);
+        }
     }
 }
 
@@ -5474,28 +5411,6 @@ void Menu::drawConfirmConvert()
                false, true);
 }
 
-namespace {
-
-constexpr float kDotSize = float(gui::kVersionDotSize);
-constexpr float kDotGap = 6.0f;  // between the dot and whatever is left of it
-
-// **A version dot**: red for older, green for newer. See core/gui/version_dot.hpp.
-void drawVersionDot(float x, float y, int mark)
-{
-    for (int row = 0; row < gui::kVersionDotSize; ++row) {
-        for (int col = 0; col < gui::kVersionDotSize; ++col) {
-            const u32 argb = gui::versionDotPixel(mark, col, row);
-            if (argb != 0) {
-                C2D_DrawRectSolid(x + float(col), y + float(row), 0.4f, 1.0f, 1.0f,
-                                  C2D_Color32(u8(argb >> 16), u8(argb >> 8), u8(argb),
-                                              u8(argb >> 24)));
-            }
-        }
-    }
-}
-
-}  // namespace
-
 void Menu::drawWorlds()
 {
     drawLabelCentered(pickingHost_ ? "Host a World" : "Select World", kScreenWidth * 0.5f,
@@ -5878,26 +5793,16 @@ void Menu::drawTexturePacks()
             drawLabel("*", rect.x + 8.0f, rect.y + 5.0f, 0.55f, kInkWarn, C2D_AlignLeft, true);
         }
 
-        char detail[32];
-        if (pack.builtIn) {
-            std::snprintf(detail, sizeof(detail), "built in");
-        } else {
-            // How much of the a1.1.2 layout the pack carries, out of the 58
-            // names a real client jar holds. A partial pack still works -- only
-            // terrain.png is drawn -- and this is what says so at a glance.
-            std::snprintf(detail, sizeof(detail), "%d/%d files", pack.textureCount,
-                          texture::kA112FileCount);
-        }
-
         // The same dot as a world row's, for the jar the pack was extracted
         // from. A pack not made by the importer has no record and no dot.
         const int mark = pack.builtIn ? 0 : gui::versionMark(pack.gameVersion);
-        const float markRoom = mark != 0 ? kDotSize + kDotGap : 0.0f;
-        constexpr float kDetailWidth = 84.0f;
+        const float endRoom = pack.builtIn ? 84.0f : mark != 0 ? kDotSize + kDotGap : 0.0f;
         drawLabelClipped(pack.builtIn ? "Dev Art" : pack.name.c_str(), rect.x + 22.0f,
-                         rect.y + 3.0f, 0.55f, kInk, rect.w - 32.0f - kDetailWidth - markRoom);
-        drawLabel(detail, rect.x + rect.w - 10.0f - markRoom, rect.y + 6.0f, 0.4f, kInkDim,
-                  C2D_AlignRight, true);
+                         rect.y + 3.0f, 0.55f, kInk, rect.w - 32.0f - endRoom);
+        if (pack.builtIn) {
+            drawLabel("built in", rect.x + rect.w - 10.0f, rect.y + 6.0f, 0.4f, kInkDim,
+                      C2D_AlignRight, true);
+        }
         if (mark != 0) {
             drawVersionDot(rect.x + rect.w - 10.0f - kDotSize,
                            rect.y + (rect.h - kDotSize) * 0.5f, mark);
@@ -7104,7 +7009,11 @@ bool Menu::handleOnlineJoin(u32 down, MenuChoice* choice)
     // browser to offer: the code is the invitation, and the friend list is the
     // other way in once the server hands a console one. See
     // core/settings/online_privacy.hpp.
+    const int before = onlineJoinCursor_;
     onlineJoinCursor_ = step(down, onlineJoinCursor_, kOnlineJoinRows);
+    if (onlineJoinCursor_ != before) {
+        consoleDirty_ = true;
+    }
 
     if ((down & (KEY_B | KEY_START)) != 0) {
         stopOnline();
@@ -7383,7 +7292,11 @@ bool Menu::handleMultiplayer(u32 down, MenuChoice* choice)
 bool Menu::handleNetMode(u32 down, MenuChoice* choice)
 {
     (void)choice;
+    const int before = netModeCursor_;
     netModeCursor_ = step(down, netModeCursor_, 2);
+    if (netModeCursor_ != before) {
+        consoleDirty_ = true;
+    }
 
     if (down & KEY_B) {
         message_ = nullptr;
@@ -7537,7 +7450,11 @@ void Menu::pumpSession()
     if (screen_ != Screen::Session || !guest_ || !guest_->active()) {
         return;
     }
-    if (guest_->pumpLobby()) {
+    // The bottom screen says one thing while joining and another in the lobby.
+    // The top screen is drawn every frame, so nothing else here needs a repaint.
+    const net::link::GuestSession::State before = guest_->state();
+    guest_->pumpLobby();
+    if (guest_->state() != before) {
         consoleDirty_ = true;
     }
     if (guest_->finished()) {
@@ -7812,7 +7729,11 @@ void Menu::pumpTransfer()
     if (screen_ != Screen::Transfer || !transfer_) {
         return;
     }
-    if (transfer_->pump()) {
+    // The bottom screen changes when the transfer ends and at no other time, so
+    // it is not repainted for every file the bar on the top screen counts.
+    const bool before = transfer_->finished();
+    transfer_->pump();
+    if (transfer_->finished() != before) {
         consoleDirty_ = true;
     }
 }
@@ -8061,7 +7982,7 @@ void Menu::startOnlineExport()
     share_->exportWorld(selectedWorldPath_, selectedWorldName_);
     shareLeaving_ = false;
     shareError_.clear();
-    shareDrawn_ = net::share::Progress();
+    shareStageShown_ = net::share::Progress().stage;
     onlineMessage_.clear();
     startOnline(false);
     setScreen(Screen::OnlineTransfer);
@@ -8086,7 +8007,7 @@ void Menu::startOnlineImport()
     share_->importWorld(kSavesDir, importName_, code);
     shareLeaving_ = false;
     shareError_.clear();
-    shareDrawn_ = net::share::Progress();
+    shareStageShown_ = net::share::Progress().stage;
     onlineMessage_.clear();
     startOnline(false);
     setScreen(Screen::OnlineTransfer);
@@ -8115,10 +8036,10 @@ void Menu::pumpOnlineShare()
         return;
     }
 
-    const net::share::Progress now = share_->progress();
-    if (now.stage != shareDrawn_.stage || now.bytesDone != shareDrawn_.bytesDone
-        || now.filesDone != shareDrawn_.filesDone || now.bytesTotal != shareDrawn_.bytesTotal) {
-        shareDrawn_ = now;
+    // The bottom screen's text goes by the stage; the bar is the top screen's.
+    const net::share::Stage now = share_->progress().stage;
+    if (now != shareStageShown_) {
+        shareStageShown_ = now;
         consoleDirty_ = true;
     }
 }
@@ -8351,7 +8272,11 @@ void Menu::handleEditServer(u32 down)
 {
     const bool existing = editServerIndex_ >= 0;
     const int rows = existing ? 6 : 5;
+    const int before = editServerCursor_;
     editServerCursor_ = step(down, editServerCursor_, rows);
+    if (editServerCursor_ != before) {
+        consoleDirty_ = true;
+    }
 
     if (down & KEY_B) {
         message_ = nullptr;
@@ -8706,6 +8631,339 @@ void Menu::drawDisconnected()
 
     drawButton(Rect{(kScreenWidth - kButtonWidth) * 0.5f, 190.0f, kButtonWidth, kButtonHeight},
                "Back to server list", true, true);
+}
+
+// **The bottom screen of every screen between Multiplayer and a session**, and
+// of Import and Export, which share the Local-or-Internet question with it: the
+// same painted box as a settings row's, about the row under the cursor where
+// the screen has rows. False for a screen that is not one of them.
+//
+// Each body is one page: nothing here turns pages, and the top screens draw
+// their own hints.
+bool Menu::paintMultiplayerInfo()
+{
+    std::string& out = infoBody_;
+    const char* title = "";
+    const char* keys = "B: Back";
+
+    switch (screen_) {
+    case Screen::NetMode: {
+        out.clear();
+        const bool local = netModeCursor_ == 0;
+        title = local ? "Local" : "Internet";
+        keys = "A: Select   B: Back";
+        if (local) {
+            appendf(&out, "The 3DS's own wireless.\n");
+            appendf(&out, "§7Both consoles have to be in the same\n");
+            appendf(&out, "§7room with wireless switched on. No\n");
+            appendf(&out, "§7access point or internet is needed.\n");
+        } else {
+            appendf(&out, "Through the server in your Profile.\n");
+            appendf(&out, "§7Both consoles need a working internet\n");
+            appendf(&out, "§7connection.\n");
+        }
+        out += '\n';
+        switch (netPurpose_) {
+        case NetPurpose::Host:
+            if (local) {
+                appendf(&out, "Pick one of your worlds next. Others\n");
+                appendf(&out, "find it by pressing Join.\n");
+            } else {
+                appendf(&out, "You get a join code to give to the\n");
+                appendf(&out, "others. The world stays on this\n");
+                appendf(&out, "console.\n");
+            }
+            appendf(&out, "§7Up to %d others can join.", net::link::kMaxGuests);
+            break;
+        case NetPurpose::Join:
+            if (local) {
+                appendf(&out, "Looks for consoles that are hosting\n");
+                appendf(&out, "and lists them.");
+            } else {
+                appendf(&out, "Type the join code shown on the\n");
+                appendf(&out, "host's console.");
+            }
+            break;
+        case NetPurpose::Import:
+            if (local) {
+                appendf(&out, "Looks for a console that has pressed\n");
+                appendf(&out, "Export on one of its worlds.");
+            } else {
+                appendf(&out, "Type the code the exporting console\n");
+                appendf(&out, "shows to download a copy.");
+            }
+            break;
+        case NetPurpose::Export:
+            if (local) {
+                appendf(&out, "Waits for another console to press\n");
+                appendf(&out, "Import and take a copy.");
+            } else {
+                appendf(&out, "Uploads a copy and gives you a code\n");
+                appendf(&out, "for the other console to type.");
+            }
+            break;
+        }
+        break;
+    }
+
+    case Screen::Session: {
+        out.clear();
+        const bool joining = guest_ == nullptr
+                             || guest_->state() == net::link::GuestSession::State::Joining;
+        title = joining ? "Joining" : "In the Lobby";
+        keys = "B: Leave";
+        if (joining) {
+            appendf(&out, "Waiting for the host's console to\n");
+            appendf(&out, "answer.\n");
+            appendf(&out, "§7If nothing happens, check that the\n");
+            appendf(&out, "§7host is still there.");
+            break;
+        }
+        appendf(&out, "You are connected. The game starts by\n");
+        appendf(&out, "itself when the host sends the world.\n");
+        if (guestOnline_) {
+            appendf(&out, "§7The host starts it from their lobby.\n");
+        }
+        appendf(&out, "\n§7The world is the host's: it is saved\n");
+        appendf(&out, "§7on their console, along with your\n");
+        appendf(&out, "§7place and your items in it.");
+        break;
+    }
+
+    case Screen::Disconnected:
+        out.clear();
+        title = "Disconnected";
+        keys = "A: Back to the list";
+        appendf(&out, "The reason is on the top screen.\n");
+        appendf(&out, "\n§7If it never connected:\n");
+        appendf(&out, "§7- is wireless switched on here?\n");
+        appendf(&out, "§7- is the host or server still running?\n");
+        appendf(&out, "§7- for a server, are the address and\n");
+        appendf(&out, "§7  the port right?");
+        break;
+
+    case Screen::EditServer:
+        out.clear();
+        keys = "A: Select   B: Cancel";
+        switch (editRowAction(editServerCursor_, editServerIndex_ >= 0)) {
+        case kEditName:
+            title = "Name";
+            keys = "A: Change   B: Cancel";
+            appendf(&out, "What the server is called in your list.\n");
+            appendf(&out, "§7Only you see it. Left empty, it is the\n");
+            appendf(&out, "§7address.");
+            break;
+        case kEditAddress:
+            title = "Address";
+            keys = "A: Change   B: Cancel";
+            appendf(&out, "The server's host name or IP address.\n");
+            appendf(&out, "§7Typing host:port fills in the port as\n");
+            appendf(&out, "§7well.\n");
+            appendf(&out, "\n§7It has to be an Alpha server, 0.2.1,\n");
+            appendf(&out, "§7with online-mode=false. You join as\n");
+            appendf(&out, "§e%s§7.", username_.c_str());
+            break;
+        case kEditPort:
+            title = "Port";
+            keys = "A: Change   B: Cancel";
+            appendf(&out, "§e%u\n", unsigned(editServer_.port));
+            appendf(&out, "§7%u is the usual one. Change it only\n",
+                    unsigned(net::kDefaultPort));
+            appendf(&out, "§7if the server uses another.");
+            break;
+        case kEditSave:
+            title = "Save";
+            appendf(&out, "Keeps these settings and goes back to\n");
+            appendf(&out, "the list.\n");
+            appendf(&out, "§7The list is kept on the SD card in\n");
+            appendf(&out, "§7%s", net::kServerListPath);
+            break;
+        case kEditDelete:
+            title = "Delete";
+            appendf(&out, "Takes this server off your list.\n");
+            appendf(&out, "§7You are asked again first.");
+            break;
+        default:
+            title = "Cancel";
+            appendf(&out, "Back to the list without saving.");
+            break;
+        }
+        break;
+
+    case Screen::ConfirmDeleteServer:
+        out.clear();
+        title = "Delete Server";
+        keys = "A: Delete   B: Keep";
+        appendf(&out, "§e%s\n", editServer_.name.c_str());
+        appendf(&out, "§7It only leaves your list. The server\n");
+        appendf(&out, "§7and its world are not touched, and you\n");
+        appendf(&out, "§7can add it again.");
+        break;
+
+    case Screen::ImportScan:
+        out.clear();
+        title = "Import World";
+        keys = offers_.empty() ? "X: Look again   B: Back"
+                               : "A: Import   X: Look again   B: Back";
+        appendf(&out, "Copies a world from another 3DS in the\n");
+        appendf(&out, "same room.\n");
+        appendf(&out, "\nOn the other console:\n");
+        appendf(&out, "§71. Press X on the world in its list.\n");
+        appendf(&out, "§72. Choose Export, then Local.\n");
+        appendf(&out, "§73. Leave it on that screen.\n");
+        appendf(&out, "\n§7Then press X here to look again. Both\n");
+        appendf(&out, "§7consoles need wireless switched on.");
+        break;
+
+    case Screen::Transfer: {
+        out.clear();
+        const bool sending = transfer_ && transfer_->sending();
+        const bool finished = transfer_ && transfer_->finished();
+        title = sending ? "Export World" : "Import World";
+        keys = finished ? "A: Done" : "B: Stop";
+        if (finished && transfer_->succeeded()) {
+            appendf(&out, sending ? "The other console has its own copy.\n"
+                                  : "The world is on this console now.\n");
+            appendf(&out, "§7The two are separate from here on.");
+            break;
+        }
+        if (finished) {
+            appendf(&out, "The world did not arrive.\n");
+            appendf(&out, "§7Nothing was lost: the original was\n");
+            appendf(&out, "§7only read, and the half-finished copy\n");
+            appendf(&out, "§7is not kept.");
+            break;
+        }
+        if (sending) {
+            appendf(&out, "On the other console, choose Import\n");
+            appendf(&out, "World in the world list, then Local.\n");
+        } else {
+            appendf(&out, "The world is being copied onto this\n");
+            appendf(&out, "console.\n");
+        }
+        appendf(&out, "\n§7Keep both consoles open and close\n");
+        appendf(&out, "§7together. The original is only read,\n");
+        appendf(&out, "§7and stopping leaves no half-finished\n");
+        appendf(&out, "§7copy behind.");
+        break;
+    }
+
+    case Screen::OnlineTransfer: {
+        out.clear();
+        const bool exporting = share_ && share_->exporting();
+        const net::share::Stage stage =
+            share_ ? share_->progress().stage : net::share::Stage::Connecting;
+        const bool failed = !shareError_.empty() || stage == net::share::Stage::Failed
+                            || (online_ && online_->stage() == play::Online::Stage::Failed);
+        title = exporting ? "Export World" : "Import World";
+        // The same four answers as the button on the top screen.
+        keys = shareLeaving_                            ? "Stopping..."
+               : stage == net::share::Stage::Shared     ? "B: Stop sharing"
+               : failed || (share_ && share_->finished()) ? "A: Done"
+                                                        : "B: Cancel";
+        const bool dropped = exporting && online_ && stage == net::share::Stage::Shared
+                             && share_->loginChanged(*online_);
+        if (failed || dropped || stage == net::share::Stage::Stopped) {
+            appendf(&out, "The reason is on the top screen.\n");
+            appendf(&out, exporting ? "§7The code no longer works. Your world\n"
+                                      "§7was only read and is untouched.\n"
+                                    : "§7Nothing was added to your worlds.\n");
+            appendf(&out, "§7You can go back and try again.");
+        } else if (exporting) {
+            appendf(&out, "On the other console, choose Import\n");
+            appendf(&out, "World in the world list, then Internet,\n");
+            appendf(&out, "and type the code.\n");
+            appendf(&out, "\n§eKeep this screen open until they have\n");
+            appendf(&out, "§eit.§7 The server deletes its copy when\n");
+            appendf(&out, "§7you leave.\n");
+            appendf(&out, "\n§7Anyone with the code can download the\n");
+            appendf(&out, "§7world. Yours is only read.");
+        } else if (stage == net::share::Stage::Done) {
+            appendf(&out, "The world is on this console now.\n");
+            appendf(&out, "§7It is a copy: playing it does not\n");
+            appendf(&out, "§7change the other console's.");
+        } else {
+            appendf(&out, "Downloads a copy of the world behind\n");
+            appendf(&out, "the code you typed.\n");
+            appendf(&out, "\n§7The other console has to stay on its\n");
+            appendf(&out, "§7Export screen until this is done.\n");
+            appendf(&out, "§7Cancelling leaves no half-finished\n");
+            appendf(&out, "§7copy behind.");
+        }
+        break;
+    }
+
+    case Screen::OnlinePrivacy: {
+        out.clear();
+        const auto privacy = settings::OnlinePrivacy(privacyCursor_);
+        title = settings::onlinePrivacyLabel(privacy);
+        keys = "A: Select   B: Back";
+        if (settings::onlinePrivacyNeedsFriendList(privacy)) {
+            appendf(&out, "Not in this build yet.\n");
+            appendf(&out, "§7It needs a friend list, which the\n");
+            appendf(&out, "§7server does not give to a console so\n");
+            appendf(&out, "§7far. Use Code only for now.\n");
+        } else {
+            appendf(&out, "You get a join code, and anyone you\n");
+            appendf(&out, "give it to can join.\n");
+        }
+        appendf(&out, "\n§7Your world is never listed publicly,\n");
+        appendf(&out, "§7whichever of these you choose.");
+        break;
+    }
+
+    case Screen::OnlineHost:
+        // **Only when there is no render target for the bottom screen.** With
+        // one, the lobby's player list is drawn on the dirt instead -- see
+        // `drawLobbyPlayers` -- and this never runs.
+        out.clear();
+        title = "In the Lobby";
+        if (!onlineLobbyOpen_) {
+            keys = "B: Cancel";
+            appendf(&out, "Waiting for the server to give this\n");
+            appendf(&out, "world a join code.");
+            break;
+        }
+        keys = "START: Start   B: Cancel";
+        for (const net::link::Player& player : lobbyPlayers_) {
+            appendf(&out, "§e%s%s\n", player.name.c_str(),
+                    player.playerId == net::link::kHostPlayerId ? "§7  (you)" : "");
+        }
+        appendf(&out, "\n§7Others can still join after the world\n");
+        appendf(&out, "§7opens.");
+        break;
+
+    case Screen::OnlineJoin:
+        out.clear();
+        if (onlineJoining_) {
+            title = "Connecting";
+            appendf(&out, "Asking the server to introduce this\n");
+            appendf(&out, "console to the host's.");
+            break;
+        }
+        keys = "A: Select   B: Back";
+        if (onlineJoinCursor_ == kOnlineJoinCode) {
+            title = "Enter Code";
+            appendf(&out, "Ask the host for the six characters\n");
+            appendf(&out, "their console is showing.\n");
+            appendf(&out, "§7Capitals do not matter. You can join\n");
+            appendf(&out, "§7after the game has started too.");
+        } else if (onlineJoinCursor_ == kOnlineJoinFriends) {
+            title = "Friend List";
+            appendf(&out, "Not in this build yet.\n");
+            appendf(&out, "§7Use a join code for now.");
+        } else {
+            title = "Back";
+            appendf(&out, "Back to Multiplayer.");
+        }
+        break;
+
+    default:
+        return false;
+    }
+
+    paintSettingInfo(title, RowKind::Action, keys);
+    return true;
 }
 
 }  // namespace mc::ctr

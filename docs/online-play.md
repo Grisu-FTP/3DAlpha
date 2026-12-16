@@ -463,6 +463,8 @@ account that already has a save keeps it, whatever is linked later.
   is enough to take one (`AlphaComputer/docs/identity.md`, *Save ids*).
 * **One save, one console at a time.** Joining from a second console of the account sends the first one
   out of the world (`HostPlay::admit`), or both would hold the same pack.
+* What was left in the 2×2 crafting grid is in it too (`Crafting`, since 2026-12-16), as a1.1.2 keeps it. An
+  older host does not save it, and an older guest ignores it when it is handed back.
 * "Newest" is a counter in the file, not a clock: a console's clock can be wrong.
 * A conversion between folder and packed carries the file and does not put it in the manifest.
 * The host's own player is `level.dat`'s, linked or not.

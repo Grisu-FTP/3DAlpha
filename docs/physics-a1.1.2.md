@@ -1056,8 +1056,15 @@ One cursor stack, and the rules a click follows:
   takes the lot onto the cursor and runs `onPickupFromSlot`.
 - **Outside the window**: the left button throws the whole cursor, the right throws one.
 
-Closing drops the cursor (a method of another original class) and, on the two crafting screens, whatever is in the grid.
+Closing drops the cursor (a method of another original class) and, on the **workbench** only, whatever is in the grid.
 A chest's and a furnace's contents stay where they are.
+
+**The inventory's 2×2 grid keeps its items when the screen is closed**, which is a bug of a1.1.2 and kept.
+`n`, its container, has the same spilling override as the workbench's `et`, but only `hx` has an `onGuiClosed`
+that calls it; `lo` has none. The four cells are `InventoryPlayer`'s own third array (`eu.c`), so they are also
+saved (`Slot` 80..83, after the armour) and sent to a server (Player Inventory type −2). A death drops the
+other two arrays and not this one, and the respawn is a new player, so what was in it is lost. Here:
+`Inventory::crafting`.
 
 **Crafting is shaped only in a1.1.2** — there is no shapeless recipe class. `CraftingManager` walks its list in
 order and the first match wins; a recipe is tried at every offset that fits, **mirrored first and

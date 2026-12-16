@@ -303,7 +303,8 @@ heals) and `data/a1.1.2/recipes.json` (96 recipes in match order, 7 smelting rul
       the hotbar band itself rather than a second copy of it; touch or the d-pad walks the
       rectangles by position, A is the left button, Y the right, X throws the cursor or, with the cursor empty,
       shift-clicks the slot under it (ours; `ContainerSession::quickMove`), B closes.
-      Closing drops the cursor and the grid, through the same spawn-then-spend path a throw uses.
+      Closing drops the cursor and a workbench's grid, through the same spawn-then-spend path a throw
+      uses; the inventory's own 2x2 keeps its items, as a1.1.2's does.
 - [x] **Turned on** — `settings::gamemodeImplemented(Survival)` is true and the menus offer it.
       Creative to Survival keeps the health that was saved; Survival to Creative makes the player
       invulnerable, resets the breaker and closes any screen.

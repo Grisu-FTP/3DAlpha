@@ -2074,7 +2074,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // **The open container screen, and what shutting one left.** A
         // furnace cooks under an open screen and a chest can be blown up
         // under one, so it is re-read every frame; the cursor and a
-        // crafting grid go on the ground the way a throw does, and one the
+        // workbench's grid go on the ground the way a throw does, and one the
         // pool refuses goes back into the inventory.
         overlay.tickContainer(game->screenWorld());
         while (const mc::item::ItemStack* closing = overlay.closedStack()) {
@@ -2407,7 +2407,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // is not cut by this.
     sound.stopRecord();
 
-    // **Anything still in a crafting grid or on the cursor goes back in the
+    // **Anything still in a workbench's grid or on the cursor goes back in the
     // inventory**, since the ground it would have dropped on is about to be
     // saved without it. Then the inventory is handed over one last time.
     overlay.closeContainerIntoInventory();

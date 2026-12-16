@@ -458,7 +458,8 @@ void Overlay::selectTab(int index)
     // the cursor -- but a slot drawn hollow on a page the player has left is a
     // state with nothing on screen to explain it.
     heldSlot_ = -1;
-    // Leaving the Survival Inv. page is closing `lo`, which drops its grid.
+    // Leaving the Survival Inv. page is closing `lo`, which drops the cursor and
+    // leaves what is in the grid there.
     syncInventorySession();
     dirty_ = true;
 }
@@ -1973,7 +1974,7 @@ void Overlay::syncInventorySession()
     if (session_.kind() == item::ScreenKind::Inventory && !wanted) {
         closeSession();
     } else if (!session_.isOpen() && wanted) {
-        session_.openInventory();
+        session_.openInventory(*inventory_);
         containerScroll_ = 0;
         gui::buildContainerLayout(session_, hud::pageTop(), &layout_, containerScroll_);
         // The first backpack cell, which is where the Creative page's cursor
@@ -2158,8 +2159,33 @@ void Overlay::followInventory(u32 serial)
 {
     if (serial != inventorySerial_) {
         inventorySerial_ = serial;
+        followCraftingGrid();
         inventoryRedraw();
     }
+}
+
+void Overlay::followCraftingGrid()
+{
+    if (session_.kind() != item::ScreenKind::Inventory) {
+        return;
+    }
+    // Slot 0 is the result and the cells follow it.
+    bool same = true;
+    for (int i = 0; same && i < item::kCraftingSlots; ++i) {
+        const item::ItemStack& shown = session_.slotAt(*inventory_, 1 + i);
+        const item::ItemStack& kept = inventory_->crafting[i];
+        same = shown.empty() ? kept.empty()
+                             : shown.id == kept.id && shown.count == kept.count
+                                   && shown.damage == kept.damage;
+    }
+    if (same) {
+        return;
+    }
+    // The same screen again, so the layout and the cursor's place stand. A stack
+    // on the cursor is dropped, as any close drops it.
+    closeSession();
+    drag_.reset();
+    session_.openInventory(*inventory_);
 }
 
 void Overlay::inventoryWritten()
@@ -2255,7 +2281,9 @@ void Overlay::setDead(bool dead, int score)
     // dropped with the rest, and a focus left on would come back pointing at
     // a page that was never redrawn under it.
     // An open screen shuts with the death, as `GuiGameOver` replacing it does, and
-    // its cursor and grid go on the ground with everything else.
+    // its cursor and a workbench's grid go on the ground with everything else. The
+    // player's own grid does not: `Game::respawn` empties it, before the sync below
+    // opens it again.
     closeSession();
     closeSign();
     heldSlot_ = -1;

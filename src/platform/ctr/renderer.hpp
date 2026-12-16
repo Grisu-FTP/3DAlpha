@@ -483,9 +483,10 @@ public:
         recordPartial_ = partial;
     }
 
-    // **The version line**, top left, as a1.1.2's `GuiIngame` draws it: white
-    // and shadowed at (2, 2). Null for none -- the Graphics page's Version Text
-    // is off by default.
+    // **The version line**, white and shadowed as a1.1.2's `GuiIngame` draws
+    // it, but in the bottom left: the original's (2, 2) is where this port's
+    // hearts are. Null for none -- the Misc. Settings page's Version Text is
+    // off by default.
     void setVersionText(const char* text) { versionText_ = text; }
 
     // **What is in the player's hand**, which is the one thing on the top

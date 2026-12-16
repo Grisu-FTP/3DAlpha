@@ -1,7 +1,21 @@
 # Current work
 
-Last verified: 2026-12-13. A compact handoff, not a substitute for inspecting the current diff.
+Last verified: 2026-12-16. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
+
+## The 2x2 crafting grid keeps its items (2026-12-16)
+
+**Uncommitted: the AlphaCore pointer at `b7e07a3` and `ctr/overlay.*`; the 3DSX builds, not on hardware.** a1.1.2's
+bug, kept: `physics-a1.1.2.md`, *The container screens*. `ContainerSession::openInventory` takes the inventory, whose
+`crafting` cells the open grid copies and writes back. `Overlay::followCraftingGrid` opens the grid again when a server
+replaced the cells under it. To check: items left in the grid are there after changing the tab, after leaving and
+loading the world, and for a guest who comes back; dying with something in it loses it at the respawn.
+
+## The version text is in the bottom left, and its setting in Misc. Settings (2026-12-16)
+
+**Uncommitted, in this repo only; the 3DSX builds, not on hardware.** The hearts covered the version text at a1.1.2's
+(2, 2), so `Renderer::buildChat` puts it at (2, 230), below the chat. Its toggle left the Graphics page for a new
+Options page, **Misc. Settings** (`Screen::Misc`), named as on the Switch. The `3ds.ini` key is still `show_version`.
 
 ## The multiplayer screens explain themselves on the bottom screen (2026-12-13)
 

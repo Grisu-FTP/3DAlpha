@@ -390,8 +390,8 @@ public:
     // the caller stops walking -- an open `GuiScreen` is what stops a1.1.2's
     // player reading the movement keys. B or Close shuts it.
     //
-    // **Closing drops the cursor and a crafting grid**, as a method of another original class and
-    // its overrides do, and the Overlay cannot spawn anything: the stacks wait
+    // **Closing drops the cursor and a workbench's grid**, and the 2 x 2 keeps its
+    // items (`Inventory::crafting`), as a1.1.2's do. The Overlay cannot spawn anything: the stacks wait
     // in `closedStack` for the caller, one at a time, like a throw. Creative's
     // Inv. page keeps its swap-only edit and never opens a session.
     void openContainer(tick::TickWorld& world, tick::TickWorld::ContainerKind kind, i32 x,
@@ -735,6 +735,11 @@ private:
     void closeSession();
     void closeContainer();
     void syncInventorySession();
+    // **The open 2 x 2 grid is a copy of `Inventory::crafting`**, and every change
+    // made here writes the copy back. When something else wrote the cells -- a
+    // server handing over a pack -- the grid is opened again from them, or the next
+    // click would put the old ones back.
+    void followCraftingGrid();
     bool handleContainerInput(u32 down);
     void clickContainer(int index, int button);
 

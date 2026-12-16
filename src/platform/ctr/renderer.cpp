@@ -2726,12 +2726,15 @@ void Renderer::buildChat()
         plainSpans_[0].firstVertex = 0;
         plainSpans_[0].vertices = recordVertices;
     }
-    // The version line after it, fully opaque.
+    // The version line after it, fully opaque: two pixels in from the bottom
+    // left corner, under the chat and clear of the hearts at the top.
     if (versionText_ != nullptr) {
+        constexpr int kVersionX = 2;
+        constexpr int kVersionY = kTopScreenHeight - 8 - 2;
         const int written = render::buildShadowedText(
-            *chatFont_, versionText_, 2, 2, 0xFFFFFFu, verts + recordVertices,
+            *chatFont_, versionText_, kVersionX, kVersionY, 0xFFFFFFu, verts + recordVertices,
             render::kChatMaxVertices - recordVertices);
-        plainSpans_[1].y = 2;
+        plainSpans_[1].y = kVersionY;
         plainSpans_[1].alpha = 255;
         plainSpans_[1].firstVertex = recordVertices;
         plainSpans_[1].vertices = written;

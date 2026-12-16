@@ -307,9 +307,9 @@ enum OptionsRow {
     kOptControls,
     kOptPack,
     kOptSkin,
-    // **The Graphics page**: view bobbing, shadows, clouds, the vignette and the
-    // version line. A screen of its own so the toggles a1.1.2 kept under "Fancy
-    // graphics" are one row here. See `Screen::Graphics`.
+    // **The Graphics page**: view bobbing, shadows, clouds and the vignette. A
+    // screen of its own so the toggles a1.1.2 kept under "Fancy graphics" are
+    // one row here. See `Screen::Graphics`.
     kOptGraphics,
     kOptAudio,
     kOptMusic,
@@ -330,23 +330,33 @@ enum OptionsRow {
     // thing on the screen a player would want and Back is not a thing they want
     // at all. See core/util/about.hpp for why the notices are in the binary.
     kOptInfo,
+    // Settings that fit nowhere else. See `Screen::Misc`.
+    kOptMisc,
     kOptBack,
     kOptCount,
 };
-constexpr u8 kOptionsGroups[kOptCount] = {0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 3, 4, 5};
+constexpr u8 kOptionsGroups[kOptCount] = {0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 3, 4, 4, 5};
 
 // **The Graphics page's rows.** The four the Switch's page has, all on by
-// default as a1.1.2's fancy graphics are, then the version line, which is off.
+// default as a1.1.2's fancy graphics are.
 enum GraphicsRow {
     kGfxBobbing = 0,
     kGfxShadows,
     kGfxClouds,
     kGfxVignette,
-    kGfxVersion,
     kGfxBack,
     kGfxCount,
 };
-constexpr u8 kGraphicsGroups[kGfxCount] = {0, 0, 0, 0, 1, 2};
+constexpr u8 kGraphicsGroups[kGfxCount] = {0, 0, 0, 0, 1};
+
+// **The Misc. Settings page's rows**, the Switch's page of the same name: the
+// version line, which is off by default.
+enum MiscRow {
+    kMiscVersion = 0,
+    kMiscBack,
+    kMiscCount,
+};
+constexpr u8 kMiscGroups[kMiscCount] = {0, 1};
 
 // **The Profile screen's rows.** Server first, because nothing else on the
 // screen means anything until it points somewhere; then the two rows that are
@@ -572,6 +582,7 @@ const char* optionsTitle(int row)
     case kOptAutosave: return "Autosave";
     case kOptProfile:  return "Profile";
     case kOptInfo:     return "About 3DAlpha";
+    case kOptMisc:     return "Misc. Settings";
     default:           return "Back";
     }
 }
@@ -583,7 +594,14 @@ const char* graphicsTitle(int row)
     case kGfxShadows:  return "Entity Shadows";
     case kGfxClouds:   return "Clouds";
     case kGfxVignette: return "Vignette";
-    case kGfxVersion:  return "Version Text";
+    default:           return "Back";
+    }
+}
+
+const char* miscTitle(int row)
+{
+    switch (row) {
+    case kMiscVersion: return "Version Text";
     default:           return "Back";
     }
 }
@@ -1479,11 +1497,21 @@ void Menu::buildGraphicsInfo(int row)
         appendf(&out, "§7misc/vignette.png. A pack without one\n");
         appendf(&out, "§7draws none.");
         break;
-    case kGfxVersion:
+    default:
+        appendf(&out, "Return to Options.");
+        break;
+    }
+}
+
+void Menu::buildMiscInfo(int row)
+{
+    std::string& out = infoBody_;
+    out.clear();
+    switch (row) {
+    case kMiscVersion:
         appendf(&out, "%s.\n", graphics_.showVersion ? "On" : "Off");
-        appendf(&out, "§7The game's version in the top left of\n");
-        appendf(&out, "§7the screen while you play, the way\n");
-        appendf(&out, "§7a1.1.2 draws it.");
+        appendf(&out, "§7The game's version in the bottom left\n");
+        appendf(&out, "§7of the top screen while you play.");
         break;
     default:
         appendf(&out, "Return to Options.");
@@ -1792,6 +1820,7 @@ void Menu::printConsoleHelp()
                              : optionsCursor_ == kOptPack || optionsCursor_ == kOptSkin ||
                                              optionsCursor_ == kOptGraphics ||
                                              optionsCursor_ == kOptProfile ||
+                                             optionsCursor_ == kOptMisc ||
                                              optionsCursor_ == kOptBack
                                  ? RowKind::Action
                                  : RowKind::Value;
@@ -1802,6 +1831,12 @@ void Menu::printConsoleHelp()
         buildGraphicsInfo(graphicsCursor_);
         paintSettingInfo(graphicsTitle(graphicsCursor_),
                          graphicsCursor_ == kGfxBack ? RowKind::Action : RowKind::Value);
+        return;
+    }
+    if (screen_ == Screen::Misc) {
+        buildMiscInfo(miscCursor_);
+        paintSettingInfo(miscTitle(miscCursor_),
+                         miscCursor_ == kMiscBack ? RowKind::Action : RowKind::Value);
         return;
     }
     if (screen_ == Screen::Profile) {
@@ -1971,6 +2006,7 @@ void Menu::printConsoleHelp()
         break;
     case Screen::Options:
     case Screen::Graphics:
+    case Screen::Misc:
     case Screen::Profile:
     case Screen::NetMode:
     case Screen::Session:
@@ -2094,6 +2130,9 @@ MenuChoice Menu::run()
             break;
         case Screen::Graphics:
             handleGraphics(down);
+            break;
+        case Screen::Misc:
+            handleMisc(down);
             break;
         case Screen::ConfirmDelete:
             handleConfirmDelete(down);
@@ -2284,6 +2323,9 @@ bool Menu::stepPause(u32 down)
         break;
     case Screen::Graphics:
         handleGraphics(down);
+        break;
+    case Screen::Misc:
+        handleMisc(down);
         break;
     case Screen::TexturePacks:
         handleTexturePacks(down);
@@ -2691,7 +2733,6 @@ void Menu::handleGraphics(u32 down)
                  : graphicsCursor_ == kGfxShadows  ? &graphics_.entityShadows
                  : graphicsCursor_ == kGfxClouds   ? &graphics_.clouds
                  : graphicsCursor_ == kGfxVignette ? &graphics_.vignette
-                 : graphicsCursor_ == kGfxVersion  ? &graphics_.showVersion
                                                    : nullptr;
     if (flag != nullptr && (down & (kLeft | kRight | KEY_A)) != 0) {
         *flag = !*flag;
@@ -2704,6 +2745,37 @@ void Menu::handleGraphics(u32 down)
     }
 
     if ((down & KEY_B) != 0 || ((down & KEY_A) != 0 && graphicsCursor_ == kGfxBack)) {
+        if ((down & KEY_A) != 0) {
+            playClick();
+        }
+        setScreen(Screen::Options);
+    }
+}
+
+void Menu::handleMisc(u32 down)
+{
+    const int before = miscCursor_;
+    miscCursor_ = step(down, miscCursor_, kMiscCount);
+    miscScroll_ = gui::listScrollFor(kMiscGroups, kMiscCount, miscCursor_, miscScroll_,
+                                     settingsGeometry(kOptionsTop));
+    if (miscCursor_ != before) {
+        infoPage_ = 0;
+    }
+    if (down != 0) {
+        consoleDirty_ = true;
+    }
+
+    if (miscCursor_ == kMiscVersion && (down & (kLeft | kRight | KEY_A)) != 0) {
+        graphics_.showVersion = !graphics_.showVersion;
+        playClick();
+        saveSettings();
+    }
+
+    if (miscCursor_ == before) {
+        turnInfoPage(down, miscCursor_ == kMiscBack);
+    }
+
+    if ((down & KEY_B) != 0 || ((down & KEY_A) != 0 && miscCursor_ == kMiscBack)) {
         if ((down & KEY_A) != 0) {
             playClick();
         }
@@ -2900,6 +2972,16 @@ void Menu::handleOptions(u32 down)
             return;
         }
         break;
+    case kOptMisc:
+        if ((down & KEY_A) != 0) {
+            message_ = nullptr;
+            playClick();
+            miscCursor_ = 0;
+            miscScroll_ = 0;
+            setScreen(Screen::Misc);
+            return;
+        }
+        break;
     default:
         break;
     }
@@ -2910,7 +2992,7 @@ void Menu::handleOptions(u32 down)
         const bool valueless = optionsCursor_ == kOptPack || optionsCursor_ == kOptSkin ||
                                optionsCursor_ == kOptGraphics ||
                                optionsCursor_ == kOptProfile || optionsCursor_ == kOptInfo ||
-                               optionsCursor_ == kOptBack;
+                               optionsCursor_ == kOptMisc || optionsCursor_ == kOptBack;
         turnInfoPage(down, valueless);
     }
 
@@ -5090,6 +5172,9 @@ void Menu::drawScreen()
     case Screen::Graphics:
         drawGraphics();
         break;
+    case Screen::Misc:
+        drawMisc();
+        break;
     case Screen::Profile:
         drawProfile();
         break;
@@ -5567,6 +5652,7 @@ void Menu::drawOptions()
     rows[kOptAutosave] = {"Autosave:", autosave, false};
     rows[kOptProfile] = {"Profile", nullptr, false};
     rows[kOptInfo] = {"Info", nullptr, false};
+    rows[kOptMisc] = {"Misc. Settings", nullptr, false};
     rows[kOptBack] = {"Back", nullptr, false};
 
     drawSettingsRows(rows, kOptionsGroups, kOptCount, optionsCursor_, optionsScroll_,
@@ -5584,10 +5670,19 @@ void Menu::drawGraphics()
     rows[kGfxShadows] = onOffRow("Entity shadows:", graphics_.entityShadows);
     rows[kGfxClouds] = onOffRow("Clouds:", graphics_.clouds);
     rows[kGfxVignette] = onOffRow("Vignette:", graphics_.vignette);
-    rows[kGfxVersion] = onOffRow("Version text:", graphics_.showVersion);
     rows[kGfxBack] = {"Back", nullptr, false};
     drawSettingsRows(rows, kGraphicsGroups, kGfxCount, graphicsCursor_, graphicsScroll_,
                      kOptionsTop);
+}
+
+void Menu::drawMisc()
+{
+    drawLabelCentered("Misc. Settings", kScreenWidth * 0.5f, 16.0f, 0.8f, kInk, true);
+    SettingRowView rows[kMiscCount];
+    rows[kMiscVersion] = {"Version text:", graphics_.showVersion ? "ON" : "OFF",
+                          !graphics_.showVersion};
+    rows[kMiscBack] = {"Back", nullptr, false};
+    drawSettingsRows(rows, kMiscGroups, kMiscCount, miscCursor_, miscScroll_, kOptionsTop);
 }
 
 const char* Menu::packLabel() const

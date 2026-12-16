@@ -377,9 +377,9 @@ public:
     // PauseChoice::atlasChanged says the pack was swapped.
     const texture::AtlasImage& atlas() const { return atlas_; }
 
-    // **The Graphics page's toggles and the version line**, as 3ds.ini holds
-    // them. The game reads them every frame, so a change on the pause menu's
-    // Graphics page shows as soon as the world is back. See
+    // **The Graphics page's toggles and the Misc. Settings page's version
+    // line**, as 3ds.ini holds them. The game reads them every frame, so a
+    // change on the pause menu shows as soon as the world is back. See
     // `settings::GameSettings`.
     struct Graphics {
         bool viewBobbing = true;
@@ -451,9 +451,11 @@ private:
         Title,
         Worlds,
         Options,
-        // Options' Graphics row: the toggles a1.1.2 tied to fancy graphics and
-        // the version line. Shared with the pause menu like Options is.
+        // Options' Graphics row: the toggles a1.1.2 tied to fancy graphics.
+        // Shared with the pause menu like Options is.
         Graphics,
+        // Options' Misc. Settings row: the version line. Shared the same way.
+        Misc,
         ConfirmDelete,
         TexturePacks,
         PickJar,
@@ -638,6 +640,7 @@ private:
     // it is drawn in the pack's font.
     void buildOptionsInfo(int row);
     void buildGraphicsInfo(int row);
+    void buildMiscInfo(int row);
     void buildWorldSettingsInfo(int row);
     void buildExtraSettingsInfo(int row);
 
@@ -817,6 +820,7 @@ private:
                        std::string* out, bool numeric = false);
     void handleOptions(u32 down);
     void handleGraphics(u32 down);
+    void handleMisc(u32 down);
     void handleWorldSettings(u32 down);
     void handleExtraSettings(u32 down);
     void handleWorldPack(u32 down);
@@ -1090,6 +1094,7 @@ private:
     void drawDisconnected();
     void drawOptions();
     void drawGraphics();
+    void drawMisc();
     void drawWorldSettings();
     void drawExtraSettings();
     void drawWorldPack();
@@ -1184,6 +1189,8 @@ private:
     int optionsScroll_ = 0;
     int graphicsCursor_ = 0;
     int graphicsScroll_ = 0;
+    int miscCursor_ = 0;
+    int miscScroll_ = 0;
     int worldSettingsCursor_ = 0;
     int worldSettingsScroll_ = 0;
     int extraCursor_ = 0;

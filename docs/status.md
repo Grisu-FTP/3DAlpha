@@ -4294,8 +4294,8 @@ job: `WorldStreamer::setPlayerInventory`, called on the edit rather than on the 
 copies up to forty stacks and their preserved NBT.
 
 **A slot number this version does not model is kept, not dropped.** `InventoryPlayer.readFromNBT`
-throws away anything that is neither `< 36` nor in `100..103`, and this project's own reference
-world has a stack at slot 81. Dropping it would be a load/save cycle destroying data.
+throws away anything that is not `< 36`, in `80..83` (the 2x2 crafting grid, `Inventory::crafting`) or in
+`100..103`. Dropping it would be a load/save cycle destroying data.
 
 The Items page is 27 live slots with a cursor. One press picks a stack up and the next puts it down,
 rather than a drag: a resistive screen sampled once a frame reports a drag as a sequence of jumps,

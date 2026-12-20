@@ -3,6 +3,12 @@
 Last verified: 2026-12-16. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
 
+## The menu buttons have a1.1.2's edges and ink (2026-12-20)
+
+**Uncommitted, in this repo only; not on hardware.** `Menu::drawButton`: a one-pixel outline, light top and left, dark
+right, two dark pixels at the bottom, flat when off; the text is grey, pale yellow under the cursor (`buttonInk`). They
+are still rectangles in our own fills: AlphaSwitch and AlphaU cut theirs from the pack's `gui/gui.png`, this port does not.
+
 ## The 2x2 crafting grid keeps its items (2026-12-16)
 
 **Uncommitted: the AlphaCore pointer at `b7e07a3` and `ctr/overlay.*`; the 3DSX builds, not on hardware.** a1.1.2's

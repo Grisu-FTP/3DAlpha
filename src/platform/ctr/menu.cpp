@@ -70,6 +70,18 @@ constexpr u32 kFillSelected = C2D_Color32(0x7A, 0x85, 0xA3, 0xFF);
 constexpr u32 kFillDisabled = C2D_Color32(0x4A, 0x4A, 0x4A, 0xFF);
 constexpr u32 kBevelLight = C2D_Color32(0xFF, 0xFF, 0xFF, 0x30);
 constexpr u32 kBevelDark = C2D_Color32(0x00, 0x00, 0x00, 0x40);
+// A button's own lit edge, as far from its face as a1.1.2's; `kBevelDark` is
+// already as far the other way.
+constexpr u32 kButtonLight = C2D_Color32(0xFF, 0xFF, 0xFF, 0x69);
+
+// What a1.1.2 writes on a button in (`fk`): grey, pale yellow under the cursor,
+// and darker on one that is off.
+constexpr u32 buttonInk(bool selected, bool enabled = true)
+{
+    return !enabled   ? C2D_Color32(0xA0, 0xA0, 0xA0, 0xFF)
+           : selected ? C2D_Color32(0xFF, 0xFF, 0xA0, 0xFF)
+                      : C2D_Color32(0xE0, 0xE0, 0xE0, 0xFF);
+}
 
 // Row and button geometry, in one place so the two list screens line up.
 constexpr float kButtonWidth = 220.0f;
@@ -4036,7 +4048,7 @@ void Menu::drawWorldPack()
         }
 
         const float endRoom = detail[0] != '\0' ? 84.0f : mark != 0 ? kDotSize + kDotGap : 0.0f;
-        drawLabelClipped(name, rect.x + 22.0f, rect.y + 3.0f, 0.55f, kInk,
+        drawLabelClipped(name, rect.x + 22.0f, rect.y + 3.0f, 0.55f, buttonInk(selected),
                          rect.w - 32.0f - endRoom);
         if (detail[0] != '\0') {
             drawLabel(detail, rect.x + rect.w - 10.0f, rect.y + 6.0f, 0.4f, kInkDim,
@@ -5540,8 +5552,8 @@ void Menu::drawWorlds()
         const int mark = gui::versionMark(entry.savedIn);
         const float markRoom = mark != 0 ? kDotSize + kDotGap : 0.0f;
         constexpr float kWhenWidth = 100.0f;
-        drawLabelClipped(entry.name.c_str(), rect.x + 10.0f, rect.y + 3.0f, 0.55f, kInk,
-                         rect.w - 20.0f - kWhenWidth - markRoom);
+        drawLabelClipped(entry.name.c_str(), rect.x + 10.0f, rect.y + 3.0f, 0.55f,
+                         buttonInk(selected), rect.w - 20.0f - kWhenWidth - markRoom);
         drawLabel(when, rect.x + rect.w - 10.0f - markRoom, rect.y + 6.0f, 0.4f, kInkDim,
                   C2D_AlignRight, true);
         if (mark != 0) {
@@ -5592,7 +5604,7 @@ void Menu::drawSettingsRows(const SettingRowView* rows, const u8* groups, int co
             drawLabel(row.name, rect.x + 14.0f, rect.y + 4.0f, 0.5f, kInkDim, C2D_AlignLeft,
                       true);
             drawLabelClipped(row.value, rect.x + kSettingsValueX, rect.y + 4.0f, 0.5f,
-                             row.dimValue ? kInkDim : kInk,
+                             row.dimValue ? kInkDim : buttonInk(selected),
                              rect.w - kSettingsValueX - 14.0f);
         }
 
@@ -5850,8 +5862,8 @@ void Menu::drawSkins()
         }
 
         constexpr float kDetailWidth = 84.0f;
-        drawLabelClipped(skin.name.c_str(), rect.x + 22.0f, rect.y + 3.0f, 0.55f, kInk,
-                         rect.w - 32.0f - kDetailWidth);
+        drawLabelClipped(skin.name.c_str(), rect.x + 22.0f, rect.y + 3.0f, 0.55f,
+                         buttonInk(index == skinCursor_), rect.w - 32.0f - kDetailWidth);
         drawLabel(detail, rect.x + rect.w - 10.0f, rect.y + 6.0f, 0.4f, kInkDim,
                   C2D_AlignRight, true);
     }
@@ -5893,7 +5905,7 @@ void Menu::drawTexturePacks()
         const int mark = pack.builtIn ? 0 : gui::versionMark(pack.gameVersion);
         const float endRoom = pack.builtIn ? 84.0f : mark != 0 ? kDotSize + kDotGap : 0.0f;
         drawLabelClipped(pack.builtIn ? "Dev Art" : pack.name.c_str(), rect.x + 22.0f,
-                         rect.y + 3.0f, 0.55f, kInk, rect.w - 32.0f - endRoom);
+                         rect.y + 3.0f, 0.55f, buttonInk(selected), rect.w - 32.0f - endRoom);
         if (pack.builtIn) {
             drawLabel("built in", rect.x + rect.w - 10.0f, rect.y + 6.0f, 0.4f, kInkDim,
                       C2D_AlignRight, true);
@@ -5937,8 +5949,8 @@ void Menu::drawPickJar()
         std::snprintf(size, sizeof(size), "%.1f MB", double(jar.bytes) / (1024.0 * 1024.0));
 
         constexpr float kSizeWidth = 70.0f;
-        drawLabelClipped(jar.name.c_str(), rect.x + 10.0f, rect.y + 3.0f, 0.55f, kInk,
-                         rect.w - 20.0f - kSizeWidth);
+        drawLabelClipped(jar.name.c_str(), rect.x + 10.0f, rect.y + 3.0f, 0.55f,
+                         buttonInk(index == jarCursor_), rect.w - 20.0f - kSizeWidth);
         drawLabel(size, rect.x + rect.w - 10.0f, rect.y + 6.0f, 0.4f, kInkDim, C2D_AlignRight,
                   true);
     }
@@ -5992,15 +6004,24 @@ void Menu::drawButton(const Rect& rect, const char* label, bool selected, bool e
 {
     const u32 fill = !enabled ? kFillDisabled : (selected ? kFillSelected : kFill);
 
-    C2D_DrawRectSolid(rect.x - 2.0f, rect.y - 2.0f, 0.1f, rect.w + 4.0f, rect.h + 4.0f,
+    // a1.1.2's shape (`gui/gui.png`): a one-pixel outline, light along the top and
+    // left, dark along the right and, two pixels thick, the bottom. The corners
+    // where the two meet are the face's, and a button that is off is flat.
+    C2D_DrawRectSolid(rect.x - 1.0f, rect.y - 1.0f, 0.1f, rect.w + 2.0f, rect.h + 2.0f,
                       kOutline);
     C2D_DrawRectSolid(rect.x, rect.y, 0.2f, rect.w, rect.h, fill);
-    C2D_DrawRectSolid(rect.x, rect.y, 0.3f, rect.w, 2.0f, kBevelLight);
-    C2D_DrawRectSolid(rect.x, rect.y + rect.h - 2.0f, 0.3f, rect.w, 2.0f, kBevelDark);
+    if (enabled) {
+        const float side = rect.h - 3.0f;
+        C2D_DrawRectSolid(rect.x, rect.y, 0.3f, rect.w - 1.0f, 1.0f, kButtonLight);
+        C2D_DrawRectSolid(rect.x, rect.y + 1.0f, 0.3f, 1.0f, side, kButtonLight);
+        C2D_DrawRectSolid(rect.x + rect.w - 1.0f, rect.y + 1.0f, 0.3f, 1.0f, side, kBevelDark);
+        C2D_DrawRectSolid(rect.x + 1.0f, rect.y + rect.h - 2.0f, 0.3f, rect.w - 1.0f, 2.0f,
+                          kBevelDark);
+    }
 
     if (label[0] != '\0') {
         drawLabelCentered(label, rect.x + rect.w * 0.5f, rect.y + rect.h * 0.5f, 0.55f,
-                          enabled ? kInk : kInkDim, true);
+                          buttonInk(selected, enabled), true);
     }
 }
 
@@ -7949,7 +7970,7 @@ void Menu::drawImportScan()
         const Rect rect{rowX, 60.0f + float(i) * (kRowHeight + kRowGap), rowWidth, kRowHeight};
         drawButton(rect, "", i == offerCursor_, offer.compatible);
         drawLabelClipped(offer.worldName.c_str(), rect.x + 10.0f, rect.y + 3.0f, 0.55f,
-                         offer.compatible ? kInk : kInkDim, rect.w - 140.0f);
+                         buttonInk(i == offerCursor_, offer.compatible), rect.w - 140.0f);
         drawLabel(offer.compatible ? offer.hostName.c_str() : "different build",
                   rect.x + rect.w - 10.0f, rect.y + 6.0f, 0.4f,
                   offer.compatible ? kInkDim : kInkWarn, C2D_AlignRight, true);
@@ -8552,7 +8573,7 @@ void Menu::drawMultiplayer()
                 std::snprintf(who, sizeof(who), "another version");
             }
             drawLabelClipped(session.worldName.c_str(), rect.x + 10.0f, rect.y + 3.0f, 0.55f,
-                             session.compatible ? kInk : kInkDim,
+                             buttonInk(selected, session.compatible),
                              rect.w - 30.0f - kHostWidth);
             drawLabelClipped(who, rect.x + rect.w - 10.0f - kHostWidth, rect.y + 6.0f, 0.4f,
                              session.compatible ? kInkDim : kInkWarn, kHostWidth);
@@ -8572,8 +8593,8 @@ void Menu::drawMultiplayer()
             std::snprintf(address, sizeof(address), "%s:%u", entry.address.c_str(),
                           unsigned(entry.port));
         }
-        drawLabelClipped(entry.name.c_str(), rect.x + 10.0f, rect.y + 3.0f, 0.55f, kInk,
-                         rect.w - 30.0f - kAddressWidth);
+        drawLabelClipped(entry.name.c_str(), rect.x + 10.0f, rect.y + 3.0f, 0.55f,
+                         buttonInk(selected), rect.w - 30.0f - kAddressWidth);
         drawLabelClipped(address, rect.x + rect.w - 10.0f - kAddressWidth, rect.y + 6.0f, 0.4f,
                          kInkDim, kAddressWidth);
     }
@@ -8667,9 +8688,9 @@ void Menu::drawEditServer()
                                                     : text.c_str();
             // The port is dimmed while it is the one nobody chose, the way
             // every other row on this menu dims a value it is only reporting.
-            const u32 ink = action == kEditPort
-                                ? (editServer_.port == net::kDefaultPort ? kInkDim : kInk)
-                                : (text.empty() ? kInkDim : kInk);
+            const bool dim = action == kEditPort ? editServer_.port == net::kDefaultPort
+                                                 : text.empty();
+            const u32 ink = dim ? kInkDim : buttonInk(selected);
             drawLabelClipped(value, rect.x + 80.0f, rect.y + 3.0f, 0.55f, ink, rect.w - 90.0f);
             continue;
         }

@@ -1,9 +1,8 @@
 # 3DAlpha
 
-A "Faithful" remake of Minecraft Java for the **Nintendo 3DS**.
+A "Faithful" remake of Minecraft Java Alpha 1.1.2 for the **Nintendo 3DS**.
 
-Not a port of the Java version — a version specific remake with full Compatibility with the
-original generation, save format, servers and more.
+Has original generation, save format and more.
 
 Also adds a few optional settings and fixes incase you want to customize your gameplay a bit (for example "Fix Ore Generation" or "Improve Fence Placement"), these usually will be something like optional Bug-Fixes, QoL from later versions, Features from the Bedrock or Legacy edition.
 
@@ -16,9 +15,9 @@ Despite this, i try to keep the polish high and amount of bugs low. I also tell 
 ## Features
 
 - **Server Compatible** with real servers (protocol 2, offline/unauthenticated login).
-- **Save Compatible** with real worlds (Alpha level format) — read *and* write.
+- **Save Compatible** with the real Game
 - **Compatible with texture packs** (pre-1.5 `terrain.png` layout).
-- **Fast, efficient, configurable** — every option removes real work when turned off. 2 Save formats, one for compatibility and one for speed and size.
+- **Fast, efficient and configurable**
 - **3D**
 - **One binary per game version** Each supported Minecraft version compiles separately, with its
   own 3DS title, icon and title ID, so several install side by side and no build carries another

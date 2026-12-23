@@ -158,8 +158,8 @@ void MapScreen::configure(bool isNew3DS)
     // A new world, so the store knows nothing about it: burst until the map has
     // caught up with what the streamer can give. See kPrimeMicros.
     primed_ = false;
-    shown_ = Signature{};
-    refreshed_ = Refreshed{};
+    walkOwed_ = true;
+    forgetPicture();
 }
 
 void MapScreen::cycleGrid(int delta)
@@ -225,8 +225,8 @@ void MapScreen::reset()
     filled_ = 0;
     fillEmpty_ = 0;
     primed_ = false;
-    shown_ = Signature{};
-    refreshed_ = Refreshed{};
+    walkOwed_ = true;
+    forgetPicture();
     // The screen is a process-lifetime object and the session is not: a
     // pointer kept here would outlive the world it belonged to.
     players_ = nullptr;
@@ -257,8 +257,26 @@ void MapScreen::setPalette(const texture::AtlasImage& atlas)
     // Every patch in the store is in the old pack's colours, and nothing about
     // the player has moved to say so.
     ++stamp_;
+    forgetPicture();
+}
+
+void MapScreen::forgetPicture()
+{
     shown_ = Signature{};
-    refreshed_ = Refreshed{};
+    painter_.forget();
+    for (Printed& row : printed_) {
+        row = Printed{};
+    }
+}
+
+bool MapScreen::rowChanged(int index, long value, u32 colour)
+{
+    Printed& row = printed_[index];
+    if (row.valid && row.value == value && row.colour == colour) {
+        return false;
+    }
+    row = Printed{value, colour, true};
+    return true;
 }
 
 map::MapWindow MapScreen::windowFor(const Camera& camera) const
@@ -463,6 +481,15 @@ void MapScreen::collectOffload(render::WorldStreamer& world)
     offloadCount_ = 0;
 }
 
+void MapScreen::askCard(i32 chunkX, i32 chunkZ)
+{
+    // `asked_` is what keeps a chunk that is not there at all from being offered
+    // again on every step the player takes.
+    if (asked_.push(chunkX, chunkZ)) {
+        fill_.push(chunkX, chunkZ);
+    }
+}
+
 void MapScreen::postOffload(render::WorldStreamer& world)
 {
     if (offloadCount_ != 0 || pending_.empty()) {
@@ -472,15 +499,33 @@ void MapScreen::postOffload(render::WorldStreamer& world)
         return;
     }
 
+    // **What the grid does not hold goes to the card, as it does from the
+    // sampling loop in `update`.** The offer would drop it without a word, and
+    // the walk that used to queue it again on the next step no longer runs on
+    // every step.
+    const bool fillFromCard = world.surveyAvailable();
     int wanted = 0;
-    while (wanted < kOffload && pending_.pop(&offloadX_[wanted], &offloadZ_[wanted])) {
+    for (int popped = 0; popped < kOffload; ++popped) {
+        i32 chunkX = 0;
+        i32 chunkZ = 0;
+        if (!pending_.pop(&chunkX, &chunkZ)) {
+            break;
+        }
+        if (world.columnBlockSerial(chunkX, chunkZ) == 0) {
+            if (fillFromCard) {
+                askCard(chunkX, chunkZ);
+            }
+            continue;
+        }
+        offloadX_[wanted] = chunkX;
+        offloadZ_[wanted] = chunkZ;
         ++wanted;
     }
-    // Coordinates whose column is not resident are dropped by the offer, and
-    // the rest are compacted to the front -- the same answer `sampleOne` gives
-    // them, reached without a second lookup here.
     const int taken =
         world.offerColumnWork(offloadX_, offloadZ_, wanted, &MapScreen::sampleOnWorker, this);
+    // Refused after all, and the offer has compacted the arrays: which ones it
+    // dropped is not known, so the window is walked again.
+    walkOwed_ = walkOwed_ || taken < wanted;
     for (int i = 0; i < taken; ++i) {
         offloadSerial_[i] = world.columnBlockSerial(offloadX_[i], offloadZ_[i]);
     }
@@ -554,13 +599,21 @@ void MapScreen::update(render::WorldStreamer& world, const Camera& camera)
     // The centre is derived from the window rather than from the camera a
     // second time, so the rings are centred on exactly the block the marker is
     // drawn on however far from the origin the player is. See windowFor.
-    if (moved || resync_) {
-        const i32 centreChunkX =
-            floorDiv(window.originBlockX + map::mapWindowBlocks(window.width, window.zoom) / 2,
-                     map::kChunkPixels);
-        const i32 centreChunkZ =
-            floorDiv(window.originBlockZ + map::mapWindowBlocks(window.height, window.zoom) / 2,
-                     map::kChunkPixels);
+    //
+    // **Not on every step, though**: one that stays inside the same chunks would
+    // find what the last walk found. See `Walked`.
+    const i32 centreChunkX =
+        floorDiv(window.originBlockX + map::mapWindowBlocks(window.width, window.zoom) / 2,
+                 map::kChunkPixels);
+    const i32 centreChunkZ =
+        floorDiv(window.originBlockZ + map::mapWindowBlocks(window.height, window.zoom) / 2,
+                 map::kChunkPixels);
+    const Walked walk{minChunkX,    minChunkZ,    maxChunkX,
+                      maxChunkZ,    centreChunkX, centreChunkZ,
+                      store_.stats().evicted};
+    if (resync_ || (moved && (walkOwed_ || !(walk == walked_)))) {
+        walked_ = walk;
+        walkOwed_ = false;
         const i32 reach = std::max(std::max(centreChunkX - minChunkX, maxChunkX - centreChunkX),
                                    std::max(centreChunkZ - minChunkZ, maxChunkZ - centreChunkZ));
 
@@ -582,13 +635,11 @@ void MapScreen::update(render::WorldStreamer& world, const Camera& camera)
                     if (chunkX < minChunkX || chunkX > maxChunkX) {
                         continue;
                     }
-                    const bool held = store_.find(chunkX, chunkZ) != nullptr;
+                    const bool held = moved ? store_.touch(chunkX, chunkZ)
+                                            : store_.find(chunkX, chunkZ) != nullptr;
                     if (!held) {
                         pending_.push(chunkX, chunkZ);
                         continue;
-                    }
-                    if (moved) {
-                        store_.touch(chunkX, chunkZ);
                     }
                     // **The fallback, and only ever the fallback.** Asking the
                     // streamer about a chunk the map already holds is the pass
@@ -634,13 +685,11 @@ void MapScreen::update(render::WorldStreamer& world, const Camera& camera)
     while (pending_.pop(&chunkX, &chunkZ)) {
         const Sampled took = sampleOne(world, chunkX, chunkZ, &scratch);
         tookAny = took == Sampled::Took || tookAny;
-        if (took == Sampled::NotResident && fillFromCard && asked_.push(chunkX, chunkZ)) {
+        if (took == Sampled::NotResident && fillFromCard) {
             // **The card's half of the window**, offered only by a chunk the
             // grid has just refused -- so the resident ground is always
             // sampled first and this is exactly the band that is left.
-            // `asked_` is what keeps a chunk that is not there at all from
-            // being offered again on every step the player takes.
-            fill_.push(chunkX, chunkZ);
+            askCard(chunkX, chunkZ);
         }
         if (microsSince(began) >= allowance) {
             break;
@@ -658,6 +707,7 @@ void MapScreen::update(render::WorldStreamer& world, const Camera& camera)
         // coordinate is in `asked_` and would otherwise never be offered again,
         // which is a hole in the map for the rest of the session.
         asked_.clear();
+        walkOwed_ = true;
     }
 
     // **And the requests themselves, last**: the queue they draw on is what
@@ -699,6 +749,7 @@ bool MapScreen::draw(const gui::Surface& surface, const Camera& camera, bool for
     // the screen was cleared and never again. The numbers and the picture are
     // drawn whenever the signature says they changed.
     if (force) {
+        forgetPicture();
         drawFurniture(surface);
     }
     drawText(camera, window);
@@ -789,9 +840,11 @@ void MapScreen::drawText(const Camera& camera, const map::MapWindow& window)
         // the same colour the focus cursor is, and for the same reason: it is
         // where you are pointing, not where you are.
         const bool mapsOwn = scrolled && i != 1;
-        hud::text(col.fieldRow[i], kValueColumn, kValueColumns,
-                  mapsOwn ? kPannedText : hud::kReadoutText, hud::kReadoutFace, "%*ld",
-                  kValueColumns, values[i]);
+        const u32 colour = mapsOwn ? kPannedText : hud::kReadoutText;
+        if (rowChanged(i, values[i], colour)) {
+            hud::text(col.fieldRow[i], kValueColumn, kValueColumns, colour, hud::kReadoutFace,
+                      "%*ld", kValueColumns, values[i]);
+        }
     }
 
     // What the d-pad is set to. Printed over the panel's own face rather than a
@@ -804,10 +857,14 @@ void MapScreen::drawText(const Camera& camera, const map::MapWindow& window)
     // edge. It is also the whole reason the widest state prints as `grid16/128`
     // with no gap -- four cells of label and six of value is exactly what there
     // is, and losing the space is better than losing a digit.
-    hud::text(col.zoomRow, kSettingColumn, kSettingColumns, hud::kPanelText, hud::kPanelFace,
-              "%-4s%6s", "zoom", zoomName());
-    hud::text(col.gridRow, kSettingColumn, kSettingColumns, hud::kPanelText, hud::kPanelFace,
-              "%-4s%6s", "grid", gridName());
+    if (rowChanged(3, zoom_, hud::kPanelText)) {
+        hud::text(col.zoomRow, kSettingColumn, kSettingColumns, hud::kPanelText, hud::kPanelFace,
+                  "%-4s%6s", "zoom", zoomName());
+    }
+    if (rowChanged(4, long(grid_), hud::kPanelText)) {
+        hud::text(col.gridRow, kSettingColumn, kSettingColumns, hud::kPanelText, hud::kPanelFace,
+                  "%-4s%6s", "grid", gridName());
+    }
 }
 
 void MapScreen::drawPixels(const gui::Surface& surface, const Camera& camera,
@@ -828,29 +885,11 @@ void MapScreen::drawPixels(const gui::Surface& surface, const Camera& camera,
     style.tileGrid = grid_ != Grid::None;
     style.tileGridColour = kTileGrid;
 
-    // **Two steps, and most redraws take only the second.** Refreshing draws
-    // the patches that went stale -- the chunk sampled this frame, the one
-    // south of it, or every patch in the window after a pack change -- and the
-    // copy is what a redraw costs the rest of the time.
-    //
-    // The refresh is skipped outright when nothing can have gone stale and the
-    // window has not moved onto anything that already was; see `Refreshed`. On
-    // a redraw driven by the player turning, which is the common one, that is
-    // the whole of the first step gone rather than a scan that finds nothing.
+    // The ground, or as much of it as has to be put back: under last time's
+    // markers and over the chunks that changed when the window is the same one,
+    // and all of it when it is not. See map_painter.hpp.
     const u64 before = svcGetSystemTick();
-    const u32 stored = store_.stats().stored;
-    if (!refreshed_.valid || refreshed_.originX != window.originBlockX
-        || refreshed_.originZ != window.originBlockZ || refreshed_.zoom != window.zoom
-        || refreshed_.stored != stored || refreshed_.stamp != stamp_) {
-        map::refreshMapWindow(store_, palette_, window, style, stamp_);
-        refreshed_.originX = window.originBlockX;
-        refreshed_.originZ = window.originBlockZ;
-        refreshed_.zoom = window.zoom;
-        refreshed_.stored = stored;
-        refreshed_.stamp = stamp_;
-        refreshed_.valid = true;
-    }
-    map::renderMapWindow(store_, window, style, target);
+    painter_.paintGround(store_, palette_, window, style, stamp_, target);
 
     // **Everybody else first, so this player's marker is the one on top.** It
     // is the same call with their position, their yaw and their colour -- which
@@ -870,6 +909,7 @@ void MapScreen::drawPixels(const gui::Surface& surface, const Camera& camera,
             u8 g = 255;
             u8 b = 255;
             net::playerColour(other.id, &r, &g, &b);
+            painter_.drawnOver(map::markerRect(window, other.x, other.z, kMarkerLength));
             map::drawMarker(target, window, other.x, other.z, other.yaw, kMarkerLength,
                             map::rgb565(r, g, b), kMarkerOutline);
         }
@@ -882,6 +922,7 @@ void MapScreen::drawPixels(const gui::Surface& surface, const Camera& camera,
     u8 selfG = 255;
     u8 selfB = 255;
     net::playerColour(selfEntityId_, &selfR, &selfG, &selfB);
+    painter_.drawnOver(map::markerRect(window, camera.x, camera.z, kMarkerLength));
     map::drawMarker(target, window, camera.x, camera.z, yawDegrees, kMarkerLength,
                     selfEntityId_ != 0 ? map::rgb565(selfR, selfG, selfB) : kMarkerFill,
                     kMarkerOutline);
@@ -899,6 +940,9 @@ void MapScreen::drawPixels(const gui::Surface& surface, const Camera& camera,
         canvas.height = window.height;
         const int cx = window.width / 2;
         const int cy = window.height / 2;
+        constexpr int kReach = kPanCrossGap + kPanCrossArm;
+        painter_.drawnOver(
+            map::MapRect{cx - kReach, cy - kReach, kReach * 2 + 1, kReach * 2 + 1});
         gui::hLine(canvas, cx - kPanCrossGap - kPanCrossArm, cy, kPanCrossArm, kPanCross);
         gui::hLine(canvas, cx + kPanCrossGap + 1, cy, kPanCrossArm, kPanCross);
         gui::vLine(canvas, cx, cy - kPanCrossGap - kPanCrossArm, kPanCrossArm, kPanCross);
@@ -910,9 +954,10 @@ void MapScreen::drawPixels(const gui::Surface& surface, const Camera& camera,
     // all, and mixing the two would hide which of them was the problem.
     lastDrawMicros_ = u32(millisFromTicks(svcGetSystemTick() - before) * 1000.0f);
 
-    // Copied by the overlay's flush once the band is drawn too, so the frame
-    // goes across once rather than twice.
-    bottom::changed();
+    // Copied by the overlay once the band is drawn too, so the frame goes across
+    // once rather than twice.
+    static_assert(kMapLeft % gui::kColumnGroup == 0, "the painter counts from the map's edge");
+    bottom::changedGroups(painter_.columnsWritten() << (kMapLeft / gui::kColumnGroup));
 }
 
 }  // namespace mc::ctr

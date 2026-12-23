@@ -11,13 +11,25 @@ namespace {
 
 constexpr int kWidth = 320;
 constexpr int kHeight = 240;
-constexpr u32 kBytes = u32(kWidth) * kHeight * sizeof(u16);
+constexpr int kGroups = kWidth / gui::kColumnGroup;
+constexpr usize kGroupPixels = usize(gui::kColumnGroup) * kHeight;
+constexpr gui::ColumnMask kWholeScreen = gui::columnGroups(0, kGroups);
+static_assert(kGroupPixels * sizeof(u16) % 32 == 0,
+              "a group must be whole cache lines, or two runs would share one");
+
+// Every flush is a call into another process, so a gap this narrow is copied
+// along with the runs on either side of it.
+constexpr int kMergeGap = 4;
 
 // 150 KB in .bss. Aligned to a cache line so the copy and the flush both start
 // on one.
 alignas(32) u16 gPixels[kWidth * kHeight];
 
-bool gChanged = false;
+gui::ColumnMask gChanged = 0;
+// What console text marks: everything, unless `beginText` said where it goes.
+gui::ColumnMask gTextColumns = kWholeScreen;
+// The framebuffer that holds the last copy, or null when none can be trusted to.
+u8* gCopiedTo = nullptr;
 bool gGpuOwned = false;
 u32 gCopyMicros = 0;
 
@@ -30,7 +42,7 @@ ssize_t (*gConsoleWrite)(struct _reent*, void*, const char*, size_t) = nullptr;
 
 ssize_t tapWrite(struct _reent* r, void* fd, const char* ptr, size_t len)
 {
-    gChanged = true;
+    gChanged |= gTextColumns;
     return gConsoleWrite(r, fd, ptr, len);
 }
 
@@ -56,19 +68,34 @@ PrintConsole* initConsole()
         devoptab_list[STD_OUT] = &gTap;
     }
 
-    gChanged = false;
+    gChanged = 0;
+    gCopiedTo = nullptr;
     return console;
 }
 
 u16* pixels() { return gPixels; }
 
-void changed() { gChanged = true; }
+void changed() { gChanged = kWholeScreen; }
+
+void changedColumns(int x, int width) { gChanged |= gui::columnsTouched(x, width, kWidth); }
+
+void changedGroups(gui::ColumnMask groups) { gChanged |= groups & kWholeScreen; }
+
+void beginText(int x, int width) { gTextColumns = gui::columnsTouched(x, width, kWidth); }
+
+void endText() { gTextColumns = kWholeScreen; }
 
 void flush()
 {
-    if (gGpuOwned) {
-        // Kept, not dropped: it goes across when the screen comes back.
-        gChanged = true;
+    changed();
+    presentIfChanged();
+}
+
+[[gnu::noinline]] void presentIfChanged()
+{
+    // While the GPU has the screen the marks are kept, not dropped: they go
+    // across when it comes back.
+    if (gChanged == 0 || gGpuOwned) {
         return;
     }
 
@@ -81,25 +108,32 @@ void flush()
         || gfxGetScreenFormat(GFX_BOTTOM) != GSP_RGB565_OES) {
         return;
     }
+    if (framebuffer != gCopiedTo) {
+        gChanged = kWholeScreen;
+        gCopiedTo = framebuffer;
+    }
 
     // The picture is whole before this runs, so however the scanout lines up
     // with the copy, every pixel on the glass is either last frame's or this
     // one's.
     const u64 before = svcGetSystemTick();
-    std::memcpy(framebuffer, gPixels, kBytes);
-    GSPGPU_FlushDataCache(framebuffer, kBytes);
-    gCopyMicros = u32((svcGetSystemTick() - before) * 1000000ull / u64(SYSCLOCK_ARM11));
-    gChanged = false;
-}
-
-void presentIfChanged()
-{
-    if (gChanged) {
-        flush();
+    while (gChanged != 0) {
+        const gui::ColumnRun run = gui::takeColumnRun(&gChanged, kMergeGap);
+        const usize first = usize(run.first) * kGroupPixels;
+        const usize bytes = usize(run.count) * kGroupPixels * sizeof(u16);
+        u8* const to = framebuffer + first * sizeof(u16);
+        std::memcpy(to, gPixels + first, bytes);
+        GSPGPU_FlushDataCache(to, u32(bytes));
     }
+    gCopyMicros = u32((svcGetSystemTick() - before) * 1000000ull / u64(SYSCLOCK_ARM11));
 }
 
-void setGpuOwned(bool owned) { gGpuOwned = owned; }
+void setGpuOwned(bool owned)
+{
+    gGpuOwned = owned;
+    // Whichever way it changed hands, the last copy is not on it any more.
+    gCopiedTo = nullptr;
+}
 
 u32 lastCopyMicros() { return gCopyMicros; }
 

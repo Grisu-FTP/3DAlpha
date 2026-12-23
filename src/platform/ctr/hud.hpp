@@ -372,7 +372,7 @@ int hotbarSlotAt(int touchX, int touchY);
 // always its own: the hand is in the band, and a cursor moving between the two
 // has to redraw both while a furnace's arrow redraws neither.
 // `carriedOnCursor` is false while the stack hangs from the pointer instead, so
-// that it is on the screen once.
+// that it is on the screen once. The cell under the pointer then keeps its count.
 void drawContainerPage(const gui::Surface& surface, const gui::ContainerLayout& layout,
                        const item::ContainerSession& session, const item::Inventory& inventory,
                        const gui::IconSheets& sheets, int cursor, bool showCursor,

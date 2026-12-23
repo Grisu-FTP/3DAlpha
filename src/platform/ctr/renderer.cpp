@@ -598,7 +598,7 @@ bool Renderer::buildOutlinePipeline(const void* shbin, u32 shbinSize)
                                          * u32(render::kFireOverlayVertices));
     }
     // 64 bytes for the water over a submerged player's view, rebuilt in each
-    // eye it is drawn in. See core/render/water_overlay.hpp.
+    // frame it is drawn in. See core/render/water_overlay.hpp.
     waterOverlayVerts_ =
         linearAlloc(sizeof(mesh::DetailVertex) * usize(render::kWaterOverlayVertices));
     // 64 bytes for the vignette: one quad over the screen, in the chat's
@@ -680,6 +680,11 @@ bool Renderer::buildOutlinePipeline(const void* shbin, u32 shbinSize)
     // 3 KB for the crack over a block being broken; the same terms.
     breakVerts_ =
         linearAlloc(sizeof(mesh::DetailVertex) * usize(render::kBreakOverlayMaxVertices));
+    // New memory, so nothing that was built before is in it.
+    heldBuilt_ = HeldKey{};
+    hudBuilt_ = false;
+    breakBuilt_ = BreakKey{};
+    waterOverlayCount_ = 0;
 
     return outlineVerts_ != nullptr && crosshairVerts_ != nullptr && particleVerts_ != nullptr
            && itemVerts_ != nullptr && fallingVerts_ != nullptr && tntVerts_ != nullptr
@@ -2352,12 +2357,19 @@ void Renderer::drawHeldItem(float iod)
     }
 
     auto* verts = static_cast<mesh::DetailVertex*>(heldVerts_);
-    // Named `built` rather than `mesh`, because `mesh::DetailVertex` is three
-    // lines below it and a local of that name reads as a shadow even though
-    // qualified lookup ignores it.
-    const render::HeldItemMesh built =
-        render::buildHeldItem(heldItem_, heldEquipped_, heldSwing_, 400.0f / 240.0f,
-                              heldLight_, verts, kMaxHeldVertices);
+    // Built again only for a hand that moved, changed or is lit differently: a
+    // player walking about has the same one for seconds, and the second eye
+    // always does.
+    if (!heldBuilt_.valid || heldBuilt_.item != heldItem_ || heldBuilt_.equipped != heldEquipped_
+        || heldBuilt_.swing != heldSwing_ || heldBuilt_.light != heldLight_) {
+        heldMesh_ = render::buildHeldItem(heldItem_, heldEquipped_, heldSwing_, 400.0f / 240.0f,
+                                          heldLight_, verts, kMaxHeldVertices);
+        heldBuilt_ = HeldKey{heldItem_, heldEquipped_, heldSwing_, heldLight_, true};
+        if (heldMesh_.vertices > 0) {
+            GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(heldMesh_.vertices));
+        }
+    }
+    const render::HeldItemMesh& built = heldMesh_;
     if (built.vertices < 4) {
         return;
     }
@@ -2372,7 +2384,6 @@ void Renderer::drawHeldItem(float iod)
     if ((fromItems && !atlas_.hasItems()) || (fromSkin && !atlas_.hasEntities())) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(built.vertices));
 
     C3D_Mtx projection;
     Mtx_PerspStereoTilt(&projection, C3D_AngleFromDegrees(fovDegrees_), 400.0f / 240.0f,
@@ -2634,8 +2645,8 @@ void Renderer::drawInsideBlockOverlay(float iod)
 // here is the vertex's light byte through the world's lightmap -- so the water
 // over the view darkens at night and in a deep sea as the world behind it does.
 //
-// **Rebuilt per eye**, as the hand is, because it follows the camera. Both
-// eyes build the same four vertices.
+// **Built once a frame**, for the first eye, because it follows the camera. Both
+// eyes draw the same four vertices.
 void Renderer::drawWaterOverlay(float iod)
 {
     if (!underwater_ || waterOverlayVerts_ == nullptr || !atlas_.hasWaterOverlay()) {
@@ -2643,12 +2654,17 @@ void Renderer::drawWaterOverlay(float iod)
     }
 
     auto* verts = static_cast<mesh::DetailVertex*>(waterOverlayVerts_);
-    const int count = render::buildWaterOverlayQuad(waterYaw_, waterPitch_, waterLight_, verts,
-                                                    render::kWaterOverlayVertices);
+    if (buildEntities_) {
+        waterOverlayCount_ = render::buildWaterOverlayQuad(
+            waterYaw_, waterPitch_, waterLight_, verts, render::kWaterOverlayVertices);
+        if (waterOverlayCount_ > 0) {
+            GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(waterOverlayCount_));
+        }
+    }
+    const int count = waterOverlayCount_;
     if (count < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(count));
 
     C3D_Mtx projection;
     Mtx_PerspStereoTilt(&projection, C3D_AngleFromDegrees(fovDegrees_), 400.0f / 240.0f,
@@ -2935,12 +2951,20 @@ void Renderer::drawBreakOverlay(const C3D_Mtx& viewProjection, i32 originChunkX,
         return;
     }
     auto* verts = static_cast<mesh::DetailVertex*>(breakVerts_);
-    const int written = render::buildBreakOverlay(breakBlock_, breakMeta_, breakStage_, verts,
-                                                  render::kBreakOverlayMaxVertices);
+    // The vertices are the block's own, so where it stands is not part of this.
+    if (!breakBuilt_.valid || breakBuilt_.block != breakBlock_ || breakBuilt_.meta != breakMeta_
+        || breakBuilt_.stage != breakStage_) {
+        breakCount_ = render::buildBreakOverlay(breakBlock_, breakMeta_, breakStage_, verts,
+                                                render::kBreakOverlayMaxVertices);
+        breakBuilt_ = BreakKey{breakBlock_, breakMeta_, breakStage_, true};
+        if (breakCount_ > 0) {
+            GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(breakCount_));
+        }
+    }
+    const int written = breakCount_;
     if (written < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(written));
 
     bindPipeline(detailPipeline_);
 
@@ -2997,11 +3021,18 @@ void Renderer::drawHud()
         return;
     }
     auto* verts = static_cast<mesh::DetailVertex*>(hudVerts_);
-    const int count = render::buildHud(hudInput_, verts, render::kHudMaxVertices);
+    if (!hudBuilt_ || !(hudBuiltInput_ == hudInput_)) {
+        hudCount_ = render::buildHud(hudInput_, verts, render::kHudMaxVertices);
+        hudBuiltInput_ = hudInput_;
+        hudBuilt_ = true;
+        if (hudCount_ > 0) {
+            GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(hudCount_));
+        }
+    }
+    const int count = hudCount_;
     if (count < 4) {
         return;
     }
-    GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(count));
 
     // The chat's space: screen pixels at the screen plane, no stereo offset,
     // with the detail shader's 1/1024 undone by the builder's sixteen units a
@@ -3566,6 +3597,7 @@ void Renderer::shutdown()
     // parkShaderProgram.
     parkShaderProgram();
 
+    lists_ = render::DrawLists{};  // addresses in the pool that goes next
     chunks_.shutdown();
     lightmap_.shutdown();
     atlas_.shutdown();
@@ -3586,7 +3618,8 @@ void Renderer::shutdown()
                           &heldVerts_, &fireOverlayVerts_, &waterOverlayVerts_,
                           &insideBlockVerts_, &vignetteVerts_, &shadowVerts_, &snowVerts_,
                           &cloudGridVerts_,
-                          &chatVerts_, &chatStrips_, &skyVerts_}) {
+                          &chatVerts_, &chatStrips_, &skyVerts_,
+                          &hudVerts_, &breakVerts_}) {
         if (*buffer != nullptr) {
             linearFree(*buffer);
             *buffer = nullptr;
@@ -4182,7 +4215,7 @@ u32 commandWordsFree()
 // way rather than drawing each section's two ranges together is the whole
 // reason the two streams are kept apart in the mesh: the program and the
 // attribute layout change twice per eye instead of twice per section.
-void Renderer::drawPass(const C3D_Mtx& vp, Pass pass, i32 originChunkX, i32 originChunkZ)
+void Renderer::drawPass(const C3D_Mtx& vp, Pass pass)
 {
     // The budget went in an earlier pass of this frame. Nothing gets it back,
     // so there is nothing to do here but leave the geometry out.
@@ -4190,7 +4223,6 @@ void Renderer::drawPass(const C3D_Mtx& vp, Pass pass, i32 originChunkX, i32 orig
         return;
     }
 
-    const render::VboPool& pool = chunks_.pool();
     const bool detail = pass != Pass::Cube;
 
     // Blending is not associative with the frame buffer, so the translucent
@@ -4198,7 +4230,9 @@ void Renderer::drawPass(const C3D_Mtx& vp, Pass pass, i32 originChunkX, i32 orig
     // camera's own section, which is near to far, so walking it backwards is
     // the whole sort -- at section granularity, which is what the original
     // does too: it sorts chunks, not quads.
-    const std::vector<render::VisibleSection>& list = chunks_.drawList();
+    const std::vector<render::DrawItem>& list = pass == Pass::Cube     ? lists_.cube
+                                                : pass == Pass::Detail ? lists_.detail
+                                                                       : lists_.translucent;
     const int count = int(list.size());
     const bool reversed = pass == Pass::Translucent;
 
@@ -4215,34 +4249,18 @@ void Renderer::drawPass(const C3D_Mtx& vp, Pass pass, i32 originChunkX, i32 orig
     // split, and splits are not free.
     int geoSectionsDrawn = 0;
 
+    // The slots that changed hands since the list was built, which this pass
+    // walks past; see `resolveDrawLists`.
+    int stale = lists_.stale;
+
     for (int i = 0; i < count; ++i) {
-        const render::VisibleSection& section = list[reversed ? count - 1 - i : i];
+        const render::DrawItem& section = list[usize(reversed ? count - 1 - i : i)];
 
-        // **The list is a snapshot; the pool is not.** This frame's meshing ran
-        // after buildVisibleSet, and an upload or an eviction can have handed
-        // this slot to a different section since. Drawing it anyway renders
-        // that section's vertices through this section's model matrix -- a
-        // chunk of world standing somewhere it does not belong. The generation
-        // was recorded when the list was built; a mismatch means the slot
-        // changed hands and there is nothing here to draw.
-        if (!pool.resident(section.slot)
-            || pool.generation(section.slot) != section.slotGeneration) {
-            ++frameStats_.staleSkipped;
-            continue;
-        }
-
-        const mesh::MeshRanges& ranges = pool.ranges(section.slot);
-        const bool geoQuads = pass == Pass::Cube && ranges.cubeFormat == mesh::CubeFormat::Quads;
+        const bool geoQuads = pass == Pass::Cube && section.format == mesh::CubeFormat::Quads;
         const usize stride = pass == Pass::Cube
                                  ? (geoQuads ? sizeof(mesh::QuadVertex) : sizeof(mesh::WorldVertex))
                                  : sizeof(mesh::DetailVertex);
-        const usize bytes = pass == Pass::Cube          ? ranges.cubeBytes
-                            : pass == Pass::Detail      ? ranges.detailBytes
-                                                        : ranges.translucentBytes;
-        int quads = pass == Pass::Cube ? int(ranges.cubeQuads()) : int(bytes / (4 * stride));
-        if (quads == 0) {
-            continue;
-        }
+        int quads = int(section.quads);
 
         // The bisect knobs, in the one place a quad draw can be cut short.
         if (geoQuads) {
@@ -4289,13 +4307,16 @@ void Renderer::drawPass(const C3D_Mtx& vp, Pass pass, i32 originChunkX, i32 orig
         // there before any of it is written.
         const u32 reserve = geoQuads ? kCommandWordsPerQuadSection : kCommandWordsPerSection;
         if (commandWordsFree() < reserve + commandTailReserve_) {
-            // What is left of *this* pass's list. The passes after it stop at
+            // What is left of the frame's draw list, counted from this section
+            // the way this pass was going. The passes after it stop at
             // the top of drawPass and add nothing, so this reads as "the frame
             // ran out here" rather than as an exact count of missing geometry
             // -- some of the tail would have been empty or stale anyway. It is
             // a warning light, and the number beside it, `cmd`, is the
             // measurement.
-            frameStats_.droppedSections += count - i;
+            frameStats_.droppedSections +=
+                reversed ? int(section.index) + 1 : lists_.sections - int(section.index);
+            stale = reversed ? lists_.stale - int(section.staleBefore) : int(section.staleBefore);
             commandBudgetSpent_ = true;
             break;
         }
@@ -4323,17 +4344,17 @@ void Renderer::drawPass(const C3D_Mtx& vp, Pass pass, i32 originChunkX, i32 orig
         // around 12,550,000 whose float spacing is a whole block. That
         // cancellation is the far-from-origin wobble: geometry shivers by a
         // block as the camera moves, and it gets worse the further out you go.
-        // Subtracting first, in integers, means the GPU only ever sees the
-        // small number.
+        // Subtracting first, in integers -- `resolveDrawLists` has done it --
+        // means the GPU only ever sees the small number.
         //
         // The model matrix is a pure translation, so the product is vp with one
         // column replaced: mvp[:,0..2] = vp[:,0..2] and mvp[:,3] = vp * (t,1).
         // 12 multiplies instead of 64, exactly equal, about 1,800 times a
         // stereo frame. C3D_Mtx stores rows reversed -- c[i] is column 3-i --
         // which is why the offsets below look backwards.
-        const float tx = float(section.chunkX - originChunkX) * 16.0f;
+        const float tx = float(section.chunkX) * 16.0f;
         const float ty = float(section.sectionY) * 16.0f;
-        const float tz = float(section.chunkZ - originChunkZ) * 16.0f;
+        const float tz = float(section.chunkZ) * 16.0f;
 
         C3D_Mtx mvp = vp;
         for (int row = 0; row < 4; ++row) {
@@ -4343,10 +4364,7 @@ void Renderer::drawPass(const C3D_Mtx& vp, Pass pass, i32 originChunkX, i32 orig
 
         C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, bound->uLocMvp, &mvp);
 
-        const u8* base = static_cast<const u8*>(pool.data(section.slot));
-        base += pass == Pass::Cube          ? 0
-                : pass == Pass::Detail      ? ranges.detailOffset()
-                                            : ranges.translucentOffset();
+        const u8* const base = section.vertices;
 
         C3D_BufInfo bufInfo;
         BufInfo_Init(&bufInfo);
@@ -4368,12 +4386,7 @@ void Renderer::drawPass(const C3D_Mtx& vp, Pass pass, i32 originChunkX, i32 orig
         // spawner cage share the tail and are unharmed: their back faces sit
         // behind their own front ones. A section with no such faces is one
         // draw, as before.
-        int solidQuads = quads;
-        if (pass == Pass::Cube && ranges.cutoutCubeBytes > 0) {
-            const int solid =
-                int(ranges.solidCubeBytes() / mesh::cubeBytesPerQuad(ranges.cubeFormat));
-            solidQuads = solid < quads ? solid : quads;
-        }
+        const int solidQuads = int(section.solidQuads) < quads ? int(section.solidQuads) : quads;
         const int cutoutQuads = quads - solidQuads;
 
         if (geoQuads) {
@@ -4416,6 +4429,7 @@ void Renderer::drawPass(const C3D_Mtx& vp, Pass pass, i32 originChunkX, i32 orig
         ++frameStats_.drawCalls;
         frameStats_.quads += usize(quads);
     }
+    frameStats_.staleSkipped += stale;
 
     if (pass == Pass::Cube) {
         geoDrawsLastCubePass_ = geoSectionsDrawn;
@@ -4473,7 +4487,7 @@ void Renderer::drawEye(int eye, const Camera& camera, float iod)
     // Everything after the pass reads the ordinary atlas on unit 0, as every
     // draw function here assumes, so it goes back straight afterwards.
     atlas_.bindCube(0, wireframe_);
-    drawPass(vp, Pass::Cube, originChunkX, originChunkZ);
+    drawPass(vp, Pass::Cube);
     atlas_.bind(0, wireframe_);
 
     // **And the drain on the way out, which is the one the hardware asked for.**
@@ -4518,7 +4532,7 @@ void Renderer::drawEye(int eye, const Camera& camera, float iod)
     // are wound outward on purpose, with a comment saying the two facing away
     // are culled, and until now they were not.
     C3D_CullFace(GPU_CULL_BACK_CCW);
-    drawPass(vp, Pass::Detail, originChunkX, originChunkZ);
+    drawPass(vp, Pass::Detail);
 
     // **The sky, after the opaque terrain rather than before it**, which is the
     // Switch port's order and not the original's. a1.1.2 draws `renderSky`
@@ -4573,7 +4587,7 @@ void Renderer::drawEye(int eye, const Camera& camera, float iod)
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
     C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_COLOR);
-    drawPass(vp, Pass::Translucent, originChunkX, originChunkZ);
+    drawPass(vp, Pass::Translucent);
 
     // **After everything, including the translucent pass.** The outline is a
     // UI element that happens to live in the world: drawn earlier it would be
@@ -4937,6 +4951,12 @@ void Renderer::drawFrame(const Camera& camera, void* overlayContext, Overlay2D o
     }
 
     buildChat();
+
+    // **After the frame's meshing and before anything is drawn**, so the pool
+    // cannot change under the addresses in here. From the same chunk
+    // `viewProjection` measures from.
+    render::resolveDrawLists(chunks_.drawList(), chunks_.pool(), camera.chunkX(),
+                             camera.chunkZ(), &lists_);
 
     for (int i = 0; i < (stereo_ ? 2 : 1); ++i) {
         applyWorldState();

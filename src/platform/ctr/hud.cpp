@@ -170,7 +170,9 @@ void text(int row, int column, int columns, u32 fg, u32 bg, const char* fmt, ...
     // **Plain text only** -- an escape sequence in `body` would be counted as
     // the bytes it costs rather than the nothing it draws, and there is no
     // reason for one, because the colours are the caller's to pass.
+    bottom::beginText((column - 1) * kCell, columns * kCell);
     std::printf("\x1b[%d;%dH%s%-*.*s\x1b[0m", row, column, colours, columns, columns, body);
+    bottom::endText();
 }
 
 void textCentred(int row, int left, int width, u32 fg, u32 bg, const char* string)
@@ -1068,7 +1070,8 @@ void drawContainerPage(const gui::Surface& surface, const gui::ContainerLayout& 
         const bool here = i == cursor;
         drawCell(surface, r.x, r.y, r.w, r.h, sheets,
                  stack.empty() ? item::ItemId(0) : item::ItemId(stack.id),
-                 here && !carried.empty() ? 0 : int(stack.count), int(stack.damage), false,
+                 here && carriedOnCursor && !carried.empty() ? 0 : int(stack.count),
+                 int(stack.damage), false,
                  here && showCursor);
         // `SlotArmor` is the inventory screen's slots 5 to 8, helmet first.
         if (stack.empty() && session.kind() == item::ScreenKind::Inventory && i >= 5 && i <= 8
@@ -1117,12 +1120,12 @@ void drawContainerBand(const gui::Surface& surface, const gui::ContainerLayout& 
 {
     const int first = layout.slots - item::kHotbarSlots;
     const int hand = cursor >= first && cursor < layout.slots ? cursor - first : -1;
-    const bool carrying = !session.cursor().empty();
+    const bool overCell = carriedOnCursor && !session.cursor().empty();
     // `held` -1: nothing is lifted out of a slot on these screens, the cursor
     // holds its own stack. `carried` still names the cell, so its count gives
-    // way to the one in hand.
-    drawHotbar(surface, inventory, sheets, showCursor ? hand : -1, -1, carrying ? hand : -1);
-    if (carriedOnCursor && carrying && hand >= 0) {
+    // way to the one in hand -- unless that one hangs from the pointer.
+    drawHotbar(surface, inventory, sheets, showCursor ? hand : -1, -1, overCell ? hand : -1);
+    if (overCell && hand >= 0) {
         drawCarried(surface, hotbarSlotX(hand), kHotbarSlotY, hotbarSlotWidth(hand),
                     kHotbarSlotHeight, sheets, session.cursor());
     }

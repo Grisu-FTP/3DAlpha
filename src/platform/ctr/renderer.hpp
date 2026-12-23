@@ -14,6 +14,7 @@
 #include "core/render/remote_player_mesh.hpp"
 #include "core/render/player_model.hpp"
 #include "core/render/break_overlay.hpp"
+#include "core/render/draw_lists.hpp"
 #include "core/gui/record_message.hpp"
 #include "core/render/chat_mesh.hpp"
 #include "core/render/hud_mesh.hpp"
@@ -697,13 +698,16 @@ private:
         Translucent,  // 16-byte vertices, blended, depth writes off, far to near
     };
 
-    // One pass over the draw list. Reversed for Translucent, because the walk
-    // produces the list breadth-first from the camera and blending needs the
-    // opposite.
-    // `originChunkX`/`originChunkZ` is the chunk the view-projection was built
-    // around; section translations are measured from it. See the note in
-    // drawPass on why this is not the world origin.
-    void drawPass(const C3D_Mtx& viewProjection, Pass pass, i32 originChunkX, i32 originChunkZ);
+    // One pass over its list in `lists_`. Reversed for Translucent, because the
+    // walk produces the list breadth-first from the camera and blending needs
+    // the opposite. The sections are already measured from the chunk the
+    // view-projection was built around; see the note in drawPass on why that is
+    // not the world origin.
+    void drawPass(const C3D_Mtx& viewProjection, Pass pass);
+
+    // This frame's visible sections, resolved against the pool before the first
+    // eye and drawn from by both.
+    mc::render::DrawLists lists_;
     C3D_Mtx viewProjection(const Camera& camera, float iod, float fovRadians,
                            bool sway = false) const;
 
@@ -793,8 +797,9 @@ private:
     bool hasSelection_ = false;
     bool outlineDirty_ = false;
 
-    // The crack: the block it covers and where, rebuilt in each eye into one
-    // linear allocation of `render::kBreakOverlayMaxVertices`.
+    // The crack: the block it covers and where, in one linear allocation of
+    // `render::kBreakOverlayMaxVertices`. Rebuilt when the block or the stage is
+    // not the one in there, which `breakBuilt_` says and `breakCount_` measures.
     void* breakVerts_ = nullptr;
     mc::block::BlockId breakBlock_ = 0;
     u8 breakMeta_ = 0;
@@ -803,6 +808,14 @@ private:
     i32 breakZ_ = 0;
     int breakStage_ = 0;
     bool breakVisible_ = false;
+    struct BreakKey {
+        mc::block::BlockId block = 0;
+        u8 meta = 0;
+        int stage = 0;
+        bool valid = false;
+    };
+    BreakKey breakBuilt_;
+    int breakCount_ = 0;
 
     void drawSelection(const C3D_Mtx& viewProjection, i32 originChunkX, i32 originChunkZ);
 
@@ -1046,15 +1059,26 @@ private:
     BuiltEntities built_;
     // True while the first eye is drawn.
     bool buildEntities_ = false;
+    // The hand, rebuilt when what it is built from is not what is in there.
     void* heldVerts_ = nullptr;
+    struct HeldKey {
+        mc::item::ItemId item = 0;
+        float equipped = 0.0f;
+        float swing = 0.0f;
+        u8 light = 0;
+        bool valid = false;
+    };
+    HeldKey heldBuilt_;
+    mc::render::HeldItemMesh heldMesh_;
     // Eight vertices, 128 bytes, written once at init: the overlay has no
     // inputs, and the flames move because the tiles they sample do.
     void* fireOverlayVerts_ = nullptr;
     int fireOverlayCount_ = 0;
     bool burning_ = false;
-    // Four vertices, rebuilt in each eye as the hand is: the scroll follows the
-    // camera, and 64 bytes is not worth a once-a-frame build.
+    // Four vertices, built for the first eye of a frame: the scroll follows the
+    // camera, and both eyes have the same one.
     void* waterOverlayVerts_ = nullptr;
+    int waterOverlayCount_ = 0;
     float fogChunks_ = 0.0f;  // see setFogChunks
     // The vignette's four vertices, the whole screen, written once at init.
     void* vignetteVerts_ = nullptr;
@@ -1092,9 +1116,13 @@ private:
     static constexpr int kPlainLines = 2;
     mc::render::ChatSpan plainSpans_[kPlainLines];
     // The HUD's quads: `render::kHudMaxVertices` of them, one linear
-    // allocation for the life of the renderer, rebuilt in each eye.
+    // allocation for the life of the renderer, rebuilt when the input is not the
+    // one they were built from.
     void* hudVerts_ = nullptr;
     mc::render::HudInput hudInput_{};
+    mc::render::HudInput hudBuiltInput_{};
+    bool hudBuilt_ = false;
+    int hudCount_ = 0;
     bool hudVisible_ = false;
     bool focusHint_ = false;
     bool heldVisible_ = false;

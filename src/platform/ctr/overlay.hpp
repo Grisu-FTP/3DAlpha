@@ -627,9 +627,9 @@ private:
     int selectedTab() const;
     void selectTab(int index);
 
-    // The player's half. Each returns true when it put pixels on the screen, so
-    // the cache flush the LCD needs happens when there was something to flush
-    // and not once a frame.
+    // The player's half. Each returns true when the whole screen has to be copied
+    // across. The map and the stick pointer mark the columns they wrote instead
+    // -- see `bottom::changedColumns` -- and are not counted in the answer.
     bool drawPlayerPage(const Camera& camera, bool cleared);
     float tickPartial_ = 0.0f;
     bool drawLook(const gui::Surface& surface, const Camera& camera, bool cleared);
@@ -902,7 +902,7 @@ private:
     gui::Pixel pointerSaved_[kPointerSaveEdge * kPointerSaveEdge] = {};
     void savePointerPixels(const gui::Surface& surface, int x, int y);
     void restorePointerPixels(const gui::Surface& surface);
-    bool drawPointerOver(const gui::Surface& surface);
+    void drawPointerOver(const gui::Surface& surface);
     void pointerMoved();
 
     // The game-over screen: whether it is up, the score it shows, which of its

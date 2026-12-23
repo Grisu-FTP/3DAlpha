@@ -1195,6 +1195,9 @@ void Overlay::draw(const Renderer& renderer, const render::WorldStreamer& world,
         if (drawPlayerPage(camera, cleared)) {
             // The paint is finished: one copy puts all of it on the glass.
             bottom::flush();
+        } else {
+            // Nothing, or something that marked the columns it wrote.
+            bottom::presentIfChanged();
         }
         return;
     }
@@ -1344,11 +1347,18 @@ void Overlay::tickCursorStick(float dt)
             pointer_.placeAt(float(r.x + r.w / 2), float(r.y + r.h / 2));
             pointer_.hide();
         }
+        const bool wasShown = pointer_.shown();
         const gui::StickPointer::Result moved =
             pointer_.tick(x, -y, dt, 0.0f, 0.0f, float(hud::kScreenWidth) - 1.0f,
                           float(hud::kTabTop) - 1.0f);
         if (moved.moved) {
             pointerMoved();
+            if (!wasShown) {
+                // The carried stack leaves the cell for the pointer, which may
+                // still be over that same cell.
+                bodyDirty_ = true;
+                hotbarDirty_ = true;
+            }
         } else if (moved.stepX != 0 || moved.stepY != 0) {
             handleContainerInput(moved.stepX > 0   ? KEY_DRIGHT
                                  : moved.stepX < 0 ? KEY_DLEFT
@@ -1612,6 +1622,7 @@ void Overlay::savePointerPixels(const gui::Surface& surface, int x, int y)
 {
     pointerSavedX_ = x;
     pointerSavedY_ = y;
+    bottom::changedColumns(x, kPointerSaveEdge);
     for (int row = 0; row < kPointerSaveEdge; ++row) {
         for (int column = 0; column < kPointerSaveEdge; ++column) {
             const int px = x + column;
@@ -1630,6 +1641,7 @@ void Overlay::restorePointerPixels(const gui::Surface& surface)
     if (!pointerDrawn_) {
         return;
     }
+    bottom::changedColumns(pointerSavedX_, kPointerSaveEdge);
     for (int row = 0; row < kPointerSaveEdge; ++row) {
         for (int column = 0; column < kPointerSaveEdge; ++column) {
             const int px = pointerSavedX_ + column;
@@ -1642,11 +1654,11 @@ void Overlay::restorePointerPixels(const gui::Surface& surface)
     pointerDrawn_ = false;
 }
 
-// Last, over whatever the page has just drawn or left alone. True when it wrote.
-bool Overlay::drawPointerOver(const gui::Surface& surface)
+// Last, over whatever the page has just drawn or left alone.
+void Overlay::drawPointerOver(const gui::Surface& surface)
 {
     if (!pointer_.shown()) {
-        return false;
+        return;
     }
     const int x = int(pointer_.x());
     const int y = int(pointer_.y());
@@ -1655,7 +1667,6 @@ bool Overlay::drawPointerOver(const gui::Surface& surface)
     // is rather than on the slot under it.
     hud::drawHangingStack(surface, x, y, sheets_, session_.cursor());
     hud::drawPointer(surface, x, y);
-    return true;
 }
 
 bool Overlay::handleContainerInput(u32 down)
@@ -2421,6 +2432,8 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
     // nine of its slots. The furnace's arrow has a cheaper redraw of its own.
     if (session_.isOpen()) {
         bool drewContainer = cleared;
+        // **The pointer alone marks the two squares it left and landed on**, and
+        // is not counted as a paint of the page.
         // What the pointer covered goes back before anything is drawn on top of it
         // or saved from under it. A cleared screen has nothing of the pointer's left.
         if (cleared) {
@@ -2444,8 +2457,7 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
             drewContainer = true;
         }
         if (repainting || cleared) {
-            drewContainer = drawPointerOver(screen) || drewContainer;
-            drewContainer = drewContainer || pointerDirty_;
+            drawPointerOver(screen);
         }
         pointerDirty_ = false;
         bodyDirty_ = false;
@@ -2463,10 +2475,10 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
     bool drew = cleared;
     switch (playerPage_) {
     case PlayerPage::Map:
-        // The map times and flushes its own writes -- see MapScreen::draw --
-        // and it is the one page here that draws on most frames, which is why
-        // its answer is folded into this function's rather than assumed.
-        drew = map_.draw(screen, camera, cleared) || drew;
+        // The one page here that draws on most frames, and it marks the columns
+        // it wrote itself -- see MapScreen::draw -- so its answer stays out of
+        // this function's, which stands for the whole screen.
+        map_.draw(screen, camera, cleared);
         break;
     case PlayerPage::Items:
         // Nothing on it changes, so once drawn it stays drawn.

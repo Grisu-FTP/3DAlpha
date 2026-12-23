@@ -401,6 +401,34 @@ reads a quarter of the source columns and block-moves three quarters of what it 
 having: the host is thirty to forty times faster here and cannot answer for an ARM11's cache, which
 is the thing this whole episode turned on. The Info page's map redraw row is where they land.
 
+### A redraw repairs the picture
+
+A redraw of the same window used to copy all of it again to move a marker. `map::MapPainter` keeps
+what the window was last painted as and, when only markers or a few chunks changed, writes only that:
+
+* **Under the markers.** Every marker and the pan cross announce their rectangle (`markerRect`,
+  `drawnOver`), and the next paint puts the ground back there first.
+* **Over the changed chunks.** `MapStore` lists up to 24 of them between two paints: the chunk stored,
+  the one south of it (its first row shades against that chunk) and one that was evicted. A 25th loses
+  the list, and the whole window is painted.
+* **Everything else is a whole paint**: another window, another stamp, or `forget()`, which
+  `MapScreen::forgetPicture` calls on a forced redraw, a reset, a new pack and `configure`. A step inside
+  the same chunks copies the whole window but does not search it for stale patches.
+
+The picture is the same to the pixel; `tests/map_painter_test.cpp` compares it with a whole redraw at
+every zoom over random walks, turns, stores and evictions. The five text rows are printed only when
+their value or colour changed, and the painter's columns are the only ones copied to the screen: see
+`bottom::changedColumns` and [the playbook](3ds-performance.md#the-bottom-screen-copies-only-the-columns-that-changed).
+
+**The ring walk runs when the window reaches other chunks**, not on every block. It also runs when a
+chunk was evicted since the last walk, when an offer was dropped (`walkOwed_`), and when a list
+overflowed (`resync_`). Two consequences:
+
+* `postOffload` now sends a chunk the grid does not hold to the card itself. The offer to core 2 dropped
+  those silently and relied on the next step's walk to queue them again.
+* `touch` runs less often, so once the store is full the order of eviction can differ slightly from what
+  touching on every block gave. The store itself still evicts exactly the least recently used.
+
 ### Who owns a touch
 
 The bottom screen is both the game's UI and the only pointing device an old 3DS has, and while the
@@ -421,11 +449,14 @@ let go, so a drag that wanders down onto the page cannot end up turning the view
 | `src/core/map/map_palette.hpp` | block to colour, out of the texture pack |
 | `src/core/map/map_store.hpp` | what has been sampled, what it was drawn as, and the later-version tile grid |
 | `src/core/map/map_render.hpp` | the shading, the patch, the window copy, and the player marker |
+| `src/core/map/map_painter.hpp` | the picture on the screen, repaired where it changed |
+| `src/core/gui/column_mask.hpp` | which columns of a screen changed, and the runs a copy walks |
 | `src/core/gui/paint.hpp` | panels, slots, bevels, tiled backdrops and the arrow, into any framebuffer |
 | `src/platform/ctr/hud.hpp` | the tab strip, the inventory page, the look pad, and text in arbitrary colours |
 | `src/platform/ctr/map_screen.hpp` | the map page: layout, the framebuffer, the coordinate readout |
 | `src/platform/ctr/overlay.hpp` | which tabs each gamemode gets, and who owns a touch |
 | `src/core/world/chunk_cache.hpp` | `survey`: a column read for one look at it, under everything else |
 | `tests/map_test.cpp` | all of the above, including the framebuffer's strides |
+| `tests/map_painter_test.cpp` | repaired against redrawn, the rectangles, eviction, the change list, the scan table |
 | `tests/chunk_cache_test.cpp` | the survey: what it answers, what it keeps, and what it waits for |
 | `tests/paint_test.cpp` | the primitives, through both a row-major buffer and the console's strides |

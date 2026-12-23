@@ -1452,6 +1452,40 @@ improving texture-cache locality at distance, so make it a toggle and measure ra
 - Expose a "3D depth" scale so users can trade depth for a smaller IOD, which keeps more geometry
   inside both frusta.
 
+### What is worked out once for both eyes
+
+- **The visible sections.** `render::resolveDrawLists` looks the draw list up in the vertex pool once a
+  frame, before the first eye, and gives each terrain pass a list of only the sections it draws. The
+  slot-generation check happens there. `drawPass` used to do it for every section in every pass of every
+  eye. The lists hold the pool's addresses, so nothing may upload or evict between them and the last eye.
+  The stale and dropped counters still count per pass and per eye.
+- **The hand, the hearts and the block crack** keep their vertices until an input changes: item, equip,
+  swing and light; the whole `HudInput` (its `updateCounter` moves every tick, so the hearts are still
+  built 20 times a second); block, metadata and stage. New buffers (`buildOutlinePipeline` allocates them) invalidate all three.
+- **The water overlay** is built for the first eye only, as the entities are.
+
+**No console figure has been taken for these.**
+
+### What the core no longer does twice
+
+All exact: the same world, random sequence and vertices. **No console figure for these either.**
+
+- **Random ticks.** `Section::tickLayers` is a mask of the layers that may hold a ticking block. `setBlock` only adds
+  to it; a bulk load and `compact` count it again. It may name too many layers and must never miss one. A chunk with
+  none takes its eighty LCG steps in one multiply-add.
+- **Column lookups.** `world::ColumnCache` remembers four columns, one per parity of x and z, for the tick and for the
+  relighter. They are raw pointers: whatever frees, moves or replaces a column calls `WorldStreamer::forgetColumns`.
+- **The relighter** finds a cell's section once and steps to its neighbours by index. An addition reads a neighbour's
+  light before its opacity, which is sound because every block takes at least one level off.
+- **The streamer** skips its three walks over the grid while `gridRevision_` stands still. `setState` is the only
+  place a cell's state is written, because a change that did not move the revision would go unseen. The
+  classification is also repeated while a cell is unanswered, the load scan while a column is on the card or
+  `admitRadius` moves, and the residency count every sixteenth frame for its bytes.
+- **The flow search** remembers each cell for one search; **a clip** picks its axis before it reads a number.
+- **Entity meshes.** A box turns its eight corners once. The shadows and the flames hand each entity to a virtual
+  visitor marked `noinline`: as templates they were compiled into every pool's loop, about 18 KB each against a 16 KB
+  code cache, and GCC puts them back without the attribute. A painting's cell is a table of 24 vertices (20 KB to 3).
+
 ## 11. Two screens means zero HUD overdraw
 
 Put the hotbar, inventory, chat, crafting and debug readout on the **bottom screen**. The top screen
@@ -1518,6 +1552,24 @@ store capacities went to 1,024 on an old 3DS (1.5 MB) and 2,048 on a New one (3 
 newlib heap each console gets, and the same headroom over the widest window they had before. A
 store that cannot hold the window does not degrade; it thrashes, because the ring scan touches the
 centre first and so the least-recently-used entry is the ground under the player.
+
+### The bottom screen copies only the columns that changed
+
+`bottom::presentIfChanged` keeps one bit per eight pixel columns: 3,840 bytes, a whole number of cache
+lines, and a character cell wide. A paint marks what it wrote (`changedColumns`, `changedGroups`), and
+the marked runs are copied and flushed one by one. Gaps of up to four groups are copied along, because
+each flush is a call into another process.
+
+* `changed()` and `flush()` still mean the whole screen, and so does console text. `hud::text` is the
+  exception: it announces its own columns round its printf (`beginText`), which works because
+  `consoleInit` makes stdout unbuffered.
+* The copy is whole after `initConsole`, after the GPU had the screen, and when the framebuffer moved.
+* **A paint that writes pixels must mark them.** A later whole copy used to hide a missing mark.
+* The map page and the stick pointer on a container screen mark their own columns. Everything else on
+  the player's pages still ends in `flush()`.
+
+The map redraw behind it repairs rather than repaints; see
+[map.md](map.md#a-redraw-repairs-the-picture). **No console figure has been taken for either.**
 
 ## 12. New 3DS
 

@@ -1,7 +1,54 @@
 # Current work
 
-Last verified: 2026-12-16. A compact handoff, not a substitute for inspecting the current diff.
+Last verified: 2026-12-24. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
+
+## The map repairs its picture and the bottom screen copies only changed columns (2026-12-23)
+
+**Committed 2026-12-24; the maintainer tried it and reported no problems.** Part 1 of a three-part CPU plan; parts 2
+and 3 are the two sections below. New: `map/map_painter`, `gui/column_mask`,
+`bottom::changedColumns`; `MapStore` lists its changes, evicts without rebuilding its index and scans for the oldest
+once per 16 evictions; `drawArrow` works out each sample row's crossings once; `sampleChunk` reads a byte table. The
+pixels are the same as before. How it works: `map.md`, *A redraw repairs the picture*.
+
+* Two things are not strictly as before: `postOffload` asks the card for chunks the grid does not hold instead of
+  dropping them, and `touch` runs once per chunk border instead of once per block, so a full store may evict in a
+  slightly different order.
+* To check on a console: the map while turning, walking, panning, zooming, cycling the grid and changing tabs; other
+  players' markers; the map filling in on entering a world and at zoom 1/2; the stick pointer on the inventory, with
+  and without a stack on it; the bottom screen after the keyboard applet and after the menu's previews.
+
+## Terrain, hand, hearts and cracks are prepared once per frame (2026-12-23)
+
+**Committed 2026-12-24; the maintainer tried it and reported no problems.** Part 2 of the CPU plan. New:
+`render/draw_lists`, `HudInput::operator==`, and the build keys in `ctr/renderer.*`. The draws, their order and the
+counters are the same (`tests/draw_lists_test.cpp` has the old walk). How it works: `3ds-performance.md`, *What is
+worked out once for both eyes*.
+
+* To check on a console, with 3D off and on: the terrain, water and leaves while turning fast and flying; the hand
+  while swinging, changing items and walking between light and dark; the hearts when hurt, at low health and under
+  water; the crack while breaking a block and when moving to another; the same after leaving and opening a world.
+* `Renderer::shutdown` now frees `hudVerts_` and `breakVerts_` too; it used to leak them, about 6.5 KB a world.
+
+## The core's tick, light, streaming and entity meshes do less (2026-12-23)
+
+**Committed 2026-12-24, all of it in `AlphaCore/`; the 3DSX is 36 KB smaller; the maintainer tried it and reported no problems.** Part 3 of the CPU plan.
+Worlds, light, meshes and counters matched the code before it over 600 frames in six scenarios, and so did the
+builders on random scenes. What was changed and what it relies on: `3ds-performance.md`, *What the core no longer
+does twice*. AlphaU and AlphaSwitch have not been built against it.
+
+* To check on a console: water and lava spreading, across chunk borders too; torches placed and broken at chunk
+  borders and in caves; grass, crops and leaves; walking on after standing still; changing the render distance; a
+  guest walking away from the host; burning mobs, shadows, paintings, dropped items and particles.
+* Older and not fixed: `ClientSession::fail` reports `Closed` before it sets the state, so
+  `a_session_logs_in_offline_hands_over_a_column_and_reports_a_kick` fails now and then on a loaded machine (2 of 120
+  runs of the code before this work). `Stats::columnsResident` is too low for the one frame that evicts for memory.
+
+## A slot under the pointer keeps its item count (2026-12-23)
+
+**Committed 2026-12-24, in this repo only; the maintainer tried it and reported no problems.** With a stack hanging from the stick's pointer, the
+slot below it hid its count, as it should only when the stack is drawn in the slot (d-pad and stylus). The page is also
+repainted when the pointer first comes out, so the stack does not stay drawn in the slot it started on.
 
 ## The menu buttons have a1.1.2's edges and ink (2026-12-20)
 

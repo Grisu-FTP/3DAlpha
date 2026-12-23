@@ -122,10 +122,12 @@
 // the window for staleness on a frame where the player had only turned. Both
 // are fixed -- the pointers are gathered once per chunk column
 // (`map_render.hpp`), and the scan is skipped outright when nothing can have
-// gone stale (`Refreshed`, below). The host numbers are in those two comments;
+// gone stale. Since then a redraw of the same window repairs the picture instead
+// of copying it again; see map_painter.hpp. The host numbers are in those two comments;
 // **the console figure that replaces 3,283 has not been taken yet.**
 
 #include "core/gui/paint.hpp"
+#include "core/map/map_painter.hpp"
 #include "core/map/map_palette.hpp"
 #include "core/map/map_render.hpp"
 #include "core/map/map_sample.hpp"
@@ -316,9 +318,9 @@ public:
     // draws nothing at all when nothing has moved.
     //
     // **True when it actually put pixels down**, which most frames it does not.
-    // The caller needs that answer for the LCD's cache flush, and for anything
-    // it might later draw over the map, which a redraw it could not see would
-    // silently erase.
+    // The columns it wrote are marked already -- see `bottom::changedGroups`. The
+    // answer is for anything the caller might later draw over the map, which a
+    // redraw it could not see would silently erase.
     bool draw(const gui::Surface& surface, const Camera& camera, bool force);
 
     const map::MapStore& store() const { return store_; }
@@ -418,31 +420,26 @@ private:
     // drawn", so a live stamp must never be 0.
     u32 stamp_ = 1;
 
-    // **What the last patch refresh was over**, and why a redraw is allowed to
-    // skip the refresh entirely.
-    //
-    // A patch goes stale exactly two ways -- a chunk is stored, which advances
-    // the store's `stored` counter and marks that chunk and the one south of
-    // it, or the stamp is bumped by a pack change or a grid change -- and a
-    // stale patch can only come *into view* when the window moves or its zoom
-    // changes. So a redraw matching all five of these cannot find anything to
-    // draw, and the scan over the window's chunks is skipped.
-    //
-    // It is worth the five fields. The scan is one hash lookup per chunk in the
-    // window -- 182 at 1:1, 650 shrunk -- measured on the host at 23.8 and 89.1
-    // microseconds against window copies of 88.2 and 399.1, so it is a fifth to
-    // a quarter of a redraw. And it is a fifth to a quarter of *the most common*
-    // redraw: turning moves the yaw step and nothing else, which is precisely
-    // the case this skips.
-    struct Refreshed {
-        i32 originX = 0;
-        i32 originZ = 0;
-        int zoom = 0;
-        u32 stored = 0;
-        u32 stamp = 0;
+    // The ground as the screen holds it, repaired where it changed. Forgotten
+    // whenever something else may have painted there; see `forgetPicture`.
+    map::MapPainter painter_;
+
+    // **The five rows of text as they were last printed.** libctru draws every
+    // glyph of a print on the CPU, so a row is printed when what it says or the
+    // colour it says it in has changed, and all of them when the page was
+    // cleared. The three coordinates, then the zoom, then the grid.
+    struct Printed {
+        long value = 0;
+        u32 colour = 0;
         bool valid = false;
     };
-    Refreshed refreshed_;
+    static constexpr int kTextRows = 5;
+    Printed printed_[kTextRows];
+    // True when row `index` has to be printed, which it then counts as.
+    bool rowChanged(int index, long value, u32 colour);
+
+    // Nothing drawn before now is on the screen any more.
+    void forgetPicture();
 
     const net::RemoteEntities* players_ = nullptr;
     i32 selfEntityId_ = 0;
@@ -452,6 +449,31 @@ private:
     i32 touchedOriginX_ = 0;
     i32 touchedOriginZ_ = 0;
     bool touched_ = false;
+
+    // **What the last walk over the window's chunks covered**, so a step that
+    // stays inside the same chunks does not walk them again. Every chunk of it
+    // was then held, waiting in a queue, or already asked for and not there; the
+    // change list reports the last kind if they ever arrive. What can undo that
+    // is an eviction, counted here, or an offer that was dropped -- `walkOwed_`.
+    struct Walked {
+        i32 minChunkX = 0;
+        i32 minChunkZ = 0;
+        i32 maxChunkX = 0;
+        i32 maxChunkZ = 0;
+        i32 centreChunkX = 0;
+        i32 centreChunkZ = 0;
+        u32 evicted = 0;
+
+        bool operator==(const Walked& other) const
+        {
+            return minChunkX == other.minChunkX && minChunkZ == other.minChunkZ
+                   && maxChunkX == other.maxChunkX && maxChunkZ == other.maxChunkZ
+                   && centreChunkX == other.centreChunkX && centreChunkZ == other.centreChunkZ
+                   && evicted == other.evicted;
+        }
+    };
+    Walked walked_;
+    bool walkOwed_ = true;
 
     // **The chunks this still owes a sample, each one on it once.**
     //
@@ -533,6 +555,8 @@ private:
                       map::MapChunkSample* scratch);
     void collectOffload(render::WorldStreamer& world);
     void postOffload(render::WorldStreamer& world);
+    // Queues a chunk the grid does not hold to be read off the card, once.
+    void askCard(i32 chunkX, i32 chunkZ);
 
     // ------------------------------------------------------------------
     // **Filling in the ground no column will ever arrive for.**

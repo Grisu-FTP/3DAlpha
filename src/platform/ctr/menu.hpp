@@ -64,10 +64,12 @@
 #include "core/texture/atlas_image.hpp"
 #include "core/texture/font.hpp"
 #include "core/texture/pack_list.hpp"
+#include "core/texture/pack_sheets.hpp"
 #include "core/texture/particle_sheet.hpp"
 #include "core/texture/water_overlay_image.hpp"
 #include "core/texture/skin_list.hpp"
 #include "core/util/types.hpp"
+#include "core/world/create_world.hpp"
 #include "core/world/format/converter.hpp"
 #include "core/world/size_scan.hpp"
 #include "core/world/world_format.hpp"
@@ -396,31 +398,31 @@ public:
     // the same picture and the same reasoning as the menu's own backdrop -- the
     // two screens should not disagree about what this pack looks like. Held for
     // the process, so it survives `shutdown()` and a world may read it.
-    const std::vector<u8>& backgroundTile() const { return backgroundTile_; }
+    const std::vector<u8>& backgroundTile() const { return art_.background; }
 
     // **The pack's bitmap font, for the world and not for the menu.** The menu
     // draws its own text through `BitmapFont`; a sign draws text *in the world*
     // and needs the sheet and the widths on the GPU side. Empty for a pack with
     // no `default.png`, which is the case a sign shows a blank board in.
-    const texture::FontImage& fontImage() const { return fontImage_; }
+    const texture::FontImage& fontImage() const { return art_.font; }
 
     // **The pack's `particles.png`**, built beside the font and on the same
     // terms: a pack without one gets the generated stand-in rather than a
     // failure, so this is always `kParticleSheetBytes` long. See
     // core/texture/particle_sheet.hpp.
-    const std::vector<u8>& particleSheet() const { return particleSheet_; }
+    const std::vector<u8>& particleSheet() const { return art_.particles; }
 
     // **The pack's `water.png`**, repeated onto its 64 x 64 sheet, built on
     // the same pass and the same terms: always `kWaterOverlayBytes`, the
     // stand-in when the pack has none. See core/texture/water_overlay_image.hpp.
-    const std::vector<u8>& waterOverlay() const { return waterOverlay_; }
+    const std::vector<u8>& waterOverlay() const { return art_.waterOverlay; }
     // The pack's `misc/vignette.png` at 64 x 64, or empty for none.
-    const std::vector<u8>& vignette() const { return vignette_; }
+    const std::vector<u8>& vignette() const { return art_.vignette; }
     // The pack's `shadow.png` at 64 x 64, or the stand-in disc.
-    const std::vector<u8>& shadowSheet() const { return shadowSheet_; }
+    const std::vector<u8>& shadowSheet() const { return art_.shadow; }
     // The pack's `clouds.png` and `snow.png`; empty for a pack without one.
-    const std::vector<u8>& cloudSheet() const { return cloudSheet_; }
-    const std::vector<u8>& snowSheet() const { return snowSheet_; }
+    const std::vector<u8>& cloudSheet() const { return art_.clouds; }
+    const std::vector<u8>& snowSheet() const { return art_.snow; }
 
     // **Multiplayer's pause menu**, which is a1.1.2's `ie` with a server behind
     // it: Resume, Chat, Options, Disconnect. World Settings is not offered,
@@ -657,7 +659,7 @@ private:
     // pitch 1 for every press that lands on an enabled button -- sliders
     // included, because `GuiSlider` is a `GuiButton` and the press is what is
     // heard, not the drag. Verified in a method of another original class; the volume table is
-    // in docs/audio-a1.1.2.md. Every A press in this file that does something
+    // in AlphaCore/docs/audio-a1.1.2.md. Every A press in this file that does something
     // goes through here.
     //
     // Escape is silent in the original and B and START are silent here, for the
@@ -1021,7 +1023,7 @@ private:
         // World's unseeded Random -- so Roll is the faithful answer and the
         // default. Yes and No are the deviation, and are the same switch the
         // Extra Settings screen offers afterwards.
-        enum class Secret { Roll, Yes, No };
+        using Secret = world::SnowChoice;
         Secret secret = Secret::Roll;
 
         // Packed unless the player says otherwise; see createWorld for why
@@ -1315,14 +1317,7 @@ private:
     // menu, which on a pause menu is three reads a player waits on with a world
     // already open. Empty is a real state for both: it means "this pack has
     // none", and the drawing falls back rather than refusing.
-    texture::FontImage fontImage_;
-    std::vector<u8> particleSheet_;
-    std::vector<u8> waterOverlay_;
-    std::vector<u8> vignette_;
-    std::vector<u8> shadowSheet_;
-    std::vector<u8> cloudSheet_;
-    std::vector<u8> snowSheet_;
-    std::vector<u8> backgroundTile_;
+    texture::PackArt art_;
     // Which pack the two above came from, so a second visit to the menu costs
     // an upload and not three card reads.
     std::string artPackName_;
@@ -1337,7 +1332,6 @@ private:
     // **The title screen's splash.** The pack's `title/splashes.txt` when it has
     // one, read with the rest of its art; 3DAlpha's own list otherwise. One is
     // picked each time the title screen comes back, as a new `GuiMainMenu` does.
-    std::vector<std::string> splashes_;
     std::string splash_;
     void pickSplash();
     void drawSplash(float logoRight, float logoBottom);

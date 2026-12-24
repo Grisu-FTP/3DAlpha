@@ -164,46 +164,16 @@ void MapScreen::configure(bool isNew3DS)
 
 void MapScreen::cycleGrid(int delta)
 {
-    constexpr int kCount = int(Grid::Count);
-    // The step for "back" is kCount - 1 rather than -1, so the arithmetic stays
-    // unsigned-safe if a fourth state is ever added.
-    const int step = delta > 0 ? 1 : kCount - 1;
-    grid_ = Grid((int(grid_) + step) % kCount);
-    // Every patch has the old grid drawn into it.
+    controls_.cycleGrid(delta > 0 ? 1 : -1);
+    // Every patch has the old grid drawn into it. The zoom needs no such thing: a patch is
+    // drawn at one pixel per block whatever it is, and the signature carries it.
     ++stamp_;
 }
 
 const char* MapScreen::gridName() const
 {
-    return grid_ == Grid::None ? "off" : (grid_ == Grid::Tiles ? "128" : "16/128");
-}
-
-void MapScreen::cycleZoom(int delta)
-{
-    const int wanted = zoom_ + (delta > 0 ? 1 : -1);
-    if (wanted < map::kZoomMin || wanted > map::kZoomMax) {
-        return;
-    }
-    zoom_ = wanted;
-    // **No stamp bump, unlike the grid.** A patch is drawn at one pixel per
-    // block whatever the zoom is, so every one of them is still current; what
-    // changed is which of their pixels the window asks for. The signature
-    // carries the zoom, so the next draw is one ordinary redraw.
-}
-
-const char* MapScreen::zoomName() const
-{
-    switch (zoom_) {
-    case -1:
-        return "1/2";
-    case 1:
-        return "x2";
-    case 2:
-        return "x4";
-    default:
-        break;
-    }
-    return "1:1";
+    // With a slash: it stands right against its label, in the last cell there is.
+    return grid() == Grid::ChunksAndTiles ? "16/128" : controls_.gridName();
 }
 
 void MapScreen::reset()
@@ -232,23 +202,6 @@ void MapScreen::reset()
     players_ = nullptr;
     selfEntityId_ = 0;
     clearPan();
-}
-
-void MapScreen::pan(double blocksEast, double blocksSouth)
-{
-    // See the header: an arithmetic guard on the i32 floor in windowFor, not a
-    // limit on where the map may look.
-    constexpr double kLimit = 1048576.0;
-    panX_ += blocksEast;
-    panZ_ += blocksSouth;
-    panX_ = panX_ < -kLimit ? -kLimit : (panX_ > kLimit ? kLimit : panX_);
-    panZ_ = panZ_ < -kLimit ? -kLimit : (panZ_ > kLimit ? kLimit : panZ_);
-}
-
-void MapScreen::clearPan()
-{
-    panX_ = 0.0;
-    panZ_ = 0.0;
 }
 
 void MapScreen::setPalette(const texture::AtlasImage& atlas)
@@ -284,14 +237,14 @@ map::MapWindow MapScreen::windowFor(const Camera& camera) const
     map::MapWindow window;
     window.width = kMapWidth;
     window.height = mapHeight();
-    window.zoom = zoom_;
+    window.zoom = zoom();
 
     // How much ground the picture covers, which is what the centring is in
     // terms of -- 212 by 162 blocks at 1:1 under a hotbar and 212 by 202
     // without one, a quarter of that magnified twice, four times it shrunk
     // once.
-    const i32 blocksWide = map::mapWindowBlocks(kMapWidth, zoom_);
-    const i32 blocksHigh = map::mapWindowBlocks(window.height, zoom_);
+    const i32 blocksWide = map::mapWindowBlocks(kMapWidth, zoom());
+    const i32 blocksHigh = map::mapWindowBlocks(window.height, zoom());
 
     // Centred on the block the player is standing in, so the marker sits in the
     // middle and the ground scrolls under it. The origin is a whole block,
@@ -308,9 +261,9 @@ map::MapWindow MapScreen::windowFor(const Camera& camera) const
     // map is looking goes through this function -- the sampling rings, the
     // redraw signature, the picture and the panel's numbers -- so scrolling the
     // window is one addition rather than a flag threaded through five callers.
-    const i32 step = map::mapBlocksPerPixel(zoom_);
-    const double centreX = camera.x + panX_;
-    const double centreZ = camera.z + panZ_;
+    const i32 step = map::mapBlocksPerPixel(zoom());
+    const double centreX = camera.x + controls_.panX();
+    const double centreZ = camera.z + controls_.panZ();
     window.originBlockX = floorDiv(i32(std::floor(centreX)) - blocksWide / 2, step) * step;
     window.originBlockZ = floorDiv(i32(std::floor(centreZ)) - blocksHigh / 2, step) * step;
     return window;
@@ -602,57 +555,25 @@ void MapScreen::update(render::WorldStreamer& world, const Camera& camera)
     //
     // **Not on every step, though**: one that stays inside the same chunks would
     // find what the last walk found. See `Walked`.
-    const i32 centreChunkX =
-        floorDiv(window.originBlockX + map::mapWindowBlocks(window.width, window.zoom) / 2,
-                 map::kChunkPixels);
-    const i32 centreChunkZ =
-        floorDiv(window.originBlockZ + map::mapWindowBlocks(window.height, window.zoom) / 2,
-                 map::kChunkPixels);
-    const Walked walk{minChunkX,    minChunkZ,    maxChunkX,
-                      maxChunkZ,    centreChunkX, centreChunkZ,
-                      store_.stats().evicted};
+    const map::MapChunkRange range = map::mapChunkRange(window);
+    const Walked walk{range, store_.stats().evicted};
     if (resync_ || (moved && (walkOwed_ || !(walk == walked_)))) {
         walked_ = walk;
         walkOwed_ = false;
-        const i32 reach = std::max(std::max(centreChunkX - minChunkX, maxChunkX - centreChunkX),
-                                   std::max(centreChunkZ - minChunkZ, maxChunkZ - centreChunkZ));
-
-        for (i32 ring = 0; ring <= reach; ++ring) {
-            for (i32 chunkZ = centreChunkZ - ring; chunkZ <= centreChunkZ + ring; ++chunkZ) {
-                if (chunkZ < minChunkZ || chunkZ > maxChunkZ) {
-                    continue;
-                }
-                const bool edgeRow =
-                    chunkZ == centreChunkZ - ring || chunkZ == centreChunkZ + ring;
-                for (i32 chunkX = centreChunkX - ring; chunkX <= centreChunkX + ring; ++chunkX) {
-                    // Only the ring itself: every chunk inside it was visited by
-                    // a smaller `ring`, and revisiting them would make this
-                    // quartic.
-                    if (!edgeRow && chunkX != centreChunkX - ring
-                        && chunkX != centreChunkX + ring) {
-                        continue;
-                    }
-                    if (chunkX < minChunkX || chunkX > maxChunkX) {
-                        continue;
-                    }
-                    const bool held = moved ? store_.touch(chunkX, chunkZ)
-                                            : store_.find(chunkX, chunkZ) != nullptr;
-                    if (!held) {
-                        pending_.push(chunkX, chunkZ);
-                        continue;
-                    }
-                    // **The fallback, and only ever the fallback.** Asking the
-                    // streamer about a chunk the map already holds is the pass
-                    // the change list exists to make unnecessary; it runs when
-                    // that list overflowed and there is no other way to find out
-                    // what was on it.
-                    if (resync_ && world.columnBlockSerial(chunkX, chunkZ)
-                                       != store_.sampleSerial(chunkX, chunkZ)) {
-                        pending_.push(chunkX, chunkZ);
-                    }
-                }
+        map::forEachMapChunk(range, [&](i32 chunkX, i32 chunkZ) {
+            const bool held =
+                moved ? store_.touch(chunkX, chunkZ) : store_.find(chunkX, chunkZ) != nullptr;
+            // **The second half is the fallback, and only ever that.** Asking the streamer
+            // about a chunk the map already holds is the pass the change list exists to
+            // make unnecessary; it runs when that list overflowed and there is no other way
+            // to find out what was on it.
+            if (!held
+                || (resync_
+                    && world.columnBlockSerial(chunkX, chunkZ)
+                           != store_.sampleSerial(chunkX, chunkZ))) {
+                pending_.push(chunkX, chunkZ);
             }
-        }
+        });
     }
 
     // **Cleared by the walk it asked for, and asked for again if the queue
@@ -735,8 +656,8 @@ bool MapScreen::draw(const gui::Surface& surface, const Camera& camera, bool for
     now.originZ = window.originBlockZ;
     now.yawStep = map::yawStep(yawDegrees);
     now.stored = store_.stats().stored;
-    now.grid = grid_;
-    now.zoom = zoom_;
+    now.grid = grid();
+    now.zoom = zoom();
     now.panned = panned();
     now.players = playersDigest(window);
     now.valid = true;
@@ -857,11 +778,11 @@ void MapScreen::drawText(const Camera& camera, const map::MapWindow& window)
     // edge. It is also the whole reason the widest state prints as `grid16/128`
     // with no gap -- four cells of label and six of value is exactly what there
     // is, and losing the space is better than losing a digit.
-    if (rowChanged(3, zoom_, hud::kPanelText)) {
+    if (rowChanged(3, zoom(), hud::kPanelText)) {
         hud::text(col.zoomRow, kSettingColumn, kSettingColumns, hud::kPanelText, hud::kPanelFace,
                   "%-4s%6s", "zoom", zoomName());
     }
-    if (rowChanged(4, long(grid_), hud::kPanelText)) {
+    if (rowChanged(4, long(grid()), hud::kPanelText)) {
         hud::text(col.gridRow, kSettingColumn, kSettingColumns, hud::kPanelText, hud::kPanelFace,
                   "%-4s%6s", "grid", gridName());
     }
@@ -881,9 +802,7 @@ void MapScreen::drawPixels(const gui::Surface& surface, const Camera& camera,
 
     map::MapStyle style;
     style.unexplored = kUnexplored;
-    style.chunkGrid = grid_ == Grid::ChunksAndTiles;
-    style.tileGrid = grid_ != Grid::None;
-    style.tileGridColour = kTileGrid;
+    controls_.applyTo(&style, kTileGrid);
 
     // The ground, or as much of it as has to be put back: under last time's
     // markers and over the chunks that changed when the window is the same one,

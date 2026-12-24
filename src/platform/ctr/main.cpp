@@ -20,7 +20,7 @@
 // literally the ones the main menu uses, and a change made in a world is a
 // change the main menu is holding when the player gets back to it.
 //
-// The frame is the one docs/architecture.md lays out, minus the worker thread:
+// The frame is the one AlphaCore/docs/architecture.md lays out, minus the worker thread:
 //
 //     poll input
 //     move the camera
@@ -51,14 +51,16 @@
 #include "core/play/debug_commands.hpp"
 #include "core/play/game.hpp"
 #include "core/play/net_play.hpp"
+#include "core/play/open_world.hpp"
+#include "core/play/remote_container.hpp"
+#include "core/play/session_pump.hpp"
+#include "core/play/view_state.hpp"
 #include "core/render/guest_fog.hpp"
 #include "core/render/held_item.hpp"
 #include "core/render/world_streamer.hpp"
 #include "core/settings/control_scheme.hpp"
 #include "core/settings/sensitivity.hpp"
-#include "core/texture/compass_fx.hpp"
-#include "core/texture/fluid_fx.hpp"
-#include "core/texture/texture_fx.hpp"
+#include "core/texture/animated_tiles.hpp"
 #include "core/texture/tile_alpha.hpp"
 #include "core/tick/tick_timer.hpp"
 #include "core/util/math_helper.hpp"
@@ -824,43 +826,21 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         mc::io::PosixFileSystem hostFs;
         mc::settings::WorldSettings hostWorldSettings;
         mc::settings::loadWorldSettings(hostFs, choice.worldPath.c_str(), &hostWorldSettings);
-        mcver::WorldGenOptions options;
-        options.snowCovered = world.level().snowCovered;
-        options.fixOreVeinBounds = hostWorldSettings.fixOreGeneration;
-        options.fixBedrockHole = hostWorldSettings.fixBedrockHole;
-
-        mc::net::link::GeneratorId id;
-        id.seed = world.level().randomSeed;
-        id.options = mc::net::link::packOptions(options);
-        id.version = mc::net::link::generatorVersion();
-
-        // **Every block this world writes, so the guests can be told.** The
-        // one choke point every edit goes through -- the player's, the tick's,
-        // a fluid's -- so a session never has to be told about a change twice
-        // and never misses one. See WorldStreamer::setBlockWatcher.
-        // **The core's own pointer, and the cast is not decoration**: a hook takes a
-        // `void*`, and this class keeps its radio in front of the core's half.
-        world.setBlockWatcher(&play::HostPlay::blockWatcher,
-                              static_cast<play::HostPlay*>(host));
-        // ...and the world the session acts on, from before its first guest can.
-        host->bindWorld(&world);
-
-        std::string sessionError;
+        // How it is played is the launch's own, which the settings screen has changed.
+        hostWorldSettings.gamemode = choice.gamemode;
+        hostWorldSettings.difficulty = choice.difficulty;
+        play::Serving serving;
+        serving.worldName = choice.worldName;
         // The menu's name for this road: the server's display name online.
-        const std::string hostName = choice.username.empty() ? ctr::loginName() : choice.username;
-        if (!host->open(choice.worldName, hostName, id, &sessionError)) {
+        serving.hostName = choice.username.empty() ? ctr::loginName() : choice.username;
+        serving.skin = &renderer.ownSkinPage();
+        std::string sessionError;
+        if (!play::serveWorld(*host, world, hostWorldSettings, serving, &sessionError)) {
             // The world is open and playable; only the session failed. Say so
             // where the player is about to be looking rather than dropping
             // them back to a menu with a world half-loaded behind it.
             std::printf("\x1b[33mlocal session: %s\x1b[0m\n", sessionError.c_str());
         }
-
-        // **How this world is played, before anybody can join it.** A guest has
-        // no other way to learn it -- protocol 2 has nowhere to put it, and a
-        // joining console must not simply keep its own. See
-        // `net::link::WorldRules`.
-        host->setWorldRules(choice.gamemode, choice.difficulty);
-        host->setSkin(renderer.ownSkinPage().data(), renderer.ownSkinPage().size());
     }
 
     // **The bound under the render distance**, sized from the heap that the
@@ -918,21 +898,10 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         return menu.fontImage().empty() ? nullptr : menu.fontImage().widths;
     };
 
-    // **The fire tiles, still running.** `applyAnimatedTiles` baked a settled
-    // flame into the atlas when the pack loaded, which is what the bottom
-    // screen and the map read; this is the same two simulations kept going so
-    // the flame in the *world* moves. On the heap for the stack reason above --
-    // two 16 x 20 float fields each is 7 KB, and a 3DSX main thread has 32.
-    auto flames = std::make_unique<mc::texture::FlameAnimation>();
-
-    // **And the four fluid tiles, for the same reason.** `TextureWaterFX`,
-    // `TextureWaterFlowFX`, `TextureLavaFX` and `TextureLavaFlowFX` are the
-    // other four `TextureFX` a1.1.2 registers against terrain.png, and a build
-    // that draws what the pack holds there draws lava in a red the client never
-    // shows -- see core/texture/fluid_fx.hpp. On the heap with the flames and
-    // for the same reason: four 16 x 16 float fields each is 16 KB, and a 3DSX
-    // main thread has 32.
-    auto fluids = std::make_unique<mc::texture::FluidAnimation>();
+    // **The fire, water and lava tiles, kept moving** for the world: the bottom screen and
+    // the map read the settled ones baked into the atlas. On the heap, 24 KB: a 3DSX main
+    // thread has 32. See core/texture/animated_tiles.hpp.
+    auto animatedTerrain = std::make_unique<mc::texture::AnimatedTerrain>();
 
     // **The compass, which is a texture and not an item.** See
     // core/texture/compass_fx.hpp: a1.1.2's item 345 is a plain `di` with no
@@ -944,40 +913,13 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // rasterises it out of the pack's decoded pixels, and a compass lying on
     // the ground is a sprite the GPU samples out of the uploaded items sheet.
     // Neither reads the other's copy, so both are pushed.
-    auto compass = std::make_unique<mc::texture::CompassTexture>();
-    const int compassTile = mc::texture::compassTile();
-    // The pack's own compass face, which the needle is drawn over each tick.
-    // Re-seeded whenever the pack changes; see the atlasChanged branch below.
-    auto seedCompass = [&compass, compassTile](const mc::texture::AtlasImage& atlas) {
-        if (compassTile < 0 || !atlas.hasItems()) {
-            return;
-        }
-        const int column = compassTile % mc::texture::kAtlasTilesPerEdge;
-        const int row = compassTile / mc::texture::kAtlasTilesPerEdge;
-        mc::u8 tile[16 * 16 * 4];
-        for (int y = 0; y < 16; ++y) {
-            const mc::usize src = (mc::usize(row * 16 + y) * mc::texture::kAtlasEdge
-                                   + mc::usize(column * 16)) * 4;
-            std::memcpy(tile + mc::usize(y) * 16 * 4, atlas.itemsRgba.data() + src, 16 * 4);
-        }
-        compass->setBase(tile);
-    };
-    seedCompass(choice.atlas);
+    auto compass = std::make_unique<mc::texture::AnimatedCompass>();
+    // The pack's own compass face, which the needle is drawn over each tick. Again
+    // whenever the pack changes; see the atlasChanged branch below.
+    compass->setFace(choice.atlas.itemsRgba);
 
-    // A guest's chest, furnace or chest cart, between asking the host and hearing
-    // back. See `core/net/tile_sync.hpp`.
-    struct PendingTile {
-        bool waiting = false;
-        bool cart = false;
-        mc::u32 cartId = 0;
-        mc::i32 cartEntity = 0;
-        mc::tick::TickWorld::ContainerKind kind = mc::tick::TickWorld::ContainerKind::Chest;
-        mc::i32 x = 0;
-        int y = 0;
-        mc::i32 z = 0;
-        mc::u64 askedAtMs = 0;
-    };
-    PendingTile pendingTile;
+    // A guest's chest, furnace or chest cart, between asking the host and hearing back.
+    play::RemoteContainer remoteContainer;
     // Whether a host-owned screen was up last frame, so its closing can be told to
     // the host whichever road closed it. See `NetPlay::closeTile`.
     bool tileScreenUp = false;
@@ -1187,8 +1129,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // anyway -- the game holds a guest still where no column has arrived, and lets
     // go the moment one does. So the ground is waited for briefly and then given up on.
     // START leaves, as a closed connection does.
-    constexpr i64 kGroundGraceMs = 5000;
-    i64 placedAtMs = 0;
+    play::JoinWait joinWait;
     bool leaveBeforePlay = false;
     if (net != nullptr) {
         int radius = renderer.config().meshDistance;
@@ -1247,16 +1188,8 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                 renderer.drawFrame(camera);
             }
 
-            if (!net->placed()) {
-                continue;
-            }
-            if (placedAtMs == 0) {
-                placedAtMs = ctr::nowMillis();
-            }
-            const mc::tick::TickWorld* ground = world.worldTick();
-            if ((ground != nullptr
-                 && ground->chunkResident(game->body().chunkX(), game->body().chunkZ()))
-                || ctr::nowMillis() - placedAtMs > kGroundGraceMs) {
+            if (joinWait.step(net->placed(), play::groundArrived(*game, world),
+                              ctr::nowMillis())) {
                 break;
             }
         }
@@ -1433,7 +1366,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             // The needle is drawn over the pack's own compass face, so a
             // new pack means a new base. Without this the compass keeps the
             // old pack's dial for the rest of the session.
-            seedCompass(menu.atlas());
+            compass->setFace(menu.atlas().itemsRgba);
             // The outline atlas went with the old one and may not have come
             // back, so the debug page is told what is actually on rather
             // than what was asked for -- the same read-back the page does
@@ -1850,13 +1783,12 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             // For a session next door, the radio first: `NetPlay` reads a
             // channel and the channel is fed from the link.
             if (guest != nullptr) {
-                guest->pump();
-
                 // **The host changed how the world is played**, and this console plays
                 // it their way: the same hand-over the pause menu makes.
-                if (guest->takeRulesChange()) {
-                    overlay.setGamemode(guest->gamemode());
-                    game->setRules(guest->gamemode(), guest->difficulty());
+                settings::WorldSettings rules;
+                if (play::pumpGuest(*guest, &rules)) {
+                    overlay.setGamemode(rules.gamemode);
+                    game->setRules(rules.gamemode, rules.difficulty);
                 }
             }
             net->pump(world, renderer.chunks(), *game, *chat, fontWidths());
@@ -1868,15 +1800,8 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // The other half of the same moment, for a console that is hosting:
         // what the guests said, answered before anything reads the world, and
         // then the world itself on its way out to them.
-        //
-        // **The pose first**, because the pump is what logs a waiting guest in and
-        // tells them where this console stands: every guest from the lobby arrives on
-        // the world's first frame, and saw the host at 0, 0, 0 the other way round.
         if (host != nullptr) {
-            host->reportPose(game->body(), game->camera(1.0f));
-            host->pump(world, renderer.chunks(), game->effects(), game->editableDrops(),
-                       game->editableFallingBlocks(), game->editablePrimedTnt(), *chat,
-                       fontWidths());
+            play::pumpHost(*host, *game, world, renderer.chunks(), *chat, fontWidths());
         }
 
         const u64 beforeStream = svcGetSystemTick();
@@ -1938,84 +1863,23 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         game->frame(input, dt, gameTicks, partial);
         gameTicks += i64(ticksDue);
 
-        // **A chest, a workbench or a furnace the click opened.** Protocol 2 has no
-        // window packets at all, so on a guest a chest's or a furnace's contents never
-        // reach this console by themselves. A host that is this port sends them on
-        // request (`packet::TileOpen`), and the screen opens when they arrive;
-        // anything else cannot open one, and says so rather than ignoring the click. A
-        // workbench holds nothing.
-        const play::ContainerRequest asked = game->takeContainerRequest();
-        const u32 askedCart = game->takeMinecartChestRequest();
-        if (asked.open || askedCart != 0) {
-            const bool hostOwned =
-                net != nullptr
-                && (askedCart != 0
-                    || asked.kind != mc::tick::TickWorld::ContainerKind::Workbench);
-            if (hostOwned) {
-                const int cartIndex =
-                    askedCart != 0 ? game->minecarts().indexOfId(askedCart) : -1;
-                const i32 cartEntity =
-                    cartIndex >= 0 ? game->minecarts()[cartIndex].entityId : 0;
-                if (askedCart != 0 ? !net->vehiclesShared() || cartEntity == 0
-                                   : !net->extensionsAllowed()) {
-                    chat->post(fontWidths(),
-                               askedCart != 0
-                                   ? "Chest minecarts need a newer protocol than this "
-                                     "server speaks."
-                                   : "Chests and furnaces need a newer protocol than "
-                                     "this server speaks.");
+        // **A chest, a workbench, a furnace or a chest cart the click opened**: at once in a
+        // world of our own, and on a guest when the host has answered. See
+        // core/play/remote_container.hpp.
+        const play::RemoteContainer::Step asked =
+            remoteContainer.step(*game, net, ctr::nowMillis());
+        if (asked.action == play::RemoteContainer::Action::Say) {
+            chat->post(fontWidths(), asked.message);
+        } else if (asked.action != play::RemoteContainer::Action::None) {
+            if (mc::tick::TickWorld* screenWorld = game->screenWorld()) {
+                if (asked.action == play::RemoteContainer::Action::OpenCart) {
+                    overlay.openMinecartChest(*screenWorld, game->minecarts(), asked.cart);
                 } else {
-                    pendingTile = PendingTile{};
-                    pendingTile.waiting = true;
-                    pendingTile.cart = askedCart != 0;
-                    pendingTile.cartId = askedCart;
-                    pendingTile.cartEntity = cartEntity;
-                    pendingTile.kind = asked.kind;
-                    pendingTile.x = asked.x;
-                    pendingTile.y = asked.y;
-                    pendingTile.z = asked.z;
-                    pendingTile.askedAtMs = ctr::nowMillis();
-                    if (askedCart != 0) {
-                        net->openTile(cartEntity, mc::net::kCartTileY, 0);
-                    } else {
-                        net->openTile(asked.x, asked.y, asked.z);
-                    }
-                }
-            } else if (mc::tick::TickWorld* screenWorld = game->screenWorld()) {
-                if (askedCart != 0) {
-                    overlay.openMinecartChest(*screenWorld, game->minecarts(), askedCart);
-                } else {
-                    overlay.openContainer(*screenWorld, asked.kind, asked.x, asked.y, asked.z);
+                    overlay.openContainer(*screenWorld, asked.block.kind, asked.block.x,
+                                          asked.block.y, asked.block.z);
                 }
             }
-        }
-
-        // **A guest's chest or furnace, once the host has answered -- or given
-        // up on it.** Five seconds: a host that is not answering is not going
-        // to, and a click that silently did nothing is worse than a sentence.
-        if (net != nullptr && pendingTile.waiting) {
-            const bool arrived =
-                pendingTile.cart
-                    ? net->tileArrived(pendingTile.cartEntity, mc::net::kCartTileY, 0)
-                    : net->tileArrived(pendingTile.x, pendingTile.y, pendingTile.z);
-            if (arrived) {
-                pendingTile.waiting = false;
-                if (mc::tick::TickWorld* screenWorld = game->screenWorld()) {
-                    if (pendingTile.cart) {
-                        overlay.openMinecartChest(*screenWorld, game->minecarts(),
-                                                  pendingTile.cartId);
-                    } else {
-                        overlay.openContainer(*screenWorld, pendingTile.kind, pendingTile.x,
-                                              pendingTile.y, pendingTile.z);
-                    }
-                }
-                tileClicksSent = overlay.containerClicks();
-            } else if (ctr::nowMillis() - pendingTile.askedAtMs > 5000
-                       || net->takeTileClosed()) {
-                pendingTile.waiting = false;
-                net->closeTile();
-                chat->post(fontWidths(), "The host did not open that.");
-            }
+            tileClicksSent = overlay.containerClicks();
         }
         // **And the host is told what the open screen now holds**, because on a
         // guest its contents are the host's and this console only mirrors them.
@@ -2026,13 +1890,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
                                 && overlay.containerKind() != mc::item::ScreenKind::Workbench;
             if (shared && overlay.containerClicks() != tileClicksSent) {
                 tileClicksSent = overlay.containerClicks();
-                const mc::tick::TickWorld* screenWorld = game->screenWorld();
-                const mc::item::ContainerSession& open = overlay.containerSession();
-                if (open.kind() == mc::item::ScreenKind::MinecartChest) {
-                    net->sendCartEdits(game->minecarts(), open.minecartChest());
-                } else if (screenWorld != nullptr) {
-                    net->sendTileEdits(*screenWorld, open.x(), open.y(), open.z());
-                }
+                play::sendContainerEdits(*game, net, overlay.containerSession());
             }
             if (tileScreenUp && !shared) {
                 net->closeTile();
@@ -2112,38 +1970,27 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
 
         // ---- what the frame draws, all of it after the ticks that moved it ----
 
-        // **What the crosshair is on, for the outline**: the block, unless an entity
-        // in front of it takes the click, or the neighbour a bridge placement would go
-        // against. Once a frame rather than once an eye.
+        // **Everything this frame draws that is not in the world itself**: see
+        // core/play/view_state.hpp. Once a frame rather than once an eye.
         const mc::tick::TickWorld* shownWorld = world.worldTick();
-        const mc::entity::RayHit& outlined = game->outlineAim();
-        if (shownWorld != nullptr && outlined.hit && !game->entityAimed()) {
-            renderer.setSelection(
-                mc::block::selectionBox(shownWorld->blockAt(outlined.x, outlined.y, outlined.z),
-                                        shownWorld->dataAt(outlined.x, outlined.y, outlined.z))
-                    .offset(double(outlined.x), double(outlined.y), double(outlined.z)));
+        game->syncSelfBody(partial);
+        mc::net::ViewState seen;
+        play::describeView(*game, world, net, partial, true, false, &seen);
+        if (seen.selected) {
+            renderer.setSelection(seen.selection);
         } else {
             renderer.clearSelection();
         }
-        // **The crack follows the break, not the crosshair**: it is drawn on the cell
-        // being damaged, at the stage interpolated between its last two ticks, and
-        // only while there is progress to show. See core/item/block_breaking.hpp.
-        const mc::item::BlockBreaker& breaker = game->breaker();
-        const int crack = shownWorld != nullptr && !game->spectating()
-                              ? breaker.crackStage(partial)
-                              : -1;
-        if (crack >= 0) {
-            renderer.setBreakOverlay(
-                shownWorld->blockAt(breaker.x(), breaker.y(), breaker.z()),
-                shownWorld->dataAt(breaker.x(), breaker.y(), breaker.z()), breaker.x(),
-                breaker.y(), breaker.z(), crack);
+        if (shownWorld != nullptr && seen.crack >= 0) {
+            renderer.setBreakOverlay(shownWorld->blockAt(seen.crackX, seen.crackY, seen.crackZ),
+                                     shownWorld->dataAt(seen.crackX, seen.crackY, seen.crackZ),
+                                     seen.crackX, seen.crackY, seen.crackZ, seen.crack);
         } else {
             renderer.clearBreakOverlay();
         }
 
         // **Everything in the world that is not a block**, the player's own body
         // included in the third-person views.
-        game->syncSelfBody(partial);
         renderer.setScene(game->scene(), view, partial, &menu.fontImage());
         renderer.setShadows(menu.graphics().entityShadows);
         renderer.setWeather(menu.graphics().clouds);
@@ -2164,28 +2011,17 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // the flames, the water and the block their head is in. A third-person view
         // looks at the body from outside, and Spectator has none -- no hand, which is
         // not an empty one: an empty hand draws the player's arm.
-        const bool ownEyes = !game->spectating() && !game->thirdPerson();
-        if (ownEyes) {
-            const mc::entity::PlayerBody& body = game->body();
-            u8 handLight = 0;
-            if (shownWorld != nullptr) {
-                const i32 hx = mc::MathHelper::floorDouble(body.x);
-                const int hy = int(mc::MathHelper::floorDouble(body.posY));
-                const i32 hz = mc::MathHelper::floorDouble(body.z);
-                handLight = u8((shownWorld->skyLightAt(hx, hy, hz) << 4)
-                               | shownWorld->blockLightAt(hx, hy, hz));
-            }
-            const mc::render::HeldItemState& hand = game->hand();
-            renderer.setHeldItem(hand.item(), hand.equippedProgress(partial),
-                                 hand.swingProgress(partial), handLight);
+        if (seen.handShown) {
+            renderer.setHeldItem(mc::item::ItemId(seen.handItem), seen.handEquipped,
+                                 seen.handSwing, play::heldItemLight(shownWorld, seen));
         } else {
             renderer.clearHeldItem();
         }
-        renderer.setBurning(ownEyes && game->vitals().fire > 0);
-        renderer.setInsideBlock(ownEyes ? game->insideBlockTile() : -1);
-        const bool underwater = ownEyes && game->eyeInWater();
-        renderer.setUnderwater(underwater, game->yaw(), game->pitch(),
-                               underwater ? game->waterOverlayLight() : u8(0xFF));
+        const bool ownEyes = !seen.thirdPerson;
+        renderer.setBurning(ownEyes && seen.burning);
+        renderer.setInsideBlock(ownEyes ? seen.insideTile : -1);
+        renderer.setUnderwater(ownEyes && seen.underwater, game->yaw(), game->pitch(),
+                               seen.waterLight);
         // **The vignette**, `GuiIngame.renderVignette`, in every view as the jar draws
         // it. Eased once a frame, so it goes on easing while it is not being looked at.
         const float edges = vignette.step(game->eyeBrightness());
@@ -2243,69 +2079,19 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // pause.
         chat->tick(ticksDue);
 
-        // **Fire, on the world's clock and pushed once a frame.**
-        //
-        // The original steps its `TextureFX` list once per *frame* from
-        // `RenderEngine.updateDynamicTextures`; this steps it once per tick and
-        // uploads once per frame, which is the same split the particles and the
-        // music counter already use -- a console at 24 fps and one at 60 see
-        // the same flame, only sampled differently. `tick(0)` is the common
-        // case at 30 fps and costs a compare.
-        //
-        // **Before the draw, never inside it.** The two tiles are 2 KB of a
-        // texture the GPU samples for every fragment of every chunk; the copy
-        // has to land while nothing is reading it, which is what this position
-        // -- beside `stepTicks` and ahead of `drawFrame` -- buys.
-        if (ticksDue > 0 && flames->present()) {
-            flames->tick(ticksDue);
-            for (int which = 0; which < mc::texture::kFlameCount; ++which) {
-                const int tile = flames->tile(which);
-                if (tile >= 0) {
-                    renderer.setAtlasTile(tile, flames->texels(which));
-                }
-            }
-        }
-
-        // **Water and lava, on the same clock and in the same place.** Six
-        // runs rather than six tiles: a flowing fluid's four tiles hold one
-        // picture, and a row of two of them is a single pair of copies. See
-        // `Atlas::updateTile`.
-        if (ticksDue > 0 && fluids->present()) {
-            fluids->tick(ticksDue);
-            for (int i = 0; i < fluids->writeCount(); ++i) {
-                renderer.setAtlasTile(fluids->tile(i), fluids->texels(i), fluids->across(i));
-            }
-        }
-
-        // **And the compass, on the same clock and in the same place.**
-        //
-        // Stepped `ticksDue` times rather than once so that a console dropping
-        // frames sees the needle swing at the same rate as one that is not --
-        // the spring is a per-step thing and skipping steps would make a slow
-        // console's compass lag its player. It is nine sines and cosines a
-        // step; the loop is not the cost, the two tile pushes are, and those
-        // happen once however many steps ran.
-        if (ticksDue > 0 && compassTile >= 0) {
-            // **And only when a texel moved.** `tick` answers that; see
-            // core/texture/compass_fx.hpp. The spring converges long after the
-            // needle has stopped moving on a 16 x 16 tile, and pushing anyway
-            // meant the overlay repainted the whole hotbar band -- or the
-            // inventory panel -- twenty times a second for a picture that was
-            // already on the screen, straight into the buffer the LCD is
-            // scanning out of. The `|| moved` is after the call on purpose: the
-            // step has to run for every tick due, whatever the last one said.
-            bool moved = false;
-            double px, py, pz;
-            game->feet(&px, &py, &pz);
-            for (int i = 0; i < ticksDue; ++i) {
-                moved = compass->tick(world.level().spawnX, world.level().spawnZ, px, pz,
-                                      game->yaw())
-                        || moved;
-            }
-            if (moved) {
-                renderer.setItemsTile(compassTile, compass->texels());
-                overlay.setAnimatedItemsTile(compassTile, compass->texels());
-            }
+        // **The tiles that move, on the world's clock and before the draw**, never inside
+        // it: the GPU samples them for every chunk. See core/texture/animated_tiles.hpp.
+        animatedTerrain->tick(ticksDue, [&](int tile, const mc::u8* texels, int across) {
+            renderer.setAtlasTile(tile, texels, across);
+        });
+        double compassX = 0.0, compassY = 0.0, compassZ = 0.0;
+        game->feet(&compassX, &compassY, &compassZ);
+        if (compass->tick(ticksDue, world.level().spawnX, world.level().spawnZ, compassX,
+                          compassZ, game->yaw())) {
+            // **Only when a texel moved**: the overlay repaints the whole hotbar band, or
+            // the inventory panel, for this one tile.
+            renderer.setItemsTile(compass->tile(), compass->texels());
+            overlay.setAnimatedItemsTile(compass->tile(), compass->texels());
         }
         // **A card that stops taking writes is said out loud**, and only when the
         // count has moved: it used to be a world that simply never finished saving.
@@ -2700,10 +2486,8 @@ int runShell(bool isNew3DS, bool haveCstick)
     // constant instead. See core/audio/music_ticker.hpp.
     mc::audio::SoundEngine sound(fs, audio, i64(ctr::nowMillis()));
     sound.loadResources(std::string(mc::audio::kResourcesDir) + "/" + mcver::kResources);
-    sound.setMusicVolume(boot.musicVolume < 0 ? 1.0f
-                                              : float(boot.musicVolume) / 100.0f);
-    sound.setSoundVolume(boot.soundVolume < 0 ? 1.0f
-                                              : float(boot.soundVolume) / 100.0f);
+    sound.setMusicVolume(settings::volumeGain(boot.musicVolume));
+    sound.setSoundVolume(settings::volumeGain(boot.soundVolume));
 
     // **The one place an effect is decoded, and it is neither on a frame nor on
     // this thread.** `random.click` is what the menus press; it costs one card
@@ -2819,7 +2603,7 @@ int main()
     //   do at theirs. See `gui::setIconCubeHalfWidth`.
     // - A ceiling on a mob's path search, at the arena it starts with. A
     //   search that runs into it answers with the nearest point it reached;
-    //   measured in docs/mobs-a1.1.2.md, nobody sees the difference, and
+    //   measured in AlphaCore/docs/mobs-a1.1.2.md, nobody sees the difference, and
     //   without it a mob in a big cave allocates without limit on a 21 MiB heap.
     mc::gui::setIconCubeHalfWidth(mc::gui::kIconCubeEvenColumns);
     // - Where its log lines go: the debugger's output, which costs nothing when

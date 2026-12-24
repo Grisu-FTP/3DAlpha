@@ -53,7 +53,7 @@ jobs:
   # for the others. Without this the answer arrives on a console, by hand, weeks
   # later. See docs/build-versions.md.
   #
-  # `src/core/` is platform-independent by construction (docs/architecture.md),
+  # `src/core/` is platform-independent by construction (AlphaCore/docs/architecture.md),
   # so none of this needs devkitARM or a console -- an ordinary runner with a
   # compiler builds it. The 3DS jobs below wait on it.
   test:

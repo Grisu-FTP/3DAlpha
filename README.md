@@ -41,7 +41,7 @@ For more Information check out [The Wiki](https://github.com/Grisu-FTP/3DAlpha/w
 
 Music also needs a DSP firmware, dump your own console's with Luma3DS's Rosalina menu → Miscellaneous options → Dump DSP firmware. Without it the game runs silently and Options → Sound says why. With both, background music starts on a1.1.2's
 own timer — once in the first ten minutes, then after every 20–40 minutes of quiet. See
-[docs/audio-a1.1.2.md](docs/audio-a1.1.2.md).
+[AlphaCore/docs/audio-a1.1.2.md](https://github.com/Grisu-FTP/AlphaCore/blob/main/docs/audio-a1.1.2.md).
 
 The jar importer moves files you already own from one file on your own card to another. Nothing is
 downloaded, nothing is sent anywhere, and no extracted asset enters this repository or its build.
@@ -68,7 +68,7 @@ Toolchain and commands: [docs/toolchain-setup.md](docs/toolchain-setup.md).
 - **Jean-loup Gailly and Mark Adler** — zlib, which every chunk file and every Map Chunk packet
   is written with.
 - **Sun Microsystems** — fdlibm, whose `__ieee754_log` is transcribed in
-  [`src/core/util/strict_math.hpp`](src/core/util/strict_math.hpp) because `StrictMath` is
+  [`src/core/util/strict_math.hpp`](https://github.com/Grisu-FTP/AlphaCore/blob/main/src/core/util/strict_math.hpp) because `StrictMath` is
   specified against it and seeded world generation has to agree with a 2010 JVM bit for bit.
 - **The Xiph.Org Foundation** — libvorbisidec (Tremor) and libogg, which decode the audio a
   player supplies.
@@ -88,5 +88,5 @@ licence does not change that.
 
 The GPL covers **this program**. It does not cover, and cannot cover, Mojang's game: no Mojang
 code, texture, sound or asset is in this repository or in a binary built from it, and the tables
-in `data/` are facts about a 2010 game rather than anything copied out of one. See
+in `AlphaCore/data/` are facts about a 2010 game rather than anything copied out of one. See
 [CONTRIBUTING.md](CONTRIBUTING.md#licensing-discipline).

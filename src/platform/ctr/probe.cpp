@@ -399,7 +399,7 @@ void printGpuMemory()
                 static_cast<unsigned long>(vramSpaceFree() >> 10), OS_VRAM_SIZE >> 10);
 }
 
-// The storage numbers in docs/save-data.md depend entirely on the SD card's
+// The storage numbers in AlphaCore/docs/save-data.md depend entirely on the SD card's
 // cluster size, so read it rather than trusting the 32 KB assumption.
 void printStorage()
 {

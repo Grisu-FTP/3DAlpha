@@ -19,17 +19,12 @@
 #include "core/gui/version_dot.hpp"
 #include "core/texture/splash_text.hpp"
 #include "core/util/clock.hpp"
-#include "core/texture/cloud_image.hpp"
 #include "core/texture/shadow_image.hpp"
-#include "core/texture/snow_image.hpp"
-#include "core/texture/vignette_image.hpp"
 #include "platform/port/about.hpp"
 #include "core/util/game_version.hpp"
-#include "core/util/java_random.hpp"
 #include "core/util/seed_text.hpp"
 #include "core/world/any_storage.hpp"
 #include "core/world/format/converter.hpp"
-#include "core/world/spawn_point.hpp"
 #include "core/world/world_format.hpp"
 #include "core/world/world_peek.hpp"
 #include "core/world/world_transfer.hpp"
@@ -1075,23 +1070,16 @@ void Menu::loadPackArt(bool force)
 
     bool decoded = false;
     if (force || !artLoaded_ || artPackName_ != packName_) {
-        // Neither failure is worth a message. A pack with no default.png is not
-        // broken -- the pack screen already says how many of the 58 files it
-        // carries -- and the drawing falls back on its own.
-        texture::buildFont(fs_, path, &fontImage_);
-        // On the same pass and for the same reason: one more root file, read
-        // when the pack changes and never in a frame.
-        texture::buildParticleSheet(fs_, path, &particleSheet_);
-        texture::buildWaterOverlay(fs_, path, &waterOverlay_);
-        texture::buildVignette(fs_, path, &vignette_);
-        texture::buildShadowSheet(fs_, path, &shadowSheet_);
-        texture::buildCloudSheet(fs_, path, &cloudSheet_);
-        texture::buildSnowSheet(fs_, path, &snowSheet_);
-        texture::buildBackground(fs_, path, atlas_, &backgroundTile_);
+        // No failure here is worth a message: the pack screen says how many files a pack
+        // carries, and the drawing falls back on its own. The hotbar and the windows are
+        // this console's own drawing, so their sheets are not read.
+        texture::PackWants wants;
+        wants.gui = false;
+        wants.windows = false;
+        texture::loadPackArt(fs_, path, atlas_, wants, &art_);
         // The platform's list only stands in when the pack brought none.
-        texture::loadPackSplashes(fs_, path, &splashes_);
-        if (splashes_.empty()) {
-            defaultSplashes(&splashes_);
+        if (art_.splashes.empty()) {
+            defaultSplashes(&art_.splashes);
         }
         pickSplash();
         artPackName_ = packName_;
@@ -1115,11 +1103,11 @@ void Menu::uploadPackArt()
     font_.shutdown();
     background_.shutdown();
 
-    if (!fontImage_.empty()) {
-        font_.init(fontImage_);
+    if (!art_.font.empty()) {
+        font_.init(art_.font);
     }
-    if (backgroundTile_.size() == texture::kBackgroundBytes) {
-        background_.init(backgroundTile_.data());
+    if (art_.background.size() == texture::kBackgroundBytes) {
+        background_.init(art_.background.data());
     }
     artUploaded_ = true;
 }
@@ -1360,16 +1348,16 @@ const char* Menu::soundProblem() const
 // not handed a tile over, which `hud::drawBackdrop` fills flat instead.
 const u16* Menu::bottomBackdropTile()
 {
-    if (backgroundTile_.size() != texture::kBackgroundBytes
+    if (art_.background.size() != texture::kBackgroundBytes
         || texture::kBackgroundEdge != hud::kTileEdge) {
         return nullptr;
     }
     const usize texels = usize(hud::kTileEdge) * hud::kTileEdge;
     bottomTile_.resize(texels);
     for (usize i = 0; i < texels; ++i) {
-        bottomTile_[i] = gui::rgb565(int(backgroundTile_[i * 4]),
-                                     int(backgroundTile_[i * 4 + 1]),
-                                     int(backgroundTile_[i * 4 + 2]));
+        bottomTile_[i] = gui::rgb565(int(art_.background[i * 4]),
+                                     int(art_.background[i * 4 + 1]),
+                                     int(art_.background[i * 4 + 2]));
     }
     return bottomTile_.data();
 }
@@ -1395,12 +1383,12 @@ void Menu::paintSettingInfo(const char* title, RowKind kind, const char* keys)
         return;
     }
 
-    if (fontImage_.empty() && consoleFont_.empty()) {
+    if (art_.font.empty() && consoleFont_.empty()) {
         const PrintConsole* console = consoleGetDefault();
         gui::fontFromBitmap(console->font.gfx, console->font.asciiOffset,
                             console->font.numChars, &consoleFont_);
     }
-    const texture::FontImage& font = fontImage_.empty() ? consoleFont_ : fontImage_;
+    const texture::FontImage& font = art_.font.empty() ? consoleFont_ : art_.font;
 
     hud::drawBackdrop(surface, bottomBackdropTile());
 
@@ -4941,87 +4929,24 @@ bool Menu::createWorld(MenuChoice* choice)
         return false;
     }
 
-    // **One clock-seeded stream for both draws.** Two `JavaRandom`s built from
-    // `clockSeed()` in the same call would be built from the same clock and
-    // would agree with each other, which is not what "roll twice" means. The
-    // order below is fixed rather than conditional for the same reason it is
-    // written down at all: neither draw is reproducible, so the only property
-    // worth having is that one call cannot make them correlate.
-    JavaRandom random(clockSeed());
-
-    // a1.1.2's own answer for a seed nobody typed: the world constructor that
-    // takes a folder and a name seeds itself with a random long from an
-    // unseeded generator. Java's no-argument Random
-    // draws from a process-wide uniquifier mixed with nanoTime, which a console
-    // cannot reproduce and which is not worth reproducing -- what matters is
-    // that it is a nextLong off a clock-seeded LCG.
-    const i64 seed = newWorld_.seedChosen ? newWorld_.seed : random.nextLong();
-
-    // **SnowCovered is decided here because a1.1.2 decides it here.** In `World`'s
-    // constructor, the branch taken when there is no level.dat reads
-    // snow-covered being set by a one-in-four draw, and `rand` is the World's
-    // **unseeded** an unseeded random generator -- a one-in-four coin flip at
-    // creation, not a
-    // function of the seed, then persisted and never rolled again. The
-    // generator reads it: it puts ice at sea level - 1 across every ocean.
-    // Storage::create cannot do this itself because core has no clock, and the
-    // harnesses want it off and deterministic.
-    //
-    // Roll is that flip and is the default. Yes and No are the screen's
-    // deviation, and are the same value the Extra Settings row edits later.
-    const bool roll = random.nextInt(4) == 0;
-    const bool snowCovered = newWorld_.secret == NewWorld::Secret::Roll
-                                 ? roll
-                                 : newWorld_.secret == NewWorld::Secret::Yes;
-
+    // Terrain is generated here, now, until the spawn walk finds a beach: the one place in
+    // the shell that makes a player wait for it, once in a world's life.
     const std::string path = world::worldPath(kSavesDir, name);
-    const i64 now = nowMillis();
-
-    // **Packed is the default and not the only choice.** It is the format that
-    // suits the hardware -- one file per region instead of one per chunk, on a
-    // card whose clusters are 16 KB and whose file operations are IPC round
-    // trips. A player who wants a save a PC can open picks Folder on the row
-    // above; either can be converted afterwards, losslessly, both ways.
-    world::AnyStorage storage(fs_);
-    if (storage.create(path, seed, now, newWorld_.format) != world::OpenResult::Ok) {
-        message_ = "could not create the world -- is the card full or locked?";
+    world::NewWorldPlan plan;
+    plan.seedChosen = newWorld_.seedChosen;
+    plan.seed = newWorld_.seed;
+    plan.snow = newWorld_.secret;
+    plan.format = newWorld_.format;
+    plan.settings = newWorld_.settings;
+    const world::CreateResult made =
+        world::createWorld(fs_, path, plan, nowMillis(), clockSeed(), nullptr);
+    if (made != world::CreateResult::Ok) {
+        message_ = made == world::CreateResult::CreateFailed
+                       ? "could not create the world -- is the card full or locked?"
+                       : "could not write level.dat";
         consoleDirty_ = true;
         return false;
     }
-
-    storage.level().snowCovered = snowCovered;
-
-    // **Where the world starts the player**, which `World`'s constructor decides
-    // on this same branch -- the one taken when there is no level.dat -- by
-    // walking away from (0, 0) until the top of a column is sand. It is the
-    // reason an Alpha world begins on a beach, and without it every world
-    // begins at x = 0, z = 0 with `spawnY` at 64 whatever the ground there is
-    // doing, which in Survival is as likely to be the inside of a hill as the
-    // top of one. The same `random` the snow flip came off, because the
-    // original walks on the World's own unseeded `Random` too.
-    //
-    // **This generates terrain, here, now**, a column at a time until the walk
-    // accepts one -- a median of about twenty and a tail into the low hundreds.
-    // It is the one place in the shell that makes a player wait for the
-    // generator on the main thread, and it is paid once in a world's life. See
-    // core/world/spawn_point.hpp.
-    world::chooseFreshSpawn(seed, snowCovered, random, &storage.level());
-
-    const bool saved = storage.saveLevel();
-    storage.close(now);
-    if (!saved) {
-        message_ = "could not write level.dat";
-        consoleDirty_ = true;
-        return false;
-    }
-
-    // The one place a world comes into existence, so the one place its
-    // settings file starts out -- and now the one place the generation fixes
-    // can be set before they mean anything, since they only touch chunks that
-    // do not exist yet and at this moment none do. Written rather than left
-    // absent so a player who opens the folder on a PC finds it and can see
-    // what it holds.
-    settings::saveWorldSettings(fs_, path, newWorld_.settings);
 
     message_ = nullptr;
     // **Where the menu is standing when this world opens**, which is where
@@ -5309,7 +5234,7 @@ void Menu::drawScrim()
 
 void Menu::pickSplash()
 {
-    const std::string* picked = texture::pickSplash(splashes_, clockSeed());
+    const std::string* picked = texture::pickSplash(art_.splashes, clockSeed());
     splash_ = picked != nullptr ? *picked : std::string();
 }
 
@@ -6180,19 +6105,25 @@ void Menu::syncPreview()
     // each of them is read -- never per frame.
     switch (screen) {
     case PreviewScreen::Skins:
-        preview_->setSkinList(skins_);
+        preview_->setRows(screen, preview::skinRows(skins_));
         break;
-    case PreviewScreen::Packs:
-        preview_->setPackList(packs_);
+    case PreviewScreen::Packs: {
+        // "+ Extract from a jar..." has no pack of its own and shows the active one.
+        std::vector<preview::PreviewRow> rows(1);
+        for (const texture::PackEntry& pack : packs_) {
+            rows.push_back(preview::packRow(pack));
+        }
+        preview_->setRows(screen, std::move(rows));
         break;
+    }
     case PreviewScreen::Worlds:
-        preview_->setWorldList(worlds_, firstWorldRow(pickingHost_));
+        preview_->setRows(screen, preview::worldRows(worlds_, firstWorldRow(pickingHost_)));
         break;
     case PreviewScreen::Plain:
     case PreviewScreen::None:
         break;
     }
-    preview_->setScreen(screen);
+    preview_->showScreen(screen);
     if (preview_->screen() == PreviewScreen::None) {
         consoleDirty_ = true;
     }
@@ -6214,9 +6145,9 @@ void Menu::updatePreview()
     // A pack chosen on this screen changes the atlas under the table and the
     // Default skin; cheap when it has not.
     preview_->setActivePack(atlas_, packRevision_);
-    preview_->setSkinCursor(skinCursor_);
-    preview_->setPackCursor(packCursor_);
-    preview_->setWorldCursor(worldCursor_);
+    preview_->setCursor(PreviewScreen::Skins, skinCursor_);
+    preview_->setCursor(PreviewScreen::Packs, packCursor_);
+    preview_->setCursor(PreviewScreen::Worlds, worldCursor_);
     preview_->update(seconds);
 }
 
@@ -6801,7 +6732,7 @@ void Menu::handleOnlinePrivacy(u32 down)
         // friends with whom -- the friendships are made on its website -- but
         // protocol 2 has no message that asks for them and no join it turns
         // away on their account, so a session registered this way would be one
-        // nobody could enter. See docs/online-play.md.
+        // nobody could enter. See AlphaCore/docs/online-play.md.
         message_ = "Friends need a friend list, which is not in this build yet.";
         consoleDirty_ = true;
         return;

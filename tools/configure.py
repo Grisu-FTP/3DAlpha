@@ -128,7 +128,7 @@ def pascal(name: str) -> str:
 
 
 def write_blocks(out: Path, m: dict) -> bool:
-    """Turn data/<version>/blocks.json into a constexpr table.
+    """Turn AlphaCore/data/<version>/blocks.json into a constexpr table.
 
     The table is indexed directly by block id, so a lookup is a bounds check
     and a load -- no map and nothing to build at startup. Ids the version does
@@ -409,7 +409,7 @@ def write_blocks(out: Path, m: dict) -> bool:
 
 
 def write_items(out: Path, m: dict) -> bool:
-    """Turn data/<version>/items.json into a constexpr table.
+    """Turn AlphaCore/data/<version>/items.json into a constexpr table.
 
     Same shape as write_blocks and for the same reasons, with one difference:
     the table stops at 512 rather than covering every id the format allows. Item
@@ -539,7 +539,7 @@ def write_items(out: Path, m: dict) -> bool:
 
     lines.append("\n// The Creative hand's offering, in id order, as a table "
                  "rather than a scan.\n// Which items are in it is decided by "
-                 "tools/genref.java, not here.\n")
+                 "AlphaCore/tools/genref.java, not here.\n")
     lines.append(f"inline constexpr int kPaletteSize = {len(palette)};\n")
     lines.append("inline constexpr mc::item::ItemId kPalette[kPaletteSize] = {\n")
     for start in range(0, len(palette), 12):
@@ -555,7 +555,7 @@ def write_items(out: Path, m: dict) -> bool:
 def write_drops(out: Path, m: dict) -> bool:
     """Emit what each block leaves behind when it is removed.
 
-    Six numbers a block, generated in turn (tools/genref.java --drops), so no
+    Six numbers a block, generated in turn (AlphaCore/tools/genref.java --drops), so no
     value here was typed by a human and none of them is a guess about a method
     that takes a Random. The per-metadata rows are held apart from the main
     table because only three blocks in a1.1.2 have one -- a door, an iron door
@@ -596,7 +596,7 @@ def write_drops(out: Path, m: dict) -> bool:
         "\nusing mc::i8;\n",
         "using mc::u8;\n",
         "using mc::u16;\n",
-        "\n// One block's drop rule. See data/<version>/drops.json for what each field\n"
+        "\n// One block's drop rule. See AlphaCore/data/<version>/drops.json for what each field\n"
         "// means and core/tick/drop.hpp for the four lines that run them.\n",
         "struct BlockDrop {\n",
         "    u16 item;         // the usual answer; 0 is 'nothing'\n",
@@ -682,7 +682,7 @@ def write_selection(out: Path, m: dict) -> bool:
     5 KB instead of 53 KB. On a console with 40 MB of heap that difference is
     worth the indirection.
 
-    The source is generated in turn -- see tools/gen_selection.py -- so no
+    The source is generated in turn -- see AlphaCore/tools/gen_selection.py -- so no
     number here was ever typed by a human.
     """
     source = REPO / m["data"] / "selection.json"
@@ -761,7 +761,7 @@ def write_placement(out: Path, m: dict) -> bool:
     switch full of block ids. (A furnace and a staircase turn from their
     neighbours in onBlockAdded, which is a tick behaviour, not this table.)
 
-    Generated in turn from a real jar -- see tools/gen_selection.py.
+    Generated in turn from a real jar -- see AlphaCore/tools/gen_selection.py.
     """
     source = REPO / m["data"] / "placement.json"
     if not source.is_file():
@@ -799,7 +799,7 @@ def write_harvest(out: Path, m: dict) -> bool:
     Which blocks a bare hand cannot harvest, how fast each tool digs what it
     digs, which blocks each tool may harvest, what a hit and a break wear off
     it, how much an armour piece absorbs and how much a food heals. All of it
-    asked of a running jar by tools/genref.java --harvest, so nothing here is a
+    asked of a running jar by AlphaCore/tools/genref.java --harvest, so nothing here is a
     number anybody typed.
 
     The tool rows are sparse -- a tool's own efficiency list and harvest list
@@ -840,7 +840,7 @@ def write_harvest(out: Path, m: dict) -> bool:
         "using mc::u16;\n",
         "\n// [block id] -> true when an empty hand cannot harvest it. `dm.b(Lly;)Z` is\n"
         "// true outright unless the block's material is one of four, and this is\n"
-        "// that set as the jar answered it. See data/<version>/harvest.json.\n",
+        "// that set as the jar answered it. See AlphaCore/data/<version>/harvest.json.\n",
         f"\ninline constexpr int kHarvestBlockTableSize = {size};\n",
         "\ninline constexpr bool kBlockNeedsTool[kHarvestBlockTableSize] = {\n",
     ]
@@ -1010,6 +1010,11 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     m = load_manifest(version_id)
+    # Without its tables every generated registry would be an empty header, and
+    # the build would fail far from here.
+    if not (REPO / m["data"]).is_dir():
+        sys.exit(f"configure: {m['data']} is missing. Run `git submodule update --init`: "
+                 "AlphaCore/ is not checked out, or is older than this port.")
     write_version_config(out_dir, m)
     unfilled = write_version_slots(out_dir, m)
     write_cmake(out_dir, m)
@@ -1028,23 +1033,23 @@ def main() -> None:
         print(f"configure: no {m['data']}/blocks.json yet")
     if not has_items:
         print(f"configure: no {m['data']}/items.json yet -- "
-              "run tools/genref.java --items")
+              "run AlphaCore/tools/genref.java --items")
     if not has_drops:
         print(f"configure: no {m['data']}/drops.json yet -- "
-              "run tools/genref.java --drops")
+              "run AlphaCore/tools/genref.java --drops")
     if not has_paintings:
         print(f"configure: no {m['data']}/paintings.json yet -- "
-              "run tools/genref.java --art")
+              "run AlphaCore/tools/genref.java --art")
     if not has_selection:
-        print(f"configure: no {m['data']}/selection.json yet -- run tools/gen_selection.py")
+        print(f"configure: no {m['data']}/selection.json yet -- run AlphaCore/tools/gen_selection.py")
     if not has_placement:
-        print(f"configure: no {m['data']}/placement.json yet -- run tools/gen_selection.py")
+        print(f"configure: no {m['data']}/placement.json yet -- run AlphaCore/tools/gen_selection.py")
     if not has_harvest:
         print(f"configure: no {m['data']}/harvest.json yet -- "
-              "run tools/genref.java --harvest")
+              "run AlphaCore/tools/genref.java --harvest")
     if not has_recipes:
         print(f"configure: no {m['data']}/recipes.json yet -- "
-              "run tools/genref.java --recipes")
+              "run AlphaCore/tools/genref.java --recipes")
     if unfilled:
         print(f"configure: slots not implemented yet: {', '.join(unfilled)}")
 

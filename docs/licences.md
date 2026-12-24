@@ -4,7 +4,7 @@ This program's own licence, and the third-party notices that have to travel with
 built from this tree.
 
 **They travel inside it.** Every notice below is also compiled into the binary, in
-[`src/core/util/about.cpp`](../src/core/util/about.cpp), and a player reads it on the
+[`src/platform/port/about.cpp`](../src/platform/port/about.cpp), and a player reads it on the
 **Options → Info** row. This file is the same list in prose, for whoever has the repository;
 it is no longer the only copy. See [Where the notice lives in a shipped binary](#where-the-notice-lives-in-a-shipped-binary--decided).
 
@@ -69,7 +69,7 @@ that this file had dropped.
 ## fdlibm
 
 **The one third-party work whose code is in this tree.**
-[`src/core/util/strict_math.hpp`](../src/core/util/strict_math.hpp) transcribes fdlibm 5.3's
+[`src/core/util/strict_math.hpp`](https://github.com/Grisu-FTP/AlphaCore/blob/main/src/core/util/strict_math.hpp) transcribes fdlibm 5.3's
 `__ieee754_log` whole, because `java.lang.StrictMath` is specified against exactly those
 algorithms and world generation's seeded random stream has to agree with a 2010 JVM bit for
 bit. glibc's `log` is correctly rounded; fdlibm's is not; Java specifies the one that is
@@ -147,7 +147,7 @@ the same way the Tremor check used to.
 
 ## Where the notice lives in a shipped binary — decided
 
-**In `.rodata`, behind the Options → Info row.** `src/core/util/about.cpp` holds every
+**In `.rodata`, behind the Options → Info row.** `src/platform/port/about.cpp` holds every
 notice above as a `const char[]`; `src/platform/ctr/menu.cpp` pages it onto the bottom
 screen. Nothing can separate it from the code it covers, it is identical for 3DSX and CIA,
 and no packaging changed to get it there — `packaging/3dalpha.rsf.in:9-13` keeps its

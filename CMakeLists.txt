@@ -235,7 +235,7 @@ target_link_options(3dalpha PRIVATE -Wl,--gc-sections)
 
 # ---------------------------------------------------------------------------
 # Host-only: unit tests. Core is platform-independent by construction, so its
-# tests never need a console -- see docs/architecture.md.
+# tests never need a console -- see AlphaCore/docs/architecture.md.
 # ---------------------------------------------------------------------------
 if(NOT NINTENDO_3DS)
 	enable_testing()

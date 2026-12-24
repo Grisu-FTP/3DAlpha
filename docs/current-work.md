@@ -3,6 +3,38 @@
 Last verified: 2026-12-24. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
 
+## Data, jar tools and behaviour docs moved to the core (2026-12-24)
+
+**The core half is AlphaCore `9cd5a52`; this repository's half came with the move to it.** `data/a1.1.2/`, the six maintainer tools (`extract_blocks.py`,
+`extract_ticks.java`, `genref.java`, `gen_selection.py`, `javap.py`, `nbtdiff.py`; run them from `AlphaCore/`) and 13 docs
+are the core's now. The manifest's `data` entry names the folder; the generated headers are the same as before.
+`configure.py` stops when that folder is missing. The three copies of each doc were merged, the newest statement kept
+where they differed. `tools/configure.py` stays here: its shared part is still copied in each port.
+
+## Menu previews, map controls and world opening moved to the core (2026-12-24)
+
+**The core half is AlphaCore `9cd5a52`; this repository's half came with the move to it.** The maintainer tried it on
+a 3DS on 2026-12-24 and reported no problems; not every point below was named.
+
+**The core pieces** (`AlphaCore/`, new) used here: `preview/preview_reader` and `list_preview`, `map/map_controls` and `map_rings`,
+`play/open_world`. `menu_preview.*` keeps its render target, buffers and draw calls.
+Nothing should look or behave differently.
+
+To check: the three previews with 3D off and on, with fast scrolling, after a pack change and on an Old 3DS (memory);
+the map's pan, zoom and following; opening, creating, hosting, joining and leaving a world, and that mobs are saved with it.
+
+## Shared game logic moved to the core (2026-12-24)
+
+**The core half is AlphaCore `9cd5a52`; this repository's half came with the move to it.** The maintainer tried it on
+a 3DS on 2026-12-24 and reported no problems; not every point below was named.
+
+**The core pieces** (`AlphaCore/`, new): `play/remote_container` (a guest's chests, furnaces and carts; five seconds by the
+clock), `play/view_state` (`describeView`, `heldItemLight`), `play/session_pump`, `texture/animated_tiles`,
+`texture/pack_sheets`, `world/create_world`; `tick::TickTimer` has a cap to choose, `settings::chosenOr` and `volumeGain`.
+The menu preview calls `preview::openDiorama`. Nothing should look or behave differently here; the online view distance stays
+at 6 on purpose, for the memory. To check: a guest opening a chest, furnace and chest cart; the crack, outline and
+hand; burning, under water, third person and Spectator; the compass after a pack change; joining; creating a world.
+
 ## The map repairs its picture and the bottom screen copies only changed columns (2026-12-23)
 
 **Committed 2026-12-24; the maintainer tried it and reported no problems.** Part 1 of a three-part CPU plan; parts 2
@@ -110,7 +142,7 @@ guests. It also switched the improved fences, slabs and bridging off. The world'
 
 **Uncommitted: in `AlphaCore/`, the same there in all three ports, and in AlphaComputer.** Host tests pass; not on
 hardware. Guests' places and packs are now kept in `<world>/alpha-guests.dat` (they used to be lost when the world
-closed), per account when the console is linked: [online-play.md](online-play.md), *A guest's save*.
+closed), per account when the console is linked: [online-play.md](https://github.com/Grisu-FTP/AlphaCore/blob/main/docs/online-play.md), *A guest's save*.
 
 * **Deploy AlphaComputer first.** This build sends protocol 7 and an older server refuses it at `Hello`.
 * To check on two consoles: both join unlinked, link both, and the newer pack is on both; unlink, and the older
@@ -2478,7 +2510,7 @@ The ore bug was measured, not assumed: mirroring one vein into all four quadrant
 negative x costs 14.5%/3.5%/1.9% of the ore at vein sizes 8/16/32, negative z costs
 14.8%/5.2%/3.1%, and both together 24.8%/12.6%/5.5%. Flooring the box makes all four quadrants
 place exactly the same count. The bedrock hole is about one column in six at `y = 0`, over 4,096
-columns. Derivations in [worldgen-a1.1.2.md](worldgen-a1.1.2.md); the write-up is `status.md` 39.
+columns. Derivations in [worldgen-a1.1.2.md](https://github.com/Grisu-FTP/AlphaCore/blob/main/docs/worldgen-a1.1.2.md); the write-up is `status.md` 39.
 
 **Two bugs found by playing it.** *Secret World read `No` on every world*: it asked
 `AnyStorage::peekLevel`, and a **packed** peek answers out of the manifest's metadata block, which
@@ -2493,7 +2525,7 @@ read `World`'s method and **a field of another original class is `EnumSkyBlock.B
 a field of another original class is Block, defaulting 0 -- checked in the bytecode). Sky light is 15 on anything the sky can
 see, above all three thresholds, so every exposed ice and snow block melted on its first random
 tick and `snowAndIce` -- correctly reading block light -- put it straight back. Both now read
-`blockLightAt`. See [tick-a1.1.2.md](tick-a1.1.2.md) *Ice and snow read block light*.
+`blockLightAt`. See [tick-a1.1.2.md](https://github.com/Grisu-FTP/AlphaCore/blob/main/docs/tick-a1.1.2.md) *Ice and snow read block light*.
 
 Tests: `world_settings_test`, `packed_storage_test`
 (`a_packed_peek_is_the_header_only_and_read_level_is_the_whole_thing`), `tick_test`

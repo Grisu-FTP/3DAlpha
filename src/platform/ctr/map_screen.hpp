@@ -127,9 +127,11 @@
 // **the console figure that replaces 3,283 has not been taken yet.**
 
 #include "core/gui/paint.hpp"
+#include "core/map/map_controls.hpp"
 #include "core/map/map_painter.hpp"
 #include "core/map/map_palette.hpp"
 #include "core/map/map_render.hpp"
+#include "core/map/map_rings.hpp"
 #include "core/map/map_sample.hpp"
 #include "core/map/map_store.hpp"
 #include "core/net/entities.hpp"
@@ -208,12 +210,7 @@ public:
     // SELECT chord on a maintainer's page was answering the wrong question. It
     // is under the d-pad now, on the map's own page, off by default, and the
     // player is told which of the three states they are in.
-    enum class Grid {
-        None,
-        Tiles,
-        ChunksAndTiles,
-        Count,
-    };
+    using Grid = map::MapControls::Grid;
 
     // Sizes the store. A chunk costs 1,536 bytes now that its drawn patch is
     // kept beside its sample.
@@ -267,14 +264,14 @@ public:
     // map into the widest one is the sort of jump a player has to undo rather
     // than one they meant.
     void cycleGrid(int delta);
-    Grid grid() const { return grid_; }
+    Grid grid() const { return controls_.grid(); }
     const char* gridName() const;
 
     // `delta > 0` magnifies. Clamped to map::kZoomMin..kZoomMax; a step that
     // would leave the range does nothing at all.
-    void cycleZoom(int delta);
-    int zoom() const { return zoom_; }
-    const char* zoomName() const;
+    void cycleZoom(int delta) { controls_.cycleZoom(delta > 0 ? 1 : -1); }
+    int zoom() const { return controls_.zoom(); }
+    const char* zoomName() const { return controls_.zoomName(); }
 
     // **Scrolling the window off the player.** Offsets in blocks, added to the
     // camera's position everywhere the window is derived from it -- so the
@@ -290,12 +287,15 @@ public:
     // The offsets are clamped to +/- 2^20 blocks. That is not a design limit --
     // the world has none worth naming here -- it is a guard on the `i32` floor
     // in `windowFor`, which a stick held down for an hour would otherwise reach.
-    void pan(double blocksEast, double blocksSouth);
+    void scroll(float x, float y, float dt)
+    {
+        controls_.scroll(x, y, dt, kMapWidth, mapHeight());
+    }
 
     // Back to the player, and back to the player's coordinates in the panel.
     // Called when the focus is let go.
-    void clearPan();
-    bool panned() const { return panX_ != 0.0 || panZ_ != 0.0; }
+    void clearPan() { controls_.clearPan(); }
+    bool panned() const { return controls_.panned(); }
 
     // Once a frame, wherever the streamer's columns are known to be settled --
     // on the console that is after the world tick and before the draw.
@@ -400,16 +400,7 @@ private:
     map::MapStore store_;
     map::MapPalette palette_;
     Signature shown_;
-    Grid grid_ = Grid::None;
-    // One pixel per block. The level the redraw has a `memcpy` fast path for,
-    // and the one the whole map was measured at.
-    int zoom_ = 0;
-
-    // How far the window has been scrolled off the player, in blocks. Doubles
-    // rather than ints because the stick is analogue and a pan quantised to
-    // whole blocks at four pixels a block would step rather than scroll.
-    double panX_ = 0.0;
-    double panZ_ = 0.0;
+    map::MapControls controls_;
 
     u32 lastDrawMicros_ = 0;
 
@@ -456,20 +447,12 @@ private:
     // change list reports the last kind if they ever arrive. What can undo that
     // is an eviction, counted here, or an offer that was dropped -- `walkOwed_`.
     struct Walked {
-        i32 minChunkX = 0;
-        i32 minChunkZ = 0;
-        i32 maxChunkX = 0;
-        i32 maxChunkZ = 0;
-        i32 centreChunkX = 0;
-        i32 centreChunkZ = 0;
+        map::MapChunkRange range;
         u32 evicted = 0;
 
         bool operator==(const Walked& other) const
         {
-            return minChunkX == other.minChunkX && minChunkZ == other.minChunkZ
-                   && maxChunkX == other.maxChunkX && maxChunkZ == other.maxChunkZ
-                   && centreChunkX == other.centreChunkX && centreChunkZ == other.centreChunkZ
-                   && evicted == other.evicted;
+            return range == other.range && evicted == other.evicted;
         }
     };
     Walked walked_;

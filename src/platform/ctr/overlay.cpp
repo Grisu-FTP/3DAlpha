@@ -1309,13 +1309,7 @@ void Overlay::tickFocus(float dt)
     // over should take about the same time to cross the picture whether the
     // picture is 104 blocks across or 416. A fixed blocks-per-second would feel
     // like four different speeds.
-    const double windowsPerSecond = 0.5;
-    const double blocksWide = double(map::mapWindowBlocks(kMapWidth, map_.zoom()));
-    const double blocksHigh = double(map::mapWindowBlocks(mapHeight(), map_.zoom()));
-
-    // Pad +y is *up* on the stick, which is north, which is -Z.
-    map_.pan(double(x) * blocksWide * windowsPerSecond * double(dt),
-             double(-z) * blocksHigh * windowsPerSecond * double(dt));
+    map_.scroll(x, z, dt);
 }
 
 // **The circle pad, walked like a d-pad.** The focused screens are grids and

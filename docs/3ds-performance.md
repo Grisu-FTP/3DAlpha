@@ -922,7 +922,7 @@ size-class free list doing precisely the job craftus's sorted vector does badly.
 re-meshing: 2,829 meshes over 48 frames is **59 per frame**, and at the measured 28.5 µs per section
 that is an *estimated* ~1.7 ms of meshing per frame. **On the main thread**, not the worker: the
 text said "worker-thread" and the worker has never meshed -- it generates, and meshing runs on the
-main thread behind a per-frame budget (`docs/architecture.md`, *Threading model*). 1.7 ms of a 16.7
+main thread behind a per-frame budget (`AlphaCore/docs/architecture.md`, *Threading model*). 1.7 ms of a 16.7
 ms frame is tolerable where 1.7 ms of somebody else's core would have been free, so the number is
 worth more attention than it was being given. Tolerable, and it is a harsh
 stress — 22.5° per frame is a full revolution in half a second.
@@ -1244,7 +1244,7 @@ is ~5.1 MB of block data against the ~8 MB budgeted.
 
 87 % of nibble planes and 37 % of sections turn out to be uniform, and exactly **one** section in
 the whole world needs more than 4-bit palette indices — the nibble planes are where the memory is,
-not the block palette. Full breakdown in [world-format.md](world-format.md).
+not the block palette. Full breakdown in [world-format.md](https://github.com/Grisu-FTP/AlphaCore/blob/main/docs/world-format.md).
 
 ### Storage I/O: what the devoptab actually costs
 
@@ -1287,7 +1287,7 @@ thing anyone reaches for. A chunk file is 2,917 bytes at the median; even at a p
 the transfer is under a millisecond, against four to six IPC round trips plus FAT metadata. Neither
 is internal storage a second tier — a title's save data and extdata live *on the SD card*, CTRNAND
 is not writable from a 3DSX, and both go through the same sysmodule. See
-[save-data.md](save-data.md).
+[save-data.md](https://github.com/Grisu-FTP/AlphaCore/blob/main/docs/save-data.md).
 
 ### What was built: core/world/chunk_cache.hpp
 
@@ -1339,7 +1339,7 @@ generates, then convert it to Folder from the world options screen and fly the s
 
 The sector size was re-derived rather than borrowed. McRegion's 4,096-byte sector wastes 53% on
 a1.1.2's chunk-size distribution (min 1,194 / median 2,917 / mean 2,945 / max 5,872) because the
-distribution straddles it; 1,024 bytes wastes 17%. See [packed-worlds.md](packed-worlds.md).
+distribution straddles it; 1,024 bytes wastes 17%. See [packed-worlds.md](https://github.com/Grisu-FTP/AlphaCore/blob/main/docs/packed-worlds.md).
 
 Positional I/O got the seam it needed: `io::RandomAccessFile` with `readAt`/`writeAt`. On the host
 those are `pread`/`pwrite`; **devkitARM's newlib has neither**, so the 3DS build seeks first. That
@@ -1528,7 +1528,7 @@ What it costs, stated so it can be measured rather than argued about:
 - **The rows sit in the top two corners rather than across the bottom centre**, which is where
   a1.1.2 puts them: its layout is measured outwards from the hotbar it sits on top of, and the
   hotbar here is on the other screen. Hearts top left, armour top right, bubbles under the hearts.
-  See `docs/physics-a1.1.2.md`, *The HUD*.
+  See `AlphaCore/docs/physics-a1.1.2.md`, *The HUD*.
 
 **Owed on hardware: a fill-rate number for this pass**, measured the way §2's quad cost was — a
 frame with the row up against one with it suppressed, at the same position and render distance.

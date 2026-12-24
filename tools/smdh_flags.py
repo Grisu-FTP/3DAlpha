@@ -18,7 +18,7 @@ The three that apply, from 3dbrew's SMDH flags:
 
 Left alone on purpose: AutoBoot, RequireEULA, AutoSaveOnExit (the game saves on
 its own schedule, not on exit), UsesSaveData (worlds are plain files on the SD
-card, not title save data -- see docs/save-data.md), and New3DS (it runs on an
+card, not title save data -- see AlphaCore/docs/save-data.md), and New3DS (it runs on an
 Old 3DS).
 
 Region is already 0xFFFFFFFF, region-free, which is what smdhtool writes and

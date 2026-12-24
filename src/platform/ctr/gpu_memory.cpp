@@ -30,7 +30,7 @@ render::VboPool::Budget vboBudget(bool isNew3DS, usize /*reserveVram*/)
 {
     constexpr usize kMb = 1024 * 1024;
 
-    // The totals docs/architecture.md budgets: 12 MB on an old 3DS, 32 on a
+    // The totals AlphaCore/docs/architecture.md budgets: 12 MB on an old 3DS, 32 on a
     // New one. Both were measured to turn on the spot without evicting, at
     // render distance 6 and 10 respectively.
     const usize total = (isNew3DS ? 32 : 12) * kMb;

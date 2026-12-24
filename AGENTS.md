@@ -9,6 +9,12 @@ format/protocol compatibility. Use the session's actual shell and permissions.
 `git submodule update --init`. In every doc, `src/core/...`, `src/impl/...` and `tests/...` are in
 `AlphaCore/`; `code-map.md` prints the full paths.
 
+The core also holds the version data (`AlphaCore/data/`), the tools that read a client jar
+(`AlphaCore/tools/`) and the behaviour docs (`AlphaCore/docs/`: `architecture.md`, `physics-`, `tick-`,
+`mobs-`, `worldgen-`, `protocol-`, `audio-`, `entity-render-a1.1.2.md`, `world-format.md`,
+`packed-worlds.md`, `save-data.md`, `online-play.md`, `porting-to-other-versions.md`). A doc named
+here without a path is in `docs/` or there; `doc-index.md` covers both.
+
 ## Read narrowly
 
 - This is the shared agent entry point; `CLAUDE.md` points here. Do not read both again.
@@ -33,7 +39,7 @@ format/protocol compatibility. Use the session's actual shell and permissions.
   AlphaSwitch take it by moving theirs. A value that differs per console is `extern` in core and
   defined in `src/platform/port/`.
 - IDs and dimensions come from generated registries/config. Renderer uses render types;
-  tick logic uses behaviours. Version data belongs in `data/`.
+  tick logic uses behaviours. Version data belongs in `AlphaCore/data/`.
 - No allocations in frame hot paths; no filesystem/decompression on core 0; no main-thread
   waits on workers. Keep revision checks on worker results. The 3DSX main-thread stack is 32 KB.
 - Preserve unknown NBT. Test negative chunk coordinates for storage changes.

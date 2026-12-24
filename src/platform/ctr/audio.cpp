@@ -357,7 +357,7 @@ int NdspBackend::startVoice(audio::SampleId id, float gain, float pitch, float p
     // Pitch is a playback-rate multiplier, which is what the original's
     // `setPitch` is too -- paulscode resamples rather than shifting. ndsp mixes
     // at ~32,728 Hz and does the conversion in hardware; see the note in
-    // docs/audio-a1.1.2.md about why there is no resampler of ours here.
+    // AlphaCore/docs/audio-a1.1.2.md about why there is no resampler of ours here.
     const float rate = float(sample.sampleRate) * (pitch > 0.0f ? pitch : 1.0f);
     ndspChnSetRate(channel, rate);
     ndspChnSetFormat(channel, sample.channels == 2 ? NDSP_FORMAT_STEREO_PCM16

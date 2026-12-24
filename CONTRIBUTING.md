@@ -23,7 +23,7 @@ to remove.
       retired one.
 - [ ] Changes to shared code build for **every** version, not just the one you're working on.
 - [ ] The renderer references *render types*, never block IDs.
-- [ ] New version-specific data goes in `data/`, not in a `switch`.
+- [ ] New version-specific data goes in `AlphaCore/data/`, not in a `switch`.
 
 ### Platform separation
 
@@ -90,8 +90,8 @@ The game must be complete and playable on a fresh install, with no dumping, extr
 converting. Textures and sounds are the only things a player may optionally supply.
 
 - [ ] No game data is read from a user-supplied jar **at build or run time**. Block, item, recipe
-      and worldgen tables are checked in as `data/<version>/*.json` and compiled into `.rodata`.
-- [ ] Maintainer tools that read an original jar (`tools/extract_blocks.py`, and `tools/javap.py`
+      and worldgen tables are checked in as `AlphaCore/data/<version>/*.json` and compiled into `.rodata`.
+- [ ] Maintainer tools that read an original jar (`AlphaCore/tools/extract_blocks.py`, and `AlphaCore/tools/javap.py`
       which it interprets bytecode with) are run by hand, are never invoked by the build, and say so
       in their docstring.
 - [ ] No feature is gated behind having a jar. Missing textures fall back to the bundled pack;

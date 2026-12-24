@@ -17,9 +17,9 @@ For current implementation notes and dated verification, use `docs/current-work.
 | Why is X the way it is? | The header comment at the top of the file. Every file has one and it argues, not just labels |
 | Where are we / what's next? | `docs/status.md` §*Next steps, in order* — **the section, not the file** |
 | Is this number real? | `docs/status.md` §*Measured numbers (do not re-derive)* |
-| What does a block do when the world ticks it? | `docs/tick-a1.1.2.md` — the clock, the update list, the per-block tables, and every deviation |
-| When does music play, and why is it silent? | `docs/audio-a1.1.2.md` — the music counter transcribed, the pools, the volumes, and what is not ported yet |
-| How does the player move, and what shape is a block to walk into? | `docs/physics-a1.1.2.md` — `moveEntity` and `moveEntityWithHeading` transcribed, every constant as it appears in the class file, and the collision truth table |
+| What does a block do when the world ticks it? | `AlphaCore/docs/tick-a1.1.2.md` — the clock, the update list, the per-block tables, and every deviation |
+| When does music play, and why is it silent? | `AlphaCore/docs/audio-a1.1.2.md` — the music counter transcribed, the pools, the volumes, and what is not ported yet |
+| How does the player move, and what shape is a block to walk into? | `AlphaCore/docs/physics-a1.1.2.md` — `moveEntity` and `moveEntityWithHeading` transcribed, every constant as it appears in the class file, and the collision truth table |
 
 Both index files are generated: `make index` (or `python3 tools/gen_index.py`). Re-run after adding
 or renaming a file, or editing a heading in `docs/`. `python3 tools/gen_index.py --check` fails if
@@ -73,16 +73,16 @@ with no arguments prints every mode; the ones that come up most:
 src/core/       platform-independent game logic — builds and is tested on the host
 src/impl/       version slots: worldgen, storage, strings, entitydata
 src/platform/   ctr/ (3DS: GPU, screens, menus, HUD) and host/ (Linux/SDL2 harness)
-data/<ver>/     blocks.json, packets.json — compiled into .rodata by tools/configure.py
+AlphaCore/data/<ver>/     blocks.json, packets.json — compiled into .rodata by tools/configure.py
 versions/       one manifest per game version; adding one adds a CI build with no other edit
 tests/          host test suite; *_vectors.hpp are oracles taken from a real JVM
-tools/          extract_blocks.py, javap.py, genref.java, configure.py, gen_index.py, nbtdiff.py
+tools/          configure.py, gen_index.py (in AlphaCore/tools/: extract_blocks.py, javap.py, genref.java, nbtdiff.py)
 shaders/        picasso .v.pica / .g.pica
 docs/           see docs/doc-index.md
 ```
 
 `src/core/` may not include `<3ds.h>`, `<citro3d.h>` or any devkitPro header, and may not contain
-`#ifdef _3DS`. That split is what makes the test suite possible; see `docs/architecture.md`.
+`#ifdef _3DS`. That split is what makes the test suite possible; see `AlphaCore/docs/architecture.md`.
 
 ## Rules that are review-blocking
 
@@ -130,8 +130,8 @@ git status --short -- src tests docs tools README.md CLAUDE.md CMakeLists.txt
 - **Faithful to the game, not to its limits.** a1.1.2's freezes, its fixed tables and its
   single-threadedness are lag and era, not design. Match the *output* byte-for-byte; do not
   reproduce the stalls.
-- **Derive, then measure.** Facts about a1.1.2 come out of the client jar (`tools/javap.py`,
-  `tools/genref.java` under a real JVM), not from memory or a wiki. Anything inferred gets measured
+- **Derive, then measure.** Facts about a1.1.2 come out of the client jar (`AlphaCore/tools/javap.py`,
+  `AlphaCore/tools/genref.java` under a real JVM), not from memory or a wiki. Anything inferred gets measured
   before it is called true, and dead ends stay documented so they are not re-explored.
 - **Don't gate work on hardware runs.** Instrument, build, and look the console's characteristics up
   rather than waiting for a console to be in hand.

@@ -454,14 +454,27 @@ public:
     // **Clouds and falling snow.** `clouds` is the Graphics page's switch for
     // `RenderGlobal.renderClouds`; the snow is `EntityRenderer.renderSnow` and
     // falls only in a world that rolled snow-covered, over the scene's columns.
-    void setWeather(bool clouds) { cloudsEnabled_ = clouds; }
+    // `fancySnow` is how far out it falls: ten blocks, or the jar's fast five.
+    void setWeather(bool clouds, bool fancySnow)
+    {
+        cloudsEnabled_ = clouds;
+        fancySnow_ = fancySnow;
+    }
     // `RenderGlobal`'s tick counter, which scrolls the clouds and the snow:
     // one per game tick, from zero when a world opens.
     void advanceCloudTicks(int ticks) { cloudTicks_ += ticks; }
     void resetCloudTicks() { cloudTicks_ = 0; }
     // The pack's `clouds.png` and `snow.png`. A pack without one draws none.
     bool setCloudSheet(const std::vector<u8>& sheet) { return atlas_.initClouds(sheet); }
-    bool setSnowSheet(const std::vector<u8>& sheet) { return atlas_.initSnow(sheet); }
+    bool setSnowSheet(const std::vector<u8>& sheet)
+    {
+        snowFlakes_.clear();
+        if (!atlas_.initSnow(sheet)) {
+            return false;
+        }
+        texture::listSnowFlakes(sheet.data(), &snowFlakes_);
+        return true;
+    }
 
     // **The lines in the bottom left of the top screen** -- a1.1.2's chat
     // overlay, which is where a spawn the heap refused is reported. Drawn last
@@ -876,6 +889,8 @@ private:
     int cloudGridVertices_ = 0;
     int cloudGridRadius_ = 0;
     void* snowVerts_ = nullptr;
+    bool fancySnow_ = true;
+    std::vector<texture::SnowFlake> snowFlakes_;  // the near columns' own quads
     int snowVertices_ = 0;
     bool cloudsEnabled_ = false;
     int cloudTicks_ = 0;
@@ -1152,7 +1167,7 @@ private:
     double particleEyeZ_ = 0.0;
     float particlePartial_ = 0.0f;
 
-    // Where quad.v.pica's faceBasis[18] lives, and the values to put in it.
+    // Where quad.v.pica's faceBasis lives, and the values to put in it.
     // Written on every bind rather than once at init for the same reason the
     // fog line is -- binding a program reloads its own constant table, and the
     // two programs' registers were allocated independently.

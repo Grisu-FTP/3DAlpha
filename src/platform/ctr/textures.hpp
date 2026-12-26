@@ -45,6 +45,12 @@ inline constexpr int kMaxTileRun = 2;
 // a push cannot simply reuse the last one's buffer.
 inline constexpr int kTileStagingTiles = 16;
 
+// The most copies one frame may queue for them, two a run: what the eight runs
+// of a1.1.2's fire, water and lava take. **citro3d's queue holds 32 entries for
+// the whole frame and libctru breaks into the debugger on the 33rd**; the clears,
+// lists and transfers of a stereo frame are about eleven.
+inline constexpr int kMaxTileCopies = 16;
+
 class Atlas {
 public:
     // Uploads an assembled atlas -- a pack's terrain.png, or the generated Dev
@@ -250,16 +256,15 @@ public:
     // exactly -- so a row of the block is one pair of copies rather than two.
     // Six fluid tiles a tick would otherwise be twelve of them.
     //
-    // **Between frames, not during one.** The GPU samples this texture for
-    // every fragment of every chunk; the copy has to land while nothing is
-    // reading it, which is why the caller runs it beside the lightmap update
-    // and not inside the draw.
+    // **The copy itself waits for `flushTileCopies`.** The GPU samples this
+    // texture for every fragment of every chunk, so it has to land while nothing
+    // is reading it: first in the frame's own queue, ahead of its first draw.
     bool updateTile(int tile, const u8* texels, int across = 1);
 
-    // **Every tile copy queued so far has finished**, so the staging they read
-    // can be handed out again. Only a caller that has just watched
-    // `C3D_FrameBegin` drain the GX queue may say so. See `tileStagingUsed_`.
-    void tileCopiesRetired() { tileStagingUsed_ = 0; }
+    // **Queues the copies pushed since the last frame.** Straight after a
+    // `C3D_FrameBegin` that opened a frame and before anything is drawn, and
+    // nowhere else: see `tileStagingUsed_`.
+    void flushTileCopies();
 
     // The same thing on the **items** sheet, which is what the compass needs.
     //
@@ -333,25 +338,32 @@ private:
     C3D_Tex cubeWire_{};
     // Linear memory, because it is what the GPU reads when the destination is
     // VRAM. One allocation, made the first time a tile is pushed and kept for
-    // the life of the atlas; 16 KB, `kTileStagingTiles` tiles' worth.
+    // the life of the atlas; 32 KB, `kTileStagingTiles` tiles' worth twice.
     u32* tileStaging_ = nullptr;
 
     // **How much of `tileStaging_` this frame's pushes have taken**, in tiles,
     // and the reason a push may not just reuse the start of the buffer.
     //
-    // Read out of `libcitro3d.a`: outside a frame `C3D_SyncTextureCopy` waits
-    // for the GX queue to empty, *then* queues its copy, starts it, and waits
-    // on `GSPGPU_EVENT_PPF` with `nextEvent = false` -- which returns at once
-    // when the last frame's display transfer left a PPF unconsumed. So the
-    // wait that makes a copy safe to follow happens at the start of the *next*
-    // copy, and `writeTile` fills its staging before it gets there. A push that
-    // reused the buffer overwrote the words the previous push's second copy was
-    // still reading. With two flames that was half of one tile; with six fluid
-    // runs straight behind them it would put water on the fire.
+    // Read out of `libcitro3d.a`: **outside a frame `C3D_SyncTextureCopy` first
+    // waits for the GX queue to empty**, which is for the GPU to finish drawing
+    // the last frame. Pushed from the tick, that stopped the main thread for the
+    // whole of what the GPU had left -- 10 ms of every tick in a snowy view, by
+    // the console's own clock. Inside a frame it only adds the copy to the queue.
     //
-    // So each push takes fresh words, and they are handed back only by
-    // `tileCopiesRetired`, after `C3D_FrameBegin` has drained the queue. A push
-    // that finds the pool spent is refused and the tile keeps its last picture.
+    // So a push takes fresh words and is remembered, and the copies are queued
+    // when the frame opens. They run when it is handed over, while the next
+    // ticks may already be pushing: hence two halves, swapped at each flush. The
+    // half swapped to was last read by the frame `C3D_FrameBegin` has just seen
+    // the end of. A push that finds its half spent is refused and the tile keeps
+    // its last picture.
+    struct TileCopy {
+        u32* from;
+        u32* to;
+        u32 bytes;
+    };
+    TileCopy tileCopies_[kMaxTileCopies] = {};
+    int tileCopyCount_ = 0;
+    int tileStagingHalf_ = 0;
     int tileStagingUsed_ = 0;
     bool ready_ = false;
     bool itemsReady_ = false;

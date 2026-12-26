@@ -82,7 +82,7 @@
 ;   [0] = (base.x, base.y, base.z, faceShade)
 ;   [1] = (e1.x,   e1.y,   e1.z,   uvSign)
 ;   [2] = (e2.x,   e2.y,   e2.z,   0)
-.fvec faceBasis[18]
+.fvec faceBasis[33]
 
 ; Outputs. All `dummy`, because these are not going to the rasteriser -- they
 ; are the geometry shader's six input registers v0..v5, in this order, which is
@@ -203,6 +203,9 @@
 	add r15.y, ones, -r15.x
 	mul r15.y, half, r15.y        ; (1 - uvSign)/2, i.e. 0 or 1
 	mul r14.y, div32, r11.y       ; h copies
+	; ... of as much of the tile as the e2 edge covers: all of it for a cube, the
+	; top eighth for the side of a snow layer.
+	mul r14.y, faceBasis[a0.x + 2].w, r14.y
 	mul r15.z, r15.y, r14.y       ; (1 - uvSign)/2 * h copies
 	mul r4.y, div8, in_tex.y      ; slotY / 8
 	add r4.y, gutter, r4.y        ; past the gutter

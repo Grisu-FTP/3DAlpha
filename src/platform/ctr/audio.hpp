@@ -192,6 +192,8 @@ public:
     bool musicPlaying() const override;
     void setMusicGain(float gain) override;
     mc::audio::SampleId addSample(const mc::audio::Sample& sample) override;
+    // Linear memory the samples hold so far.
+    usize sampleBytes() const { return sampleBytes_; }
     void playSample(mc::audio::SampleId id, float gain, float pitch) override;
     void playSamplePanned(mc::audio::SampleId id, float gain, float pitch, float pan) override;
     void playSampleAt(mc::audio::SampleId id, float pitch, float volume, float soundVolume,
@@ -278,6 +280,7 @@ private:
     // frame that plays a sound, and never seen by the decode thread.
     LoadedSample samples_[kMaxSamples]{};
     int sampleCount_ = 0;
+    usize sampleBytes_ = 0;
     ndspWaveBuf voices_[kEffectVoices]{};
 
     // What each effect voice is playing, for choosing which to take and for

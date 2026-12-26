@@ -4,6 +4,17 @@
 
 namespace mc::ctr {
 
+namespace {
+
+usize (*gLinearOwed)() = nullptr;
+
+}  // namespace
+
+void setLinearOwedQuery(usize (*query)())
+{
+    gLinearOwed = query;
+}
+
 void* GpuVboAllocator::allocate(usize bytes, render::VboTier tier)
 {
     // Null is not a failure the pool has to be protected from: it treats the
@@ -59,7 +70,8 @@ render::VboPool::Budget vboBudget(bool isNew3DS, usize /*reserveVram*/)
     // more than exists would have the pool discover it one failed allocation at
     // a time in the middle of a frame.
     const usize freeLinear = linearSpaceFree();
-    const usize spare = freeLinear > 8 * kMb ? freeLinear - 8 * kMb : 0;
+    const usize kept = 8 * kMb + (gLinearOwed != nullptr ? gLinearOwed() : 0);
+    const usize spare = freeLinear > kept ? freeLinear - kept : 0;
     budget.linear = total < spare ? total : spare;
 
     return budget;

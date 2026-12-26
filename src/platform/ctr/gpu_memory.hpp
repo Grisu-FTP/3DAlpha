@@ -37,4 +37,9 @@ public:
 // back, and dropping it would only mean rediscovering it.
 render::VboPool::Budget vboBudget(bool isNew3DS, usize reserveVram);
 
+// **Linear memory somebody has still to ask for**, which the budget leaves alone:
+// the sound effects are committed one at a time while a world is already up. The
+// answer is asked for at every `vboBudget`. Null, the default, is none.
+void setLinearOwedQuery(usize (*query)());
+
 }  // namespace mc::ctr

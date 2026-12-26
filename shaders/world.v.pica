@@ -79,7 +79,11 @@
 ; is a floor for the corners of a large quad close to the camera. Both are set by
 ; Renderer::bindPipeline from the projection.
 .fvec seam
-.fvec seamDir[30]
+;
+; w is how far the corner is raised, which is zero for every cube. A snow layer's
+; vertices carry their cell's floor and entries past the thirtieth, whose w is the
+; layer's eighth of a block: see `cubeSeam` in core/mesh/vertex.hpp.
+.fvec seamDir[51]
 
 .out out_pos position
 .out out_uv  texcoord0
@@ -104,6 +108,7 @@
 
 	mov r0.xyz, in_xyz
 	mov r0.w,   ones
+	add r0.y,   seamDir[a0.x].w, r0.y  ; a snow layer's height, or zero
 
 	; The seam, before the position is transformed: k from this vertex's own
 	; view distance, then the corner moved by k along its direction. The

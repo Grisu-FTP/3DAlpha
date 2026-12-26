@@ -623,8 +623,10 @@ bool Renderer::buildOutlinePipeline(const void* shbin, u32 shbinSize)
     // 16 KB for the shadows, rebuilt each frame as the entity flames are.
     // See core/render/shadow_mesh.hpp.
     shadowVerts_ = linearAlloc(sizeof(mesh::DetailVertex) * usize(kMaxShadowVertices));
-    // 56 KB for the snow, rebuilt once a frame. See core/render/snow_mesh.hpp.
-    snowVerts_ = linearAlloc(sizeof(mesh::DetailVertex) * usize(render::kSnowMaxVertices));
+    // 56 KB for the snow's sheets and 384 KB for the near columns' flakes, rebuilt
+    // once a frame. See core/render/snow_mesh.hpp.
+    snowVerts_ = linearAlloc(sizeof(mesh::DetailVertex)
+                             * usize(render::kSnowMaxVertices + render::kSnowFlakeVertices));
     // 64 bytes for the block over the view; see setInsideBlock.
     insideBlockVerts_ =
         linearAlloc(sizeof(mesh::DetailVertex) * usize(render::kInsideBlockOverlayVertices));
@@ -1934,7 +1936,17 @@ void Renderer::drawSnow(int eye, const C3D_Mtx& viewProjection, i32 originChunkX
         view.originZ = oz;
         view.ticks = cloudTicks_;
         view.partial = itemPartial_;
-        snowVertices_ = render::buildSnow(*scene_.world, view, verts, render::kSnowMaxVertices);
+        view.radius = fancySnow_ ? render::kSnowRadius : render::kSnowRadiusFast;
+        // Columns the alpha test would throw away whole, and those out of view.
+        view.alphaRef = kAlphaTestRef;
+        if (hasEntityFrustum_) {
+            view.frustum = &entityFrustum_;
+            view.frustumChunkX = entityFrustumChunkX_;
+            view.frustumChunkZ = entityFrustumChunkZ_;
+        }
+        view.flakes = &snowFlakes_;
+        snowVertices_ = render::buildSnow(*scene_.world, view, verts,
+                                          render::kSnowMaxVertices + render::kSnowFlakeVertices);
         if (snowVertices_ >= 4) {
             GSPGPU_FlushDataCache(verts, sizeof(mesh::DetailVertex) * u32(snowVertices_));
         }
@@ -3134,18 +3146,16 @@ void Renderer::bindPipeline(const Pipeline& pipeline)
     // The corner basis, straight out of the table core meshes against -- so the
     // geometry shader cannot disagree with the 12-byte path about winding or
     // texture orientation, and there is no second copy of these numbers to keep
-    // in step. Eighteen writes twice a frame; see the note below on why this is
+    // in step. Thirty-three writes twice a frame; see the note below on why this is
     // not hoisted to init.
     if (&pipeline == &quadPipeline_) {
-        for (int face = 0; face < mesh::kFaceCount; ++face) {
-            const mesh::FaceBasis& b = mesh::kFaceBasis[face];
-            const int slot = uLocFaceBasis_ + face * 3;
-            C3D_FVUnifSet(GPU_VERTEX_SHADER, slot + 0, float(b.base[0]), float(b.base[1]),
-                          float(b.base[2]), mesh::kFaceShadeFloat[face]);
-            C3D_FVUnifSet(GPU_VERTEX_SHADER, slot + 1, float(b.e1[0]), float(b.e1[1]),
-                          float(b.e1[2]), float(b.uvSign));
-            C3D_FVUnifSet(GPU_VERTEX_SHADER, slot + 2, float(b.e2[0]), float(b.e2[1]),
-                          float(b.e2[2]), 0.0f);
+        // The snow layer's five kinds follow the six faces; see cubeKindBasis.
+        for (int kind = 0; kind < mesh::kCubeKindCount; ++kind) {
+            const mesh::CubeKindBasis b = mesh::cubeKindBasis(kind);
+            const int slot = uLocFaceBasis_ + kind * 3;
+            C3D_FVUnifSet(GPU_VERTEX_SHADER, slot + 0, b.base[0], b.base[1], b.base[2], b.shade);
+            C3D_FVUnifSet(GPU_VERTEX_SHADER, slot + 1, b.e1[0], b.e1[1], b.e1[2], b.uvSign);
+            C3D_FVUnifSet(GPU_VERTEX_SHADER, slot + 2, b.e2[0], b.e2[1], b.e2[2], b.rise);
         }
     }
 
@@ -3173,10 +3183,10 @@ void Renderer::bindPipeline(const Pipeline& pipeline)
                       kSeamFloorBlocks, 0.0f, 0.0f);
     }
     if (pipeline.uLocSeamDir >= 0) {
-        for (int seam = 0; seam < mesh::kSeamTableSize; ++seam) {
-            const mesh::SeamDirection d = mesh::seamDirection(seam);
-            C3D_FVUnifSet(GPU_VERTEX_SHADER, pipeline.uLocSeamDir + seam, float(d.x), float(d.y),
-                          float(d.z), 0.0f);
+        for (int seam = 0; seam < mesh::kCubeSeamCount; ++seam) {
+            const mesh::CubeSeam s = mesh::cubeSeam(seam);
+            C3D_FVUnifSet(GPU_VERTEX_SHADER, pipeline.uLocSeamDir + seam, float(s.direction.x),
+                          float(s.direction.y), float(s.direction.z), s.lift);
         }
     }
 
@@ -4927,12 +4937,9 @@ void Renderer::drawFrame(const Camera& camera, void* overlayContext, Overlay2D o
         return;
     }
 
-    // **The frame opened, so the GX queue is empty** -- `C3D_FrameBegin` does
-    // not return true before it is -- and every animated-tile copy queued
-    // since the last frame has finished reading its staging. That is the only
-    // point at which the staging can be handed out again; see
-    // `Atlas::tileStagingUsed_`.
-    atlas_.tileCopiesRetired();
+    // **The tiles that moved, first in the frame's queue**: the GX queue is empty
+    // here and nothing of this frame has been drawn. See `Atlas::flushTileCopies`.
+    atlas_.flushTileCopies();
 
     // **The ramp advances here and nowhere else** -- after a FrameBegin that
     // came back, which is the only proof the previous frame's list completed.

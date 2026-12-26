@@ -50,6 +50,7 @@
 #include "core/settings/control_scheme.hpp"
 #include "core/settings/online_privacy.hpp"
 #include "core/settings/sensitivity.hpp"
+#include "core/settings/stick_deadzone.hpp"
 #include "core/play/online.hpp"
 #include "core/play/online_share.hpp"
 #include "platform/ctr/radio_session.hpp"
@@ -163,6 +164,9 @@ struct MenuChoice {
     // and applies it to both look devices.
     int lookSensitivity = settings::kDefaultSensitivity;
 
+    // The C-Stick Deadzone row, in percent; see core/settings/stick_deadzone.hpp.
+    int stickDeadzone = settings::kDefaultStickDeadzone;
+
     // Which stick the shell reads movement off and which one it turns the view
     // with. The Controls row; see core/settings/control_scheme.hpp.
     settings::ControlScheme controlScheme = settings::ControlScheme::New3DS;
@@ -216,6 +220,9 @@ struct PauseChoice {
     // on this screen: a rate is something you set by feeling it, and feeling it
     // means looking around.
     int lookSensitivity = settings::kDefaultSensitivity;
+
+    // And the C-Stick Deadzone row, for the same reason.
+    int stickDeadzone = settings::kDefaultStickDeadzone;
 
     // And the Controls row, which is on this screen for exactly the same
     // reason: a player finds out which of the two Old schemes they want by
@@ -296,6 +303,11 @@ public:
     // The world list and the pack list are read here rather than in init(),
     // because this is the only entry point that shows either.
     MenuChoice run();
+
+    // One frame of the screen `run` would open on, without taking input. The
+    // boot shows it as soon as there is art to draw it with, and brings the
+    // sound up behind it.
+    void showFirstFrame() { present(); }
 
     // **The local session the player just joined**, once `run` has returned a
     // Join over Link::Local. The menu lets go of it entirely: the link, the
@@ -388,6 +400,7 @@ public:
         bool entityShadows = true;
         bool clouds = true;
         bool vignette = true;
+        bool fancySnow = true;
         bool showVersion = false;
     };
     const Graphics& graphics() const { return graphics_; }
@@ -645,6 +658,14 @@ private:
     void buildMiscInfo(int row);
     void buildWorldSettingsInfo(int row);
     void buildExtraSettingsInfo(int row);
+    // The same box for the question before a world is deleted: which world, its
+    // size when it is known, and what goes with it.
+    void buildConfirmDeleteInfo();
+
+    // The same box for the screens that ask or list rather than set: deleting a
+    // world or a jar, converting, a world's texture pack and picking a jar.
+    // False when `screen_` is not one of them.
+    bool paintNoticeInfo();
 
     // Why this console is silent, as one short line, or null when nothing is
     // wrong.
@@ -846,7 +867,10 @@ private:
     // and a pack with no dirt.png draws the dirt tile of its own terrain.png.
     // `force` re-reads the card even when the pack's name has not changed,
     // which is what a jar re-extracted over an existing pack needs.
-    void loadPackArt(bool force);
+    //
+    // `pack` is the active pack when the caller has it open already, which
+    // saves reading the archive off the card a second time.
+    void loadPackArt(bool force, texture::PackFiles* pack = nullptr);
 
     // Puts the decoded art on the GPU. Called on every visit to the menu,
     // because init() and shutdown() bracket each one and the textures go with
@@ -1374,6 +1398,9 @@ private:
     // turns exactly as it did before the row existed. See
     // core/settings/sensitivity.hpp.
     int lookSensitivity_ = settings::kDefaultSensitivity;
+
+    // The C-Stick Deadzone row, in percent of full deflection.
+    int stickDeadzone_ = settings::kDefaultStickDeadzone;
 
     // The Controls row: which stick walks and which one turns. The flag is the
     // settings file's "the player has never been asked" -- see

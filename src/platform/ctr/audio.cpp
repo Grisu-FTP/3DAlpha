@@ -137,6 +137,7 @@ void NdspBackend::shutdown()
         }
     }
     sampleCount_ = 0;
+    sampleBytes_ = 0;
     for (VoiceState& state : voiceState_) {
         state = VoiceState{};
     }
@@ -243,6 +244,7 @@ audio::SampleId NdspBackend::addSample(const audio::Sample& sample)
     samples_[sampleCount_] = LoadedSample{data, u32(frames), sample.channels,
                                           sample.sampleRate};
     ++sampleCount_;
+    sampleBytes_ += bytes;
     return id;
 }
 

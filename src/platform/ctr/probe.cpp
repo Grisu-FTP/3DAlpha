@@ -813,7 +813,7 @@ int runProbe(bool isNew3DS)
                 C3D_FVUnifSet(GPU_VERTEX_SHADER, slot + 1, float(b.e1[0]), float(b.e1[1]),
                               float(b.e1[2]), float(b.uvSign));
                 C3D_FVUnifSet(GPU_VERTEX_SHADER, slot + 2, float(b.e2[0]), float(b.e2[1]),
-                              float(b.e2[2]), 0.0f);
+                              float(b.e2[2]), 1.0f);
             }
             // The shader puts the fog amount in the colour's alpha and the
             // probe has no fog stage, so this is set to a constant 1: an alpha

@@ -16,6 +16,7 @@
 #include "core/settings/world_settings.hpp"
 #include "core/texture/background.hpp"
 #include "core/texture/jar_import.hpp"
+#include "core/texture/pack_files.hpp"
 #include "core/gui/version_dot.hpp"
 #include "core/texture/splash_text.hpp"
 #include "core/util/clock.hpp"
@@ -307,8 +308,9 @@ enum OptionsRow {
     // are what the player sees and how they see it; the pack and the skin are
     // what it is made of.
     kOptSensitivity,
-    // **Under the Sensitivity row, because it is the other half of the same
-    // question.** One says how fast the view turns; this one says what turns
+    kOptDeadzone,
+    // **Under the two look rows, because it is the other half of the same
+    // question.** They say how the view turns; this one says what turns
     // it. The pack and the skin below are what the world is made of, which is
     // a different thing to be looking for.
     kOptControls,
@@ -342,7 +344,7 @@ enum OptionsRow {
     kOptBack,
     kOptCount,
 };
-constexpr u8 kOptionsGroups[kOptCount] = {0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 3, 4, 4, 5};
+constexpr u8 kOptionsGroups[kOptCount] = {0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 3, 4, 4, 5};
 
 // **The Graphics page's rows.** The four the Switch's page has, all on by
 // default as a1.1.2's fancy graphics are.
@@ -351,10 +353,11 @@ enum GraphicsRow {
     kGfxShadows,
     kGfxClouds,
     kGfxVignette,
+    kGfxSnow,
     kGfxBack,
     kGfxCount,
 };
-constexpr u8 kGraphicsGroups[kGfxCount] = {0, 0, 0, 0, 1};
+constexpr u8 kGraphicsGroups[kGfxCount] = {0, 0, 0, 0, 0, 1};
 
 // **The Misc. Settings page's rows**, the Switch's page of the same name: the
 // version line, which is off by default.
@@ -579,6 +582,7 @@ const char* optionsTitle(int row)
     switch (row) {
     case kOptDistance: return "Render Distance";
     case kOptSensitivity: return "Camera Sensitivity";
+    case kOptDeadzone: return "C-Stick Deadzone";
     case kOptControls: return "Controls";
     case kOptPack:     return "Texture Pack";
     case kOptSkin:     return "Skin";
@@ -601,6 +605,7 @@ const char* graphicsTitle(int row)
     case kGfxShadows:  return "Entity Shadows";
     case kGfxClouds:   return "Clouds";
     case kGfxVignette: return "Vignette";
+    case kGfxSnow:     return "Falling Snow";
     default:           return "Back";
     }
 }
@@ -984,7 +989,8 @@ void Menu::ensureAtlas()
     // `run` always has something to hand `runGame`.
     const std::string path =
         packName_.empty() ? std::string() : texture::packPath(texture::kPacksDir, packName_);
-    const texture::PackError error = texture::buildAtlas(fs_, path, &atlas_);
+    texture::PackFiles pack(fs_, path);
+    const texture::PackError error = texture::buildAtlas(pack, &atlas_);
     if (error != texture::PackError::Ok) {
         // The saved pack is gone, or is on the card and will not decode -- a
         // truncated download, or a zip somebody edited. Falling back silently
@@ -1003,7 +1009,7 @@ void Menu::ensureAtlas()
     // index -- applying it here must not cost a walk of the packs folder.
     applySavedSkin();
 
-    loadPackArt(/*force=*/false);
+    loadPackArt(/*force=*/false, error == texture::PackError::Ok ? &pack : nullptr);
 }
 
 void Menu::refreshJars()
@@ -1036,7 +1042,8 @@ bool Menu::selectPack(int index)
     // through decoding must leave the player looking at the world they had,
     // not at an atlas that is half of one pack and half of another.
     texture::AtlasImage loaded;
-    const texture::PackError error = texture::buildAtlas(fs_, pack.path, &loaded);
+    texture::PackFiles files(fs_, pack.path);
+    const texture::PackError error = texture::buildAtlas(files, &loaded);
     if (error != texture::PackError::Ok) {
         message_ = texture::packErrorText(error);
         consoleDirty_ = true;
@@ -1057,13 +1064,13 @@ bool Menu::selectPack(int index)
     // Forced, because the pack's *name* is not what changed here: extracting a
     // jar a second time rewrites a pack in place, and the menu would otherwise
     // keep drawing with the font the old copy had.
-    loadPackArt(/*force=*/true);
+    loadPackArt(/*force=*/true, &files);
 
     saveSettings();
     return true;
 }
 
-void Menu::loadPackArt(bool force)
+void Menu::loadPackArt(bool force, texture::PackFiles* pack)
 {
     const std::string path =
         packName_.empty() ? std::string() : texture::packPath(texture::kPacksDir, packName_);
@@ -1076,7 +1083,8 @@ void Menu::loadPackArt(bool force)
         texture::PackWants wants;
         wants.gui = false;
         wants.windows = false;
-        texture::loadPackArt(fs_, path, atlas_, wants, &art_);
+        texture::PackFiles own(fs_, path);
+        texture::loadPackArt(pack != nullptr ? *pack : own, atlas_, wants, &art_);
         // The platform's list only stands in when the pack brought none.
         if (art_.splashes.empty()) {
             defaultSplashes(&art_.splashes);
@@ -1215,6 +1223,7 @@ void Menu::loadSettings()
     graphics_.entityShadows = saved.entityShadows;
     graphics_.clouds = saved.clouds;
     graphics_.vignette = saved.vignette;
+    graphics_.fancySnow = saved.fancySnow;
     graphics_.showVersion = saved.showVersion;
 
     // -1 is "not chosen yet"; the menu fills in a1.1.2's own default of 1.0F
@@ -1230,6 +1239,8 @@ void Menu::loadSettings()
     lookSensitivity_ = saved.lookSensitivity < 0
                            ? settings::kDefaultSensitivity
                            : settings::clampSensitivity(saved.lookSensitivity);
+    stickDeadzone_ = saved.stickDeadzone < 0 ? settings::kDefaultStickDeadzone
+                                             : settings::clampStickDeadzone(saved.stickDeadzone);
 
     // **No sentinel to clamp**, because every scheme is a real answer: the file
     // says whether it had one at all, and `initCommon` answers for a file that
@@ -1262,11 +1273,13 @@ void Menu::saveSettings()
     current.entityShadows = graphics_.entityShadows;
     current.clouds = graphics_.clouds;
     current.vignette = graphics_.vignette;
+    current.fancySnow = graphics_.fancySnow;
     current.showVersion = graphics_.showVersion;
     current.audio = audioEnabled_ ? 1 : 0;
     current.musicVolume = musicVolume_;
     current.soundVolume = soundVolume_;
     current.lookSensitivity = lookSensitivity_;
+    current.stickDeadzone = stickDeadzone_;
     current.controlScheme = controlScheme_;
     current.controlSchemeChosen = true;
     current.serverUrl = serverUrl_;
@@ -1497,6 +1510,13 @@ void Menu::buildGraphicsInfo(int row)
         appendf(&out, "§7misc/vignette.png. A pack without one\n");
         appendf(&out, "§7draws none.");
         break;
+    case kGfxSnow:
+        appendf(&out, "%s.\n", graphics_.fancySnow ? "Fancy" : "Fast");
+        appendf(&out, "§7How far out the snow falls in a winter\n");
+        appendf(&out, "§7world: ten blocks, or the five of\n");
+        appendf(&out, "§7a1.1.2's fast graphics. Fast raises the\n");
+        appendf(&out, "§7frame rate there.");
+        break;
     default:
         appendf(&out, "Return to Options.");
         break;
@@ -1552,6 +1572,13 @@ void Menu::buildOptionsInfo(int row)
                 int(settings::sensitivityGain(lookSensitivity_) * 100.0f + 0.5f));
         break;
     }
+    case kOptDeadzone:
+        appendf(&out, "How far the C-stick must be pushed\n");
+        appendf(&out, "before the view turns.\n");
+        appendf(&out, "§7Raise it if the view drifts on its own.\n");
+        appendf(&out, "§7Default: %d%%\n", settings::kDefaultStickDeadzone);
+        appendf(&out, "§7New 3DS or Circle Pad Pro only.");
+        break;
     case kOptControls: {
         // **The whole controls table, not a description of the row.** The two
         // lines that differ between the schemes are the two at the top, and
@@ -1789,6 +1816,108 @@ void Menu::buildWorldSettingsInfo(int row)
     }
 }
 
+void Menu::buildConfirmDeleteInfo()
+{
+    std::string& out = infoBody_;
+    out.clear();
+    appendf(&out, "§7World: §f%s\n", selectedWorldName_.c_str());
+    // Only when World Settings had finished measuring: leaving it for this
+    // screen stops the walk, so a size still missing here is not on its way.
+    if (selectedSizeKnown_) {
+        char onDisk[24];
+        formatBytes(selectedSize_.onDiskBytes, onDisk, sizeof(onDisk));
+        appendf(&out, "§7Size: §f%s\n", onDisk);
+    }
+    appendf(&out, "\nEverything you built, your items and\n");
+    appendf(&out, "this world's settings are deleted from\n");
+    appendf(&out, "the SD card.\n");
+    appendf(&out, "\n§cThis cannot be undone.\n");
+    appendf(&out, "\n§7To keep a backup, go back and use Copy\n");
+    appendf(&out, "§7first.");
+}
+
+bool Menu::paintNoticeInfo()
+{
+    std::string& out = infoBody_;
+    switch (screen_) {
+    case Screen::ConfirmDelete:
+        buildConfirmDeleteInfo();
+        paintSettingInfo("Delete World", RowKind::Action, "A: Delete   B: Keep");
+        return true;
+
+    case Screen::ConfirmConvert: {
+        const bool toPacked = convertTarget_ == world::WorldFormat::Packed;
+        out.clear();
+        appendf(&out, "§7World: §f%s\n", selectedWorldName_.c_str());
+        if (toPacked) {
+            appendf(&out, "\nRewrites every file in this world into\n");
+            appendf(&out, "the packed format. Only 3DAlpha can\n");
+            appendf(&out, "open it then; it can be unpacked again.\n");
+        } else {
+            appendf(&out, "\nRewrites every file in this world back\n");
+            appendf(&out, "into a standard Minecraft save, which\n");
+            appendf(&out, "opens on a PC.\n");
+        }
+        appendf(&out, "\n§eNothing is lost either way.\n");
+        appendf(&out, "§7Files this format does not understand\n");
+        appendf(&out, "§7are carried across untouched, and every\n");
+        appendf(&out, "§7chunk is read back and checked before\n");
+        appendf(&out, "§7the old copy is removed.");
+        paintSettingInfo(toPacked ? "Pack World" : "Unpack World", RowKind::Action,
+                         "A: Convert   B: Cancel");
+        return true;
+    }
+
+    case Screen::WorldPack:
+        out.clear();
+        appendf(&out, "The texture pack this world is drawn\n");
+        appendf(&out, "with.\n");
+        appendf(&out, "\n§eDefault §ffollows the pack chosen in\n");
+        appendf(&out, "Options, as every world does until it is\n");
+        appendf(&out, "told otherwise.\n");
+        appendf(&out, "\n§7Applies only to this World.");
+        paintSettingInfo("World Texture Pack", RowKind::Action, "A: Use   B: Back");
+        return true;
+
+    case Screen::PickJar:
+        out.clear();
+        if (jars_.empty()) {
+            appendf(&out, "There are no .jar files on the card.\n");
+            appendf(&out, "\nCopy your own Minecraft jar to one of\n");
+            appendf(&out, "these folders and come back:\n");
+            appendf(&out, "§e%s/\n", texture::kPacksDir);
+            appendf(&out, "§e%s/\n", kRootDir);
+            appendf(&out, "\n§7Nothing is downloaded and nothing is\n");
+            appendf(&out, "§7sent anywhere.");
+        } else {
+            appendf(&out, "Makes a texture pack from the pictures\n");
+            appendf(&out, "in a Minecraft jar.\n");
+            appendf(&out, "\n§7The pack is written to\n");
+            appendf(&out, "§e%s/\n", texture::kPacksDir);
+            appendf(&out, "§7The jar itself is only read.");
+        }
+        paintSettingInfo("Extract from a Jar", RowKind::Action,
+                         jars_.empty() ? "B: Back" : "A: Extract   B: Back");
+        return true;
+
+    case Screen::ConfirmDeleteJar: {
+        const usize slash = importedJar_.find_last_of('/');
+        out.clear();
+        appendf(&out, "§7Jar: §f%s\n",
+                importedJar_.c_str() + (slash == std::string::npos ? 0 : slash + 1));
+        appendf(&out, "\nThe texture pack has been written, read\n");
+        appendf(&out, "back and checked. 3DAlpha does not need\n");
+        appendf(&out, "the jar any more.\n");
+        appendf(&out, "\n§cDeleting it cannot be undone.");
+        paintSettingInfo("Delete Jar", RowKind::Action, "A: Delete   B: Keep");
+        return true;
+    }
+
+    default:
+        return false;
+    }
+}
+
 void Menu::printConsoleHelp()
 {
     if (!consoleDirty_ && printedScreen_ == screen_) {
@@ -1880,6 +2009,10 @@ void Menu::printConsoleHelp()
         return;
     }
 
+    if (paintNoticeInfo()) {
+        return;
+    }
+
     // **The three preview screens draw the bottom screen on the GPU** on the
     // main menu, and say what they need to under the picture.
     if (preview_ != nullptr && preview_->screen() != PreviewScreen::None) {
@@ -1958,32 +2091,14 @@ void Menu::printConsoleHelp()
     case Screen::WorldSettings:
     case Screen::ExtraSettings:
     case Screen::CreateWorld:
-        break;  // painted above, not printed
+    case Screen::ConfirmDelete:
+    case Screen::ConfirmDeleteJar:
+    case Screen::ConfirmConvert:
     case Screen::WorldPack:
-        std::printf("Up/Down  choose a pack\n");
-        std::printf("A        use it for this world\n");
-        std::printf("B        back\n\n");
-        std::printf("\x1b[33mDefault\x1b[0m is not a pack: it means this\n");
-        std::printf("world follows whatever the console is\n");
-        std::printf("set to on the Options screen, which is\n");
-        std::printf("what every world does until it is told\n");
-        std::printf("otherwise.\n\n");
-        std::printf("The choice is written into this world's\n");
-        std::printf("alpha.ini and applies to nothing else.\n");
-        break;
+    case Screen::PickJar:
+        break;  // painted above, not printed
     case Screen::MovePanorama:
         break;  // the diorama has the bottom screen
-    case Screen::ConfirmConvert:
-        std::printf("Converting rewrites every file in\n");
-        std::printf("the world into the other shape.\n\n");
-        std::printf("\x1b[33mNothing is lost either way.\x1b[0m Files\n");
-        std::printf("this format does not understand are\n");
-        std::printf("carried across untouched, and every\n");
-        std::printf("chunk is read back and checked\n");
-        std::printf("before the old copy is removed.\n\n");
-        std::printf("A  convert it\n");
-        std::printf("B  leave it alone\n");
-        break;
     case Screen::Skins:
         std::printf("Up/Down     choose a skin\n");
         std::printf("A           use it\n");
@@ -2035,37 +2150,6 @@ void Menu::printConsoleHelp()
         std::printf("A pack's gui, font and mob textures\n");
         std::printf("are kept but nothing reads them yet.\n");
         break;
-    case Screen::PickJar:
-        std::printf("Up/Down  choose a jar\n");
-        std::printf("A        extract it\n");
-        std::printf("B        back\n\n");
-        if (jars_.empty()) {
-            std::printf("There are no .jar files in\n");
-            std::printf("  \x1b[33m%s/\x1b[0m\n", texture::kPacksDir);
-            std::printf("or\n");
-            std::printf("  \x1b[33m%s/\x1b[0m\n\n", kRootDir);
-            std::printf("Copy your own Minecraft jar to one\n");
-            std::printf("of them. Nothing is downloaded and\n");
-            std::printf("nothing is sent anywhere.\n");
-        } else {
-            std::printf("The PNGs are copied out of the jar\n");
-            std::printf("into a pack zip beside it. The jar\n");
-            std::printf("itself is only read.\n");
-        }
-        break;
-    case Screen::ConfirmDeleteJar:
-        std::printf("The pack has been written and read\n");
-        std::printf("back, and it works. The jar is not\n");
-        std::printf("needed any more.\n\n");
-        std::printf("\x1b[31mDeleting it cannot be undone.\x1b[0m\n\n");
-        std::printf("A  delete the jar\n");
-        std::printf("B  keep it\n");
-        break;
-    case Screen::ConfirmDelete:
-        std::printf("\x1b[31mDeleting a world cannot be undone.\x1b[0m\n\n");
-        std::printf("A  delete it\n");
-        std::printf("B  keep it\n");
-        break;
     }
 
     if (message_ != nullptr) {
@@ -2082,7 +2166,13 @@ MenuChoice Menu::run()
     // pay for one. recoverConversions rides along with it, which is right: a
     // conversion interrupted by a flat battery is settled the next time the
     // saves folder is looked at, and that is here.
-    refreshWorlds();
+    //
+    // **Not for the title screen**, which shows no world: opening the list from
+    // it reads the card anyway, and the first menu after a boot used to wait for
+    // a level.dat per world before it drew anything.
+    if (screen_ != Screen::Title) {
+        refreshWorlds();
+    }
 
     while (aptMainLoop()) {
         // **Between the frame that said "Searching" and the search.** The scan
@@ -2218,6 +2308,7 @@ MenuChoice Menu::run()
             choice.autosaveSeconds = autosaveSeconds_;
             choice.chunkCacheMB = chunkCacheMB_;
             choice.lookSensitivity = lookSensitivity_;
+            choice.stickDeadzone = stickDeadzone_;
             choice.controlScheme = controlScheme_;
             choice.atlas = atlas_;
             return choice;
@@ -2233,6 +2324,7 @@ MenuChoice Menu::run()
     choice.autosaveSeconds = autosaveSeconds_;
     choice.chunkCacheMB = chunkCacheMB_;
     choice.lookSensitivity = lookSensitivity_;
+    choice.stickDeadzone = stickDeadzone_;
     choice.controlScheme = controlScheme_;
     choice.atlas = atlas_;
     return choice;
@@ -2373,6 +2465,7 @@ PauseChoice Menu::endPause()
     pauseChoice_.renderDistance = renderDistance_;
     pauseChoice_.autosaveSeconds = autosaveSeconds_;
     pauseChoice_.lookSensitivity = lookSensitivity_;
+    pauseChoice_.stickDeadzone = stickDeadzone_;
     pauseChoice_.controlScheme = controlScheme_;
     pauseChoice_.atlasChanged = packRevision_ != pauseRevisionAtEntry_;
     return pauseChoice_;
@@ -2733,6 +2826,7 @@ void Menu::handleGraphics(u32 down)
                  : graphicsCursor_ == kGfxShadows  ? &graphics_.entityShadows
                  : graphicsCursor_ == kGfxClouds   ? &graphics_.clouds
                  : graphicsCursor_ == kGfxVignette ? &graphics_.vignette
+                 : graphicsCursor_ == kGfxSnow     ? &graphics_.fancySnow
                                                    : nullptr;
     if (flag != nullptr && (down & (kLeft | kRight | KEY_A)) != 0) {
         *flag = !*flag;
@@ -2844,6 +2938,22 @@ void Menu::handleOptions(u32 down)
                                                           + settings::kSensitivityStep);
         }
         if (lookSensitivity_ != previous) {
+            playClick();
+            saveSettings();
+        }
+        break;
+    }
+    case kOptDeadzone: {
+        const int previous = stickDeadzone_;
+        if ((down & kLeft) != 0) {
+            stickDeadzone_ = settings::clampStickDeadzone(stickDeadzone_
+                                                          - settings::kStickDeadzoneStep);
+        }
+        if ((down & kRight) != 0) {
+            stickDeadzone_ = settings::clampStickDeadzone(stickDeadzone_
+                                                          + settings::kStickDeadzoneStep);
+        }
+        if (stickDeadzone_ != previous) {
             playClick();
             saveSettings();
         }
@@ -5576,9 +5686,13 @@ void Menu::drawOptions()
     char sensitivity[24];
     settings::sensitivityLabel(lookSensitivity_, sensitivity, sizeof(sensitivity));
 
+    char deadzone[16];
+    std::snprintf(deadzone, sizeof(deadzone), "%d%%", stickDeadzone_);
+
     SettingRowView rows[kOptCount];
     rows[kOptDistance] = {"Render distance:", distance, false};
     rows[kOptSensitivity] = {"Sensitivity:", sensitivity, false};
+    rows[kOptDeadzone] = {"C-Stick Deadzone:", deadzone, false};
     rows[kOptControls] = {"Controls:", settings::controlSchemeLabel(controlScheme_), false};
     rows[kOptPack] = {"Texture Pack:", packLabel(), false};
     rows[kOptSkin] = {"Skin:", skinLabel(), false};
@@ -5607,6 +5721,7 @@ void Menu::drawGraphics()
     rows[kGfxShadows] = onOffRow("Entity shadows:", graphics_.entityShadows);
     rows[kGfxClouds] = onOffRow("Clouds:", graphics_.clouds);
     rows[kGfxVignette] = onOffRow("Vignette:", graphics_.vignette);
+    rows[kGfxSnow] = {"Falling snow:", graphics_.fancySnow ? "Fancy" : "Fast", false};
     rows[kGfxBack] = {"Back", nullptr, false};
     drawSettingsRows(rows, kGraphicsGroups, kGfxCount, graphicsCursor_, graphicsScroll_,
                      kOptionsTop);

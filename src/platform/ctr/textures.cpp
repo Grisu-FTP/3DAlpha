@@ -1,6 +1,7 @@
 #include "platform/ctr/textures.hpp"
 
 #include "core/mesh/cube_atlas.hpp"
+#include "core/texture/tile_upload.hpp"
 #include "core/texture/tiled.hpp"
 #include "core/world/daylight.hpp"
 
@@ -170,17 +171,7 @@ bool Atlas::init(const texture::AtlasImage& image)
     // that used to do them lost a row. `tiledOffsetFlipped` is the whole of it:
     // source row 0 -- terrain.png's top row -- lands in the last row of memory,
     // which is the row `v = 0` samples.
-    const u8* src = image.rgba.data();
-    for (u32 y = 0; y < u32(kAtlasEdge); ++y) {
-        for (u32 x = 0; x < u32(kAtlasEdge); ++x) {
-            const usize i = usize(y) * kAtlasEdge + x;
-            const u8 r = src[i * 4 + 0];
-            const u8 g = src[i * 4 + 1];
-            const u8 b = src[i * 4 + 2];
-            const u8 a = src[i * 4 + 3];
-            tiled[tiledOffsetFlipped(x, y, kAtlasEdge, kAtlasEdge)] = rgba(r, g, b, a);
-        }
-    }
+    texture::tileSheetFlipped(image.rgba.data(), kAtlasEdge, kAtlasEdge, tiled);
 
     uploadTiled(tiled, &tex_, size);
 
@@ -229,18 +220,7 @@ bool Atlas::initCube(const texture::AtlasImage& image, u32* spare, u32* shared)
         const u32 top = band * kCubeBandRows;
         const u32 base = (kCubeEdge - kCubeBandRows - top) * kCubeEdge;
 
-        for (u32 y = top; y < top + kCubeBandRows; ++y) {
-            for (u32 x = 0; x < kCubeEdge; ++x) {
-                int ax = 0;
-                int ay = 0;
-                u32 texel = rgba(0, 0, 0, 0);
-                if (mesh::cubeAtlasSource(int(x), int(y), &ax, &ay)) {
-                    const usize i = (usize(ay) * kAtlasEdge + usize(ax)) * 4;
-                    texel = rgba(src[i + 0], src[i + 1], src[i + 2], src[i + 3]);
-                }
-                staging[texture::tiledOffsetFlipped(x, y, kCubeEdge, kCubeEdge) - base] = texel;
-            }
-        }
+        texture::tileCubeAtlasRows(src, top, kCubeBandRows, staging);
 
         GSPGPU_FlushDataCache(staging, u32(kCubeBandBytes));
         if (cubeInVram_) {
@@ -302,14 +282,7 @@ bool Atlas::initItems(const texture::AtlasImage& image)
     // block atlas gets, for the same three reasons -- and it has to be the
     // same, because the mesher's UV convention does not know which sheet it is
     // sampling.
-    const u8* src = image.itemsRgba.data();
-    for (u32 y = 0; y < u32(kAtlasEdge); ++y) {
-        for (u32 x = 0; x < u32(kAtlasEdge); ++x) {
-            const usize i = usize(y) * kAtlasEdge + x;
-            tiled[tiledOffsetFlipped(x, y, kAtlasEdge, kAtlasEdge)] =
-                rgba(src[i * 4 + 0], src[i * 4 + 1], src[i * 4 + 2], src[i * 4 + 3]);
-        }
-    }
+    texture::tileSheetFlipped(image.itemsRgba.data(), kAtlasEdge, kAtlasEdge, tiled);
 
     uploadTiled(tiled, &items_, size);
     linearFree(tiled);
@@ -343,14 +316,7 @@ bool Atlas::uploadSheet(C3D_Tex* tex, const u8* pixels, int width, int height)
     // flip every other sheet gets. It has to be the same: the vertex format's
     // UV convention does not know which texture it is sampling, so a sheet
     // uploaded any other way would be upside down against the same numbers.
-    for (u32 y = 0; y < u32(height); ++y) {
-        for (u32 x = 0; x < u32(width); ++x) {
-            const usize i = usize(y) * usize(width) + x;
-            tiled[tiledOffsetFlipped(x, y, u32(width), u32(height))] =
-                rgba(pixels[i * 4 + 0], pixels[i * 4 + 1], pixels[i * 4 + 2],
-                     pixels[i * 4 + 3]);
-        }
-    }
+    texture::tileSheetFlipped(pixels, u32(width), u32(height), tiled);
 
     uploadTiled(tiled, tex, size);
     linearFree(tiled);
@@ -487,8 +453,68 @@ bool Atlas::initClouds(const std::vector<u8>& sheet)
 
 bool Atlas::initSnow(const std::vector<u8>& sheet)
 {
-    return initRepeatingSheet(&snow_, &snowReady_, sheet, texture::kSnowSheetWidth,
-                              texture::kSnowSheetHeight);
+    // **Its own upload, because this is the texture most of the screen is shaded
+    // from and almost none of it shows.** The falling snow covers every pixel
+    // some ten times over, from a sheet that is one texel in a hundred flakes,
+    // and a few blocks out each pixel reads a texel nowhere near the last one's.
+    // So it is kept small for the texture cache: a byte a texel where the sheet
+    // is grey enough, and mip levels that pick texels instead of blending them.
+    // See `texture::buildSnowLevel`.
+    if (snowReady_) {
+        C3D_TexDelete(&snow_);
+        snowReady_ = false;
+    }
+    if (sheet.size() != texture::kSnowSheetBytes) {
+        return false;
+    }
+    constexpr int kWidth = texture::kSnowSheetWidth;
+    constexpr int kHeight = texture::kSnowSheetHeight;
+    // A quarter each way, 16 x 64. An eighth would hold two flakes, and the
+    // pattern would show.
+    constexpr int kSmallest = 2;
+    const bool grey = texture::snowSheetFitsFourBits(sheet.data(), kWidth, kHeight);
+
+    C3D_TexInitParams params{};
+    params.width = u16(kWidth);
+    params.height = u16(kHeight);
+    params.maxLevel = kSmallest;
+    params.format = grey ? GPU_LA4 : GPU_RGBA8;
+    params.type = GPU_TEX_2D;
+    // Linear memory, so that `C3D_TexLoadImage` is a plain copy and the staging
+    // below can be an ordinary vector.
+    params.onVram = false;
+    if (!C3D_TexInitWithParams(&snow_, nullptr, params)) {
+        return false;
+    }
+
+    std::vector<u8> level;
+    std::vector<u8> tiled;
+    for (int n = 0; n <= kSmallest; ++n) {
+        texture::buildSnowLevel(sheet.data(), kWidth, kHeight, n, &level);
+        const u32 width = u32(kWidth >> n);
+        const u32 height = u32(kHeight >> n);
+        tiled.resize(usize(width) * height * (grey ? 1 : 4));
+        for (u32 y = 0; y < height; ++y) {
+            for (u32 x = 0; x < width; ++x) {
+                const u8* texel = &level[(usize(y) * width + x) * 4];
+                const usize at = tiledOffsetFlipped(x, y, width, height);
+                if (grey) {
+                    tiled[at] = u8((texel[0] / 17) << 4 | texel[3] / 17);
+                } else {
+                    const u32 word = rgba(texel[0], texel[1], texel[2], texel[3]);
+                    std::memcpy(&tiled[at * 4], &word, sizeof(word));
+                }
+            }
+        }
+        C3D_TexLoadImage(&snow_, tiled.data(), GPU_TEXFACE_2D, n);
+    }
+    C3D_TexFlush(&snow_);
+
+    C3D_TexSetFilter(&snow_, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetFilterMipmap(&snow_, GPU_NEAREST);
+    C3D_TexSetWrap(&snow_, GPU_REPEAT, GPU_REPEAT);
+    snowReady_ = true;
+    return true;
 }
 
 bool Atlas::initCloudRamp()
@@ -733,17 +759,20 @@ bool Atlas::writeTile(C3D_Tex* target, bool vram, u32 column, u32 row, u32 edge,
     }
     if (tileStaging_ == nullptr) {
         tileStaging_ = static_cast<u32*>(
-            linearAlloc(texture::kTileWords * kTileStagingTiles * sizeof(u32)));
+            linearAlloc(texture::kTileWords * kTileStagingTiles * 2 * sizeof(u32)));
         if (tileStaging_ == nullptr) {
             return false;
         }
     }
-    // **Fresh words for every push**, never the last push's: its copy may still
-    // be reading them. See `tileStagingUsed_`.
-    if (tileStagingUsed_ + int(across) > kTileStagingTiles) {
+    // **Fresh words for every push**, never the last push's: its copy has not
+    // been made yet. See `tileStagingUsed_`.
+    if (tileStagingUsed_ + int(across) > kTileStagingTiles
+        || (vram && tileCopyCount_ + 2 > kMaxTileCopies)) {
         return false;
     }
-    u32* staging = tileStaging_ + u32(tileStagingUsed_) * texture::kTileWords;
+    u32* staging = tileStaging_
+                   + u32(tileStagingHalf_ * kTileStagingTiles + tileStagingUsed_)
+                         * texture::kTileWords;
     tileStagingUsed_ += int(across);
 
     const texture::TileRuns runs = texture::tileRunsFlipped(column, row, edge);
@@ -793,15 +822,28 @@ bool Atlas::writeTile(C3D_Tex* target, bool vram, u32 column, u32 row, u32 edge,
         // 512 bytes per tile in the run each. Flag 8 is the raw copy: no
         // tiling, no format conversion, nothing with an orientation left to get
         // wrong, which is the lesson the whole-atlas upload above was rewritten
-        // for.
-        C3D_SyncTextureCopy(firstHalves, 0, dst + runs.first, 0, runBytes, 8);
-        C3D_SyncTextureCopy(secondHalves, 0, dst + runs.second, 0, runBytes, 8);
+        // for. Made by `flushTileCopies`, once the frame is open.
+        tileCopies_[tileCopyCount_++] = {firstHalves, dst + runs.first, runBytes};
+        tileCopies_[tileCopyCount_++] = {secondHalves, dst + runs.second, runBytes};
     } else {
         std::memcpy(dst + runs.first, firstHalves, runBytes);
         std::memcpy(dst + runs.second, secondHalves, runBytes);
         C3D_TexFlush(target);
     }
     return true;
+}
+
+void Atlas::flushTileCopies()
+{
+    if (tileCopyCount_ > 0) {
+        for (int i = 0; i < tileCopyCount_; ++i) {
+            const TileCopy& copy = tileCopies_[i];
+            C3D_SyncTextureCopy(copy.from, 0, copy.to, 0, copy.bytes, 8);
+        }
+        tileCopyCount_ = 0;
+        tileStagingHalf_ ^= 1;
+    }
+    tileStagingUsed_ = 0;
 }
 
 bool Atlas::updateEntityPage(int slot, const u8* page)
@@ -844,6 +886,8 @@ bool Atlas::updateEntityPage(int slot, const u8* page)
 
 void Atlas::shutdown()
 {
+    tileCopyCount_ = 0;  // they are for a texture that is going
+    tileStagingUsed_ = 0;
     if (tileStaging_ != nullptr) {
         linearFree(tileStaging_);
         tileStaging_ = nullptr;

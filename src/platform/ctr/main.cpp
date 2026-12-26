@@ -60,6 +60,7 @@
 #include "core/render/world_streamer.hpp"
 #include "core/settings/control_scheme.hpp"
 #include "core/settings/sensitivity.hpp"
+#include "core/settings/stick_deadzone.hpp"
 #include "core/texture/animated_tiles.hpp"
 #include "core/texture/tile_alpha.hpp"
 #include "core/tick/tick_timer.hpp"
@@ -194,19 +195,15 @@ void drawSaveProgress(void* context, const char* stage, u32 done, u32 total)
 
 // An analogue axis as -1..1, with the deadzone taken out.
 //
-// Both sticks rest a little off centre on most consoles, so anything under a
-// tenth of full deflection is treated as no input at all. 156 is full
-// deflection for the circle pad; the C-stick reports the same scale through
-// ir:rst.
-float axis(s16 raw)
+// Both sticks rest a little off centre on most consoles. 156 is full deflection
+// for the circle pad; the C-stick reports the same scale through ir:rst.
+float axis(s16 raw, float deadzone)
 {
-    constexpr float kDeadzone = 0.1f;
-    const float value = float(raw) / 156.0f;
-    if (value > -kDeadzone && value < kDeadzone) {
-        return 0.0f;
-    }
-    return value < -1.0f ? -1.0f : (value > 1.0f ? 1.0f : value);
+    return mc::settings::applyStickDeadzone(float(raw) / 156.0f, deadzone);
 }
+
+// The circle pad's, always: the Options row is the C-stick's alone.
+constexpr float kDefaultDeadzone = float(mc::settings::kDefaultStickDeadzone) / 100.0f;
 
 // **A two-axis reading off whichever device the Controls row named**, in the
 // circle pad's own convention: +x right, +y up (away from the player), each
@@ -228,7 +225,8 @@ float axis(s16 raw)
 // **SELECT takes the d-pad back.** SELECT + d-pad tunes the 3D, and under the
 // two Old schemes that d-pad is also walking or turning; without this the world
 // would spin while the stereo was being dialled in.
-void readStick(mc::settings::Stick stick, u32 held, float* x, float* y)
+void readStick(mc::settings::Stick stick, u32 held, float* x, float* y,
+               float deadzone = kDefaultDeadzone)
 {
     if (stick == mc::settings::Stick::Dpad) {
         if ((held & KEY_SELECT) != 0) {
@@ -247,8 +245,8 @@ void readStick(mc::settings::Stick stick, u32 held, float* x, float* y)
     } else {
         hidCircleRead(&pad);
     }
-    *x = axis(pad.dx);
-    *y = axis(pad.dy);
+    *x = axis(pad.dx, deadzone);
+    *y = axis(pad.dy, deadzone);
 }
 
 // The two ways the body's inputs are asked for by the frame loop: what a person's
@@ -383,7 +381,7 @@ void lookWithTouch(ctr::Camera& camera, bool* dragging, touchPosition* last, int
 // makes a d-pad usable here at all -- a held direction is a steady turn rather
 // than a jump.
 void lookWithStick(ctr::Camera& camera, float dt, float gain, mc::settings::Stick stick,
-                   u32 held)
+                   u32 held, float deadzone = kDefaultDeadzone)
 {
     // Radians a second at full deflection. About 100 degrees, which is a little
     // brisker than the original's default mouse sensitivity and reads as normal
@@ -392,7 +390,7 @@ void lookWithStick(ctr::Camera& camera, float dt, float gain, mc::settings::Stic
 
     float x = 0.0f;
     float y = 0.0f;
-    readStick(stick, held, &x, &y);
+    readStick(stick, held, &x, &y, deadzone);
 
     camera.yaw += x * kTurnRate * gain * dt;
     // Push up, look up. Positive pitch looks down, so this subtracts.
@@ -686,19 +684,11 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // copy 256 KB of it.
     config.atlas = &choice.atlas;
 
-    // **The effects the boot left decoding in the background, finished before
-    // the renderer measures linear memory.** Its VBO pool is sized from what is
-    // free, so a sample committed after it would take memory the pool counted
-    // on. By the time a player has picked a world this is almost always over
-    // already; if not, it is the tail of what the first menu used to wait for
-    // in full. See preloadInterfaceSounds.
-    if (sound.preloading()) {
-        std::printf("Loading sounds...\n");
-        while (sound.preloading()) {
-            sound.pumpPreload();
-            svcSleepThread(1000000LL);
-        }
-    }
+    // **The effects the boot left decoding go on decoding under the world.** This
+    // used to wait here for the last of them, because the renderer sizes its VBO
+    // pool from the linear memory that is free. The pool leaves room for what is
+    // still to come instead -- see effectsOwed -- and an effect asked for before
+    // its turn is silent, as it is in the menu. `sound.update()` commits them.
 
     ctr::Renderer renderer;
     if (!renderer.init(config, isNew3DS)) {
@@ -755,10 +745,6 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // and it is per-world because the answer can differ between two worlds on
     // the same console -- a thread that failed to start on core 2 falls back.
     gWorkerOnCore2 = false;
-
-    // How much newlib heap is left, for the one thing that can usefully spend
-    // it: the cache's cap on world owed to the card. See heap.hpp.
-    mc::setHeapFreeQuery(&ctr::heapFreeBytes);
 
     // **The chunk cache, which is what keeps the card off the render thread.**
     //
@@ -1031,6 +1017,8 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // Greedy meshing the same way, and for the same reason: it has to be
         // what the page says before the first section is meshed.
         world.setGreedy(settings.greedyMeshing, renderer.chunks());
+        // This renderer's cube programs draw a snow layer, so it merges too.
+        world.setSnowLayersInCubes(true, renderer.chunks());
         // Whether a snow layer hides what is under it depends on the pack's snow.
         if (!choice.atlas.empty()) {
             world.setSnowHidesFloor(!texture::snowLayerHasHoles(choice.atlas.rgba.data()),
@@ -1070,6 +1058,8 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
     // row moves and not twice a frame; `applyPause` puts a new one here without
     // the world being closed. See core/settings/sensitivity.hpp.
     float lookGain = settings::sensitivityGain(choice.lookSensitivity);
+    // The C-Stick Deadzone row, as a fraction, and live in the same way.
+    float cstickDeadzone = float(choice.stickDeadzone) / 100.0f;
 
     // **The Controls row, live.** Like the gain above it, `applyPause` puts a
     // new one here without the world being closed -- which is the point of the
@@ -1390,6 +1380,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // is on the pause menu precisely so it can be: a look rate is set by
         // feeling it, and feeling it means going back to the world and turning.
         lookGain = settings::sensitivityGain(paused.lookSensitivity);
+        cstickDeadzone = float(paused.stickDeadzone) / 100.0f;
         controls = paused.controlScheme;
 
         return false;
@@ -1713,7 +1704,8 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
             // than reassigning it, and nothing else wants it.
             const settings::Stick lookStick = settings::lookStick(controls);
             if (haveCstick) {
-                lookWithStick(camera, dt, lookGain, settings::Stick::CStick, stickHeld);
+                lookWithStick(camera, dt, lookGain, settings::Stick::CStick, stickHeld,
+                              cstickDeadzone);
             }
 
             // **And then the scheme's own look device, if it is not that one.**
@@ -1993,7 +1985,7 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         // included in the third-person views.
         renderer.setScene(game->scene(), view, partial, &menu.fontImage());
         renderer.setShadows(menu.graphics().entityShadows);
-        renderer.setWeather(menu.graphics().clouds);
+        renderer.setWeather(menu.graphics().clouds, menu.graphics().fancySnow);
         renderer.setChat(chat.get(), &menu.fontImage());
         renderer.setRecordMessage(&game->recordMessage(), partial);
         renderer.setVersionText(menu.graphics().showVersion ? mcver::kDisplay : nullptr);
@@ -2256,40 +2248,39 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
 // given back around each visit, so the 400x240 colour buffer and its depth
 // buffer are not sitting in VRAM while the atlas and the VBO pool are measured
 // against what is left.
-// The click, on a thread that can hold Tremor. Joined immediately: this is
-// not concurrency, it is borrowing a stack. See the call site.
-void preloadOnWorker(void* arg)
+// What the effects still decoding will take of linear memory, for the VBO pool to
+// leave alone. The whole set against a real resources folder is 110 samples and
+// 7 MB; a set that is larger eats into the pool's own margin.
+constexpr usize kEffectBytes = 8u << 20;
+const mc::audio::SoundEngine* gSound = nullptr;
+const ctr::NdspBackend* gAudio = nullptr;
+
+usize effectsOwed()
 {
-    static_cast<mc::audio::SoundEngine*>(arg)->preloadSound("random.click");
+    if (gSound == nullptr || !gSound->preloading() || !gAudio->available()) {
+        return 0;
+    }
+    const usize held = gAudio->sampleBytes();
+    return held < kEffectBytes ? kEffectBytes - held : 0;
 }
 
-void preloadInterfaceSounds(mc::audio::SoundEngine& sound)
+// **The resources folder, and every effect in it, behind the menu.** All of it is
+// card and decoder work, and none of it is needed to draw a menu: the walk of the
+// folder is a few card operations per directory, and the effects are 110 files
+// through Tremor. The audio worker does both -- it is also the one thread with a
+// stack Tremor fits on, a 3DSX's main one being 32 KB -- and `pumpPreload`, which
+// the menu and `sound.update()` call once a frame, takes what is ready. The click
+// is the first on the list; a button pressed before it is in is silent.
+//
+// It finds nothing when the player has no resources folder, and the game is
+// silent: the same as a missing dspfirm.cdc. See core/audio/effect_preload.hpp.
+void loadSoundsBehindTheMenu(mc::audio::SoundEngine& sound)
 {
-    mc::WorkerSpawn spawn = mc::workerSpawn();
-    mc::WorkerJoin join = mc::workerJoin();
-    void* handle = spawn != nullptr ? spawn(&preloadOnWorker, &sound, mc::WorkerRole::Audio)
-                                    : nullptr;
-    if (handle == nullptr) {
-        // No thread to borrow. Decoding here anyway would risk the main stack,
-        // and silent menus are a degradation this subsystem already has a name
-        // for -- so the sounds simply do not load, and the Sound screen says
-        // the click was found but would not decode.
-        return;
+    const std::string root = std::string(mc::audio::kResourcesDir) + "/" + mcver::kResources;
+    if (!sound.startPreload(&mc::audio::preloadEffects, root)) {
+        // No worker, so no effects -- but the music has a thread of its own.
+        sound.loadResources(root);
     }
-    if (join != nullptr) {
-        join(handle);
-    }
-
-    // **Everything else while the menu is up.** Every effect key this build
-    // can name -- one list, shared with the host harness that measures it; see
-    // core/audio/effect_preload.hpp -- used to be decoded here, joined, before
-    // the first menu: 110 files and 7 MB of PCM through Tremor, with the top
-    // screen black. Now it is decoded on the audio worker in the background and
-    // committed a frame at a time by `pumpPreload`, which the menu and
-    // `sound.update()` both call. An effect asked for before its turn is
-    // silent, which on the title screen is nothing: only the click is heard
-    // there, and it is already in.
-    sound.startPreload(&mc::audio::preloadEffects);
 }
 
 // **A multiplayer game is the single-player loop with a session beside it.**
@@ -2461,7 +2452,15 @@ int runShell(bool isNew3DS, bool haveCstick)
     ctr::Menu menu;
     int result = 0;
 
-    // **Audio is process-lifetime and comes up before the first menu.**
+    // **The title first, and the sound behind it.** Until there is a frame the
+    // console shows black, so nothing that the title does not need may come
+    // before it.
+    bool menuUp = menu.init(isNew3DS);
+    if (menuUp) {
+        menu.showFirstFrame();
+    }
+
+    // **Audio is process-lifetime and comes up once, before the first input.**
     //
     // Two reasons it is not per-world. ndsp is a process-scoped service, so
     // bringing it up and down around each world would hand the DSP back and
@@ -2485,46 +2484,25 @@ int runShell(bool isNew3DS, bool haveCstick)
     // is the same idea and the same lack of reproducibility; the tests pass a
     // constant instead. See core/audio/music_ticker.hpp.
     mc::audio::SoundEngine sound(fs, audio, i64(ctr::nowMillis()));
-    sound.loadResources(std::string(mc::audio::kResourcesDir) + "/" + mcver::kResources);
     sound.setMusicVolume(settings::volumeGain(boot.musicVolume));
     sound.setSoundVolume(settings::volumeGain(boot.soundVolume));
 
-    // **The one place an effect is decoded, and it is neither on a frame nor on
-    // this thread.** `random.click` is what the menus press; it costs one card
-    // read and a few milliseconds of Tremor, once, while nothing is on screen
-    // yet. Doing it at the click would put an SD read on the frame the button
-    // was pressed, which CONTRIBUTING forbids outright -- but doing it *here*,
-    // inline, would be worse in a way that is easy to miss:
-    //
-    // **a 3DSX's main thread has 32 KB of stack and nothing in the binary can
-    // enlarge it.** `kAudioStackBytes` is 32 KB for the decode thread alone,
-    // and the comment on it says why: Tremor's inverse MDCT is not a shallow
-    // call. Running it on top of `runShell`'s own frames would be a stack
-    // overflow on exactly the consoles that have a resources folder to decode
-    // -- the ones where it works. So the click is handed to a worker with a
-    // real stack and joined before the first menu is drawn, and every other
-    // effect is left decoding behind the menu. It is still boot work done once;
-    // it simply happens somewhere it fits, and no longer in front of the menu.
-    //
-    // With no worker ops installed the seam falls back to `std::thread`, and on
-    // a platform with a megabyte of stack per thread the distinction does not
-    // arise -- which is why the host harness calls `preloadSound` directly.
-    //
-    // It loads nothing when the player has no resources folder, and the menus
-    // are silent -- the same degradation as a missing dspfirm.cdc, and the same
-    // code path. See core/audio/sound_engine.hpp.
-    preloadInterfaceSounds(sound);
+    gSound = &sound;
+    gAudio = &audio;
+    ctr::setLinearOwedQuery(&effectsOwed);
+    loadSoundsBehindTheMenu(sound);
 
     menu.setSound(&sound, &audio);
 
     while (aptMainLoop()) {
-        if (!menu.init(isNew3DS)) {
+        if (!menuUp && !menu.init(isNew3DS)) {
             std::printf("\x1b[31mmenu init failed\x1b[0m\n");
             result = 1;
             break;
         }
         const ctr::MenuChoice choice = menu.run();
         menu.shutdown();
+        menuUp = false;
 
         if (choice.action == ctr::MenuChoice::Action::Join) {
             // Local and Online are both *this* game at the other end; Internet
@@ -2557,11 +2535,18 @@ int runShell(bool isNew3DS, bool haveCstick)
         }
     }
 
+    if (menuUp) {
+        menu.shutdown();  // closed from HOME before the loop ran once
+    }
+
     ctr::stopNetwork();
     ctr::stopLocalWireless();
 
     // Before the backend goes: a preload still running would commit into it.
     sound.stopPreload();
+    ctr::setLinearOwedQuery(nullptr);
+    gSound = nullptr;
+    gAudio = nullptr;
 
     // Before C3D_Fini and before main() tears the rest down: the decode thread
     // has to be joined while the heap it reads from is still there.
@@ -2641,6 +2626,11 @@ int main()
     // See the comment in runGame where these used to live.
     gWorkerIsNew3DS = isNew3DS;
     mc::setWorkerThreadOps(&spawnWorker, &joinWorker);
+
+    // How much newlib heap is left, for what can usefully spend it: the cache's
+    // cap on world owed to the card, and a texture pack held open while its
+    // files are read. See heap.hpp.
+    mc::setHeapFreeQuery(&ctr::heapFreeBytes);
 
     // The M0 probe is still the only way to re-derive the hardware numbers the
     // design rests on, so it stays one button away rather than one git tag away.

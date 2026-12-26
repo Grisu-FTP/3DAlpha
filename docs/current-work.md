@@ -3,6 +3,57 @@
 Last verified: 2026-12-26. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
 
+## Five menu screens have a painted bottom screen (2026-12-26)
+
+**Uncommitted; the 3DSX builds, not yet tried on a console.** Delete World, Convert, a world's Texture Pack, Pick a jar and
+Delete the jar were plain console text. They now have the dirt and the box World Settings uses (`Menu::paintNoticeInfo`).
+Still console text: Skins and Texture Packs when opened from the pause menu, where there is no preview, and the
+progress pages while copying, converting or extracting.
+
+## A C-Stick Deadzone row (2026-12-26)
+
+**Uncommitted, here and in `AlphaCore/`; not yet tried on a console.** Options, below Sensitivity, also on the pause menu
+and live: 0 to 50% in steps of 5, `stick_deadzone` in the settings file. The default 10% reads exactly as before. Above it
+the remaining travel is spread over the speeds from a tenth up. The circle pad keeps its fixed 10%.
+
+## Booting and opening a world wait for less (2026-12-26)
+
+**Uncommitted, here and in `AlphaCore/`; the 3DSX builds, not on hardware, so no console times yet.** Reported: seconds of
+black before the first menu, and a freeze of about a second on opening a world. Counted on the host with the pack made from
+the a1.1.2 jar (249 KB): the first menu read that archive **43 times, 10.7 MB and 258 card operations**, once per PNG.
+
+- **`texture/pack_files`** (`PackFiles`) opens a pack once for all its files: 1 read, about 6 operations, the same pixels. A
+  pack over 1 MB is given back after each read when under 12 MB of heap is free. `loadPack` on the other ports gains too.
+- **The title is drawn before the sound comes up.** `SoundEngine::startPreload` takes the resources folder and walks it on
+  the audio worker, click first. A button pressed in the first moments is silent.
+- **The title screen no longer lists the worlds**; opening the list does, as it already did.
+- **A world no longer waits for the effects still decoding.** The VBO pool leaves room for them (`setLinearOwedQuery`,
+  `effectsOwed`): 8 MB less what is committed. Early effects can be silent.
+- **The preview worker stops between tiles** when a world is opened; it is joined there.
+- **`texture/tile_upload`** tiles the sheets in runs of eight: 5 to 7 times faster on the host.
+- To check on a console, Old and New: the boot; opening a world at once after the boot, and that every sound comes in; music;
+  a world with its own pack, and coming back; blocks, items, mobs and paintings look as before; a pack change in game.
+
+## Snow-covered worlds draw less (2026-12-26)
+
+**Uncommitted, here and in `AlphaCore/`.** Reported from a New 3DS: 10 fps, 80 ms CPU busy, 70 ms GPU draw. The
+maintainer then read 30 to 40 fps with everything below but the flakes, about 10 more on Fast, 56 looking at the
+ground, and saw no difference in the picture. The flakes then gave about 10 more on Fancy. **The CPU was
+then the limit** (19 ms to the GPU's 16), and a console profile found 5 ms a frame of it to be the main thread waiting for
+the GPU before each push of the fire tiles. `Atlas::flushTileCopies` queues those copies inside the frame instead. **That
+is not yet on hardware**: check that fire, water and lava still move and show their own pictures, 3D on and off, and
+after a pack change. What was found, the host figures and what is still unexplained: `3ds-performance.md`,
+*Snow-covered worlds*.
+
+- **Snow layers are cube quads** (`MeshBuilder::setSnowLayersInCubes`, off by default, so AlphaU and AlphaSwitch are
+  unchanged until their cube shaders know the new kinds). Both cube shaders take the height from their tables.
+- **Falling snow** leaves out columns the alpha test discards or the frustum misses (`SnowView::alphaRef`, `frustum`).
+- **Snow within three blocks is drawn flake by flake** (`SnowView::flakes`, `kSnowFlakeDistance`), not as sheets.
+- **`snow.png`** is LA4 with two mip levels that pick texels (`texture::buildSnowLevel`).
+- **Graphics, Falling snow: Fancy or Fast** (`fancy_snow`): ten blocks or a1.1.2's fast five. Fancy is the default.
+- To check on a console, with 3D off and on, and with both cube formats: the top and sides of snow, on slopes and
+  leaves; the snowfall near and far; a pack change; and the debug page's `CPU busy` split in a winter world.
+
 ## Texture tiling and notices (2026-12-26)
 
 - `mortonInterleave` in `texture/tiled.hpp` is simpler, with the same output; `probe.cpp` uses the core's.
@@ -2261,9 +2312,10 @@ item does not change -- pour, fill, milk and the cow. `main.cpp`, not host-teste
 **X on the focused bottom screen no longer releases it**; B does. On a container screen (inventory,
 workbench, furnace, chest) X is a shift-click, `item::ContainerSession::quickMove` (ours; a1.1.2
 has no modifier click): screen slots to the player (chest and furnace output fill the hand from
-the right), a result crafted as many times as fits whole, player slots into the chest, a furnace's
+the right), a result crafted as many times as fits whole and only while the grid still makes that
+item (2026-12-26: leftover stone no longer became slabs after the pickaxes), player slots into the chest, a furnace's
 input or fuel, or the matching armour slot, otherwise backpack <-> hand. A carried stack is still
-thrown first. Five cases in `tests/container_session_test.cpp` (`a_quick_move_...`).
+thrown first. Eight cases in `tests/container_session_test.cpp` (`a_quick_move_...`).
 Creative has no session, so X there goes through `item::Inventory::quickMove` (hotbar row or
 Items grid: hand <-> backpack, armour on and off) and `giveStack` (palette: a full stack into the
 hand, then the backpack); wired in `Overlay::handleInput`'s X branch. Three cases in

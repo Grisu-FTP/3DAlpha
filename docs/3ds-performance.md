@@ -1766,6 +1766,58 @@ than it predicts and is not explained. With 24 animals the old build missed the 
 at 50 ms a frame also owes three ticks and not two, so the work fell by more than the submit. The GPU needs 21 ms for
 both eyes here, so 30 fps is the ceiling of this view whatever the CPU does.
 
+### Snow-covered worlds (2026-12-26, host counts)
+
+On a New 3DS, by the maintainer's reading: 10 fps before; 30 to 40 after what the two tables show, about 10 more on Fast,
+56 looking at the ground; then about 10 more on Fancy with the near flakes, last below, and Fast no faster than Fancy.
+At that point the debug page read GPU 16 ms and CPU 19 ms: walk 0.4, stream 5.9, submit 7.8, tick 2.9, other 2.
+**The CPU is the limit there.**
+
+Seeds 187 and 42, 13 x 13 columns, the sections from y = 48 up, 8-byte cube format:
+
+| | Seed 187 | Seed 42 |
+|---|---|---|
+| Detail quads, no snow | 418 | 458 |
+| Detail quads, snow | 22,235 -> 362 | 44,076 -> 398 |
+| Cube quads, snow | 40,571 -> 50,330 | 38,942 -> 58,839 |
+| Mesh, snow | 1.67 -> 0.41 MB | 2.99 -> 0.47 MB |
+
+A layer was one 64-byte quad a face, never merged, and gave nearly every surface section a second draw.
+
+Falling snow, in full screens of blended fragments an eye, before the depth test, over level ground:
+
+| Pitch | Before | Fancy | Fast |
+|---|---|---|---|
+| Level | 15.5 | 12.4 | 6.7 |
+| 20 degrees down | 10.9 | 9.2 | 5.4 |
+| 20 degrees up | 18.7 | 14.8 | 6.9 |
+
+The difference to Fancy is columns whose alpha is at or under the test's reference: shaded, then discarded, so the
+picture is the same. The jar's sheet is 129 opaque texels in 16,384, and a block is 128 texels wide, so from a few
+blocks out each pixel reads a texel far from the last one's. The smaller format and the mip levels are for the texture
+cache. **That they help is an expectation, not a measurement.**
+
+**Near columns as flakes.** Those within three blocks are 4 of the 12.4 screens. The sheet's 129 lit texels make 3,400 to
+5,200 small quads there in an ordinary view and 5,900 looking steeply up; the buffer holds 6,144 (384 KB), and a column
+that does not fit stays a sheet. That leaves about 8.4 screens on Fancy and 2.7 on Fast. `buildSnow` goes from 13-19 to
+48-70 us on the host, about 100 steeply up; on the console it took 3.1 ms before it went to whole numbers. Every column as
+flakes would be 28,000 to 84,000 quads, which is why it stops at three blocks.
+
+**The 5.9 ms of `stream` was a wait, not work.** Timed on the console by `build/compare/3DAlpha-profile.3dsx` (standing,
+distance 6, 3D off, 44,200 quads, 39 fps, GPU 15.7 ms): 5.1 ms a frame, 10.1 ms a tick, was the fire tiles' push.
+Outside a frame `C3D_SyncTextureCopy` first waits for the GX queue to empty, so every tick stopped the main thread until the
+GPU had finished the last frame. It hits every world, and harder the more the GPU has to do. `Atlas::flushTileCopies` now
+queues the copies inside the frame, where nothing waits. Next in the same log: `buildSnow` and its flush 3.1 ms, the mobs
+1.8, the cube pass 1.1, the world tick 1.5. The near flakes are now built in whole numbers, a fifth to a quarter faster on
+the host. **Neither change has a console figure yet.**
+
+A cave's lava settling from flowing to still was suspected first: leaving those writes out of the remeshing did not change
+the number of meshes, and was taken back out.
+
+**Not the cause:** the tick, which costs about the same with snow and without, and dropped items. **Not explained:** most of the
+80 ms of CPU. The snow's own share, by host time, is a small part of it; the lower frame rate also makes
+each frame owe two ticks. The debug page's `walk`, `stream`, `submit`, `tick` and `other` say where the rest is.
+
 ### Fragment pipeline (M0b overdraw pass, New 3DS, two textures bound)
 
 A screen-filling quad drawn N times with the depth test off, so the fragment count is exactly

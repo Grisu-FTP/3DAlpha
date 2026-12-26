@@ -64,7 +64,8 @@ Toolchain and commands: [docs/toolchain-setup.md](docs/toolchain-setup.md).
 - **RaphiMC / ViaVersion** — [ViaLegacy](https://github.com/ViaVersion/ViaLegacy) documents the
   alpha-era protocol. Used here as *documentation only*; it is GPLv3 and none of its code is copied.
 - **OrnitheMC** — mappings that make the original a1.1.2 jar readable for verification.
-- **devkitPro** — devkitARM, libctru, citro3d, picasso.
+- **devkitPro, fincs and the libctru contributors** — devkitARM, libctru, citro3d, citro2d, picasso.
+- **The newlib contributors** — the C library every build links.
 - **Jean-loup Gailly and Mark Adler** — zlib, which every chunk file and every Map Chunk packet
   is written with.
 - **Sun Microsystems** — fdlibm, whose `__ieee754_log` is transcribed in

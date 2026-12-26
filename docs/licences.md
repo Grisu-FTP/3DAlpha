@@ -17,8 +17,8 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md#licensing-discipline) for the rules thi
 exists to satisfy, and [assets.md](assets.md#licensing-rules) for the separate question of
 game content, which is never bundled at all.
 
-**Transcribed from the installed package's own licence file, not from upstream's website,
-and checked on 2026-09-18.** That check is not a formality: it corrected two things this
+**Transcribed from the installed package's own licence file where there is one, not from
+upstream's website, and checked on 2026-09-18.** That check is not a formality: it corrected two things this
 file previously had wrong, both marked below.
 
 ## 3DAlpha's own licence
@@ -33,7 +33,7 @@ Two consequences worth stating rather than leaving to be inferred:
   release (see [build-versions.md](build-versions.md)); those are conveyed binaries, and GPLv3
   §6 is satisfied by the public repository the release is built from and tagged in. If a build is
   ever handed out from somewhere that is not this repository, it has to carry the offer itself.
-- **Nothing below conflicts with it.** zlib, fdlibm and the Xiph BSD terms are permissive, and
+- **Nothing below conflicts with it.** zlib, fdlibm, newlib and the Xiph BSD terms are permissive, and
   craftus_reloaded is MIT — all of them GPL-compatible in the direction that matters, which is
   inbound. ViaLegacy is GPLv3 and is read as documentation only; no code from it is here, so the
   compatibility question never arises.
@@ -128,22 +128,31 @@ BSD-3 text below; neither is one of Tremor's differently-licensed branches.
 > TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 > SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## libctru and citro3d — open
+## newlib
 
-**Not settled, and the Info screen says so by omission.** Both are statically linked into
-every 3DS build, so a notice is very probably owed. There is nothing here to reproduce:
-the devkitPro install ships no licence file for them — `$DEVKITPRO/licenses` covers the
-tools (picasso, tex3ds, 3dstools, devkitARM-gdb) and not the libraries, and
-`$DEVKITPRO/libctru` and `citro3d` contain only headers and `.a` files.
+The C library, linked into every 3DS build by devkitARM. It is a collection of parts under their
+own terms, mostly BSD, whose second clause asks for the notice to travel with a binary.
 
-So devkitPro is named on the Info screen as a **courtesy credit with no licence attached**,
-which is honest about what is known. Inventing plausible notice text would be worse than
-owing it: a notice that misquotes the licence it claims to satisfy satisfies nothing.
+The text is long, so it is not repeated here: it is
+[`src/platform/port/newlib_notice.hpp`](../src/platform/port/newlib_notice.hpp), word for word what the
+Info screen shows. It was taken from newlib 4.6.0's own files, for the objects a link map says are in
+the binary. Check the map again after a devkitARM update.
 
-**To settle it**, take the text from upstream's own repository (`devkitPro/libctru` and
-`devkitPro/citro3d`), confirm it applies to the version installed, and move the entry up
-with the others. **This blocks the first release handed to someone outside the repo**, in
-the same way the Tremor check used to.
+devkitPro's own addition to newlib, `libsysbase`, carries no terms of its own in the files linked here.
+GCC's libgcc and libstdc++ ask for no notice, under the GCC Runtime Library Exception.
+
+## libctru, citro3d and citro2d
+
+Linked into every 3DS build. devkitPro installs no licence file for them, so the text is from their
+repositories, read on 2026-12-26: libctru's `README.md`, which names no copyright holder, and the
+`LICENSE` of the other two. All three are the zlib licence, the same words as under [zlib](#zlib)
+above. It does not require a notice in a binary; they have one anyway.
+
+> libctru: the libctru contributors, <https://github.com/devkitPro/libctru>
+>
+> citro3d: Copyright (C) 2014-2018 fincs
+>
+> citro2d: Copyright (C) 2017-2018 fincs
 
 ## Where the notice lives in a shipped binary — decided
 

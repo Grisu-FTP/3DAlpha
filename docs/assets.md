@@ -401,7 +401,7 @@ says so instead.
 | craftus_reloaded code | MIT — reusable with attribution. Credited on the Options → Info row; see [licences.md](licences.md). |
 | ViaLegacy | GPLv3 — **documentation only**. Protocol IDs and wire sizes are facts; its code is not copied. |
 | Data recovered from a client jar | Facts only — ids, hardness, light levels. Recovered by a maintainer, checked in, shipped compiled. Never code, never assets, never redistributed. See below. |
-| Third-party libs | zlib, and — optionally, for audio — Xiph's Tremor (`libvorbisidec`) with libogg on the console and `libvorbisfile` on the host. A build without a decoder produces a silent binary, not no binary. **miniz and lodepng were not needed** — see [What the import pipeline turned out to be](#what-the-import-pipeline-turned-out-to-be). Notices are in [licences.md](licences.md) and, since 2026-09-18, in the binary itself — `src/core/util/about.cpp`, read on the Options → Info row. The one entry still open there is libctru and citro3d, whose licence text devkitPro does not install. |
+| Third-party libs | zlib, and — optionally, for audio — Xiph's Tremor (`libvorbisidec`) with libogg on the console and `libvorbisfile` on the host. A build without a decoder produces a silent binary, not no binary. **miniz and lodepng were not needed** — see [What the import pipeline turned out to be](#what-the-import-pipeline-turned-out-to-be). Notices are in [licences.md](licences.md) and, since 2026-09-18, in the binary itself — `src/platform/port/about.cpp`, read on the Options → Info row. |
 
 There is no `romfs/licenses.txt`; nothing ships inside the title. The notices are a `const char[]`
 in `.rodata`, paged onto the bottom screen by the **Options → Info** row, which also gives the

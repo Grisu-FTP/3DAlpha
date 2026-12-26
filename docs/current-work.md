@@ -3,6 +3,13 @@
 Last verified: 2026-12-26. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
 
+## Texture tiling and notices (2026-12-26)
+
+- `mortonInterleave` in `texture/tiled.hpp` is simpler, with the same output; `probe.cpp` uses the core's.
+- fdlibm's notice is in the core's `strict_math.hpp`. newlib, libctru, citro3d and citro2d have theirs
+  on the Info screen: `platform/port/about.cpp` and `newlib_notice.hpp`.
+- The Info row has many more pages now; not yet looked at on a console.
+
 ## Bottom screen: map page and inventory tidied (2026-12-26)
 
 Not yet tried on a console. All of it is in `src/platform/ctr`; the core did not change.

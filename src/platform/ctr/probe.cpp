@@ -51,6 +51,7 @@
 // kFaceCorner, and the static_assert in that header is what stops the first one
 // from drifting.
 #include "core/mesh/vertex.hpp"
+#include "core/texture/tiled.hpp"
 
 extern "C" {
 // libctru commits *all* remaining application memory at startup and splits it
@@ -120,22 +121,6 @@ constexpr u32 rgba(u8 r, u8 g, u8 b, u8 a = 255)
     return (u32(r) << 24) | (u32(g) << 16) | (u32(b) << 8) | a;
 }
 
-// PICA textures are stored in 8x8 tiles, Morton-ordered within each tile, and
-// bottom-up. Getting this wrong is the classic "why is my texture scrambled".
-u32 mortonInterleave(u32 x, u32 y)
-{
-    u32 i = (x & 7) | ((y & 7) << 8);
-    i = (i ^ (i << 2)) & 0x1313;
-    i = (i ^ (i << 1)) & 0x1515;
-    i = (i | (i >> 7)) & 0x3F;
-    return i;
-}
-
-u32 tiledOffset(u32 x, u32 y, u32 width)
-{
-    return mortonInterleave(x, y) + (x & ~7u) * 8 + (y & ~7u) * width;
-}
-
 // Four flat-ish tiles with a darker border, so a UV mistake is obvious rather
 // than subtle. Real terrain.png loading arrives with the asset pipeline.
 u32 tilePixel(int tile, int px, int py)
@@ -169,7 +154,7 @@ void buildAtlas(C3D_Tex* tex)
             const int tile = (y / kTilePx) * kTilesPerRow + (x / kTilePx);
             const u32 c = tilePixel(tile, x % kTilePx, y % kTilePx);
             // Flip vertically: texture origin is bottom-left.
-            dst[tiledOffset(u32(x), u32(kAtlasSize - 1 - y), kAtlasSize)] = c;
+            dst[mc::texture::tiledOffset(u32(x), u32(kAtlasSize - 1 - y), kAtlasSize)] = c;
         }
     }
 
@@ -213,7 +198,7 @@ void buildLightmap(C3D_Tex* tex, float daylight)
             // world where caves lit like open sky. No M0 number moves -- fill
             // rate does not care what the texels say -- but a probe that draws
             // its own light upside down is not the thing to copy from.
-            dst[tiledOffset(u32(block), u32(kLightmapSize - 1 - sky), kLightmapSize)] = c;
+            dst[mc::texture::tiledOffset(u32(block), u32(kLightmapSize - 1 - sky), kLightmapSize)] = c;
         }
     }
     C3D_TexFlush(tex);

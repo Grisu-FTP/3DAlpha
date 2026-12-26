@@ -8,7 +8,7 @@ together. The summary is the first sentence of the file's header comment, so if 
 row here is unhelpful, the fix is in that comment. Line counts say where the
 weight is, not what is important.
 
-**26 directories, 378 modules, 190,874 lines.**
+**26 directories, 380 modules, 191,501 lines.**
 
 ## `AlphaCore/src/core/audio/`
 
@@ -71,7 +71,7 @@ weight is, not what is important.
 | `particle.{hpp,cpp}` | 1102 | **Every particle a1.1.2 has**, as one pool. |
 | `path_finder.{hpp,cpp}` | 638 | **How a mob decides where to put its feet** -- `PathFinder` (PathFinder), `bl` (PathEntity) and `a` (PathPoint), transcribed. a1.1.2's `EntityCreature.updatePlayerActionState` does not walk towards a point; it asks the world for a *path* to one and then follows it a node at a time. |
 | `persistence.{hpp,cpp}` | 1329 | A snapshot of the session's persistent entity pools, saved as the namespaced level.dat extension `3DAlphaEntities`. |
-| `player_body.{hpp,cpp}` | 1404 | The player's body: a 0.6 x 1.8 box that falls, walks, steps up and refuses to go through things. |
+| `player_body.{hpp,cpp}` | 1411 | The player's body: a 0.6 x 1.8 box that falls, walks, steps up and refuses to go through things. |
 | `player_vitals.{hpp,cpp}` | 708 | The player's health, and every rule in a1.1.2 that spends it or gives it back: `EntityLiving` (EntityLiving) and `EntityPlayer` (EntityPlayer)'s counters, the damage entry point, fall damage, fire, lava, the void, suffocation, drowning, Peaceful's regeneration and death. |
 | `primed_tnt.{hpp,cpp}` | 523 | **`EntityTNTPrimed` -- EntityTNTPrimed**, the thing TNT becomes between being lit and going off, and the last piece of TNT this port was missing. |
 | `ray_trace.{hpp,cpp}` | 546 | What the crosshair is pointing at: a1.1.2's `World.rayTraceBlocks`, which walks the ray block by block and asks each one to intersect itself. |
@@ -104,7 +104,7 @@ weight is, not what is important.
 | `hud.{hpp,cpp}` | 380 | The in-game overlay on the TV and the GamePad: a1.1.2's GuiIngame (`GuiIngame`) with its hotbar back at the bottom of the screen it belongs to. |
 | `item_icon.{hpp,cpp}` | 707 | What one item looks like in a slot: a flat sprite for most things, and a **cube seen from the corner** for anything that is a plain block. |
 | `menu_palette.hpp` | 26 | The menus' colours: 3DAlpha's palette, ours and not Mojang's. |
-| `menu_rows.{hpp,cpp}` | 366 | A menu screen as a column of rows: which of them fit, which one is under a finger, where the cursor goes, and how they are drawn. |
+| `menu_rows.{hpp,cpp}` | 389 | A menu screen as a column of rows: which of them fit, which one is under a finger, where the cursor goes, and how they are drawn. |
 | `overlay_effects.{hpp,cpp}` | 73 | The two moving parts of `GuiIngame`'s overlay that are arithmetic rather than drawing: how dark the vignette is this frame, and how far a picked-up stack's icon has popped. |
 | `pad_panel.{hpp,cpp}` | 192 | **What a console that is a gamepad shows of its own**: two small buttons in the corners over the other console's GUI, and, while there is nothing of it to show, a screen that can be left without anybody being Player 1. |
 | `paint.{hpp,cpp}` | 461 | Drawing into a software framebuffer: the bottom screen's UI, and the arrow that marks a player on the map. |
@@ -123,7 +123,7 @@ weight is, not what is important.
 | `text.{hpp,cpp}` | 157 | **Text in a pack's font, drawn into a software surface**: the tooltips on the bottom screen under the menu's settings lists. |
 | `version_dot.hpp` | 48 | **The dot on a world or a pack from another version of the game**: red for an older one, green for a newer one, as pixels for a port to draw with its own rectangles. |
 | `version_warning.{hpp,cpp}` | 292 | **The question before a world from another version of the game is opened**: what it says, where its lines and buttons go, and what each button is. |
-| `world_menu.{hpp,cpp}` | 775 | The worlds of a menu: the list on the card, the one being made, the one whose settings are open, and renaming, converting and deleting it. |
+| `world_menu.{hpp,cpp}` | 788 | The worlds of a menu: the list on the card, the one being made, the one whose settings are open, and renaming, converting and deleting it. |
 
 ## `AlphaCore/src/core/io/` -- Filesystem abstraction
 
@@ -241,6 +241,7 @@ weight is, not what is important.
 | `host_play.{hpp,cpp}` | 1743 | Hosting, as the game loop sees it: the world is the player's own, open the way it always is, with a session running beside it and a server inside it. |
 | `local_player.hpp` | 39 | The player a multiplayer session reaches into, and no more of it than that: where a server's teleport lands and which way the player faces after it, and the inventory a server rewrites. |
 | `local_profiles.{hpp,cpp}` | 255 | **The local profiles**: the names a console keeps for the people who play beside its first player without an account of their own on it. |
+| `local_transfer.{hpp,cpp}` | 317 | One console handing a copy of a world to another over a link of the port's own: `net::copy`'s two halves with a `Peer` under them, and what a screen says meanwhile. |
 | `map_service.{hpp,cpp}` | 162 | **The map of a world, for the gamepads that draw it** (core/net/pad_screen.hpp). |
 | `net_play.{hpp,cpp}` | 860 | A multiplayer session as the game loop sees it: what the server's packets do to the world and the player, and what the player's ticks and clicks become. |
 | `online.{hpp,cpp}` | 582 | Everything this console needs to be *on* AlphaComputer, in one object the menu can hold: its identity, its socket, the login, and the link a session runs over once two consoles have been introduced. |
@@ -399,7 +400,7 @@ weight is, not what is important.
 | `sha1.{hpp,cpp}` | 115 | SHA-1, for the one thing in this build that needs it: the check byte inside a 3DS friend code. |
 | `sha512.{hpp,cpp}` | 209 | SHA-512, FIPS 180-4, because Ed25519 is defined in terms of it. |
 | `span.hpp` | 50 | A minimal non-owning view over contiguous memory. |
-| `strict_math.hpp` | 178 | java.lang.StrictMath, for the parts that world generation depends on. |
+| `strict_math.hpp` | 185 | java.lang.StrictMath, for the parts that world generation depends on. |
 | `types.hpp` | 27 | Fixed-width types for core code. |
 | `worker.{hpp,cpp}` | 122 | Who creates a background thread, and on which core. |
 
@@ -503,7 +504,7 @@ weight is, not what is important.
 | `menu_preview.{hpp,cpp}` | 545 | **The bottom screen of the main menu's Skins, Texture Pack and World screens**: a row of players wearing the listed skins, a little scene in the pack under the cursor, and a turning diorama of the world under it. |
 | `network.{hpp,cpp}` | 353 | The console's half of multiplayer: its socket service, and the name it logs in with. |
 | `overlay.{hpp,cpp}` | 4035 | The bottom screen. |
-| `probe.{hpp,cpp}` | 955 | The M0 hardware probe, reachable by holding SELECT at boot. |
+| `probe.{hpp,cpp}` | 940 | The M0 hardware probe, reachable by holding SELECT at boot. |
 | `progress_screen.{hpp,cpp}` | 578 | The screen the player watches while the game is busy: a green bar on the top screen, and -- while a world is being made -- a square on the bottom one that shows the chunks arriving. |
 | `radio_session.{hpp,cpp}` | 149 | The 3DS's local wireless under the core's two session objects. |
 | `renderer.{hpp,cpp}` | 6282 | The GPU half of the world renderer: citro3d state, the two eyes, and the draw loop that walks ChunkRenderer's list. |
@@ -515,6 +516,7 @@ weight is, not what is important.
 
 | Module | Lines | What it is |
 |---|--:|---|
-| `about.{hpp,cpp}` | 248 | What this build is, and whose work it carries. |
+| `about.{hpp,cpp}` | 278 | What this build is, and whose work it carries. |
+| `newlib_notice.hpp` | 245 | The notices of the C library, newlib, which devkitARM links into every build. |
 | `port.cpp` | 46 | What core asks each port to name: the parts of the shared core that differ between consoles only by a word. |
 

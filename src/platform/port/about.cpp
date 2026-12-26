@@ -1,7 +1,7 @@
 // The credits and the notices themselves. See about.hpp for why they live in
 // the binary, and docs/licences.md for the same list in prose.
 //
-// **Every notice below is transcribed from the licence file the installed
+// **The first notices are transcribed from the licence file the installed
 // package actually ships**, not from memory and not from the upstream website:
 //
 //   $DEVKITPRO/portlibs/3ds/licenses/3ds-zlib/LICENSE
@@ -14,6 +14,10 @@
 // rather than the 2002-2020 range the doc claimed. A notice that is nearly the
 // text is not the text.
 //
+// devkitPro installs no licence file for libctru, citro3d, citro2d or newlib, so
+// those four are from their own sources, read on 2026-12-26: the three
+// repositories, and the newlib 4.6.0 release (newlib_notice.hpp).
+//
 // **Nothing here is wrapped by hand.** The bottom screen's font comes off
 // whichever texture pack is loaded, so its character widths are not known until
 // a pack is, and a line broken to fit the built-in font would break badly under
@@ -22,6 +26,8 @@
 // `texture::wrapText`, which measures the font that is actually on screen.
 
 #include "platform/port/about.hpp"
+
+#include "platform/port/newlib_notice.hpp"
 
 namespace mc::about {
 
@@ -43,16 +49,17 @@ constexpr Credit kCredits[] = {
      "BSD 3-clause"},
 #endif
 
-    // **A courtesy credit and not a notice, deliberately.** libctru and citro3d
-    // are linked into this binary and their licence very probably does ask for
-    // one -- but no licence file ships in the devkitPro install
-    // (`$DEVKITPRO/licenses` covers the tools, not the libraries), so there is
-    // nothing here to transcribe. Inventing the text would be worse than owing
-    // it: a notice that misquotes the licence it satisfies satisfies nothing.
-    // Tracked as an open item in docs/licences.md, to be settled from upstream
-    // before a release.
-    {"devkitPro",
-     "devkitARM, libctru and citro3d -- the toolchain and the libraries this runs on", nullptr},
+    // The host build links neither of the next two and is given to nobody, so
+    // they are not conditional on the target: this way the tests cover them.
+    {"the newlib contributors",
+     "newlib, the C library underneath all of it. This product includes software developed by the "
+     "University of California, Berkeley and its contributors",
+     "BSD and other notices"},
+    {"devkitPro, fincs and the libctru contributors",
+     "libctru, citro3d and citro2d, the libraries this runs on and draws with, and devkitARM, which "
+     "builds it",
+     "zlib licence"},
+
     {"RSDuck",
      "craftus_reloaded, the 3DS Minecraft clone whose rendering and threading this one learned "
      "from",
@@ -126,6 +133,29 @@ constexpr const char* kNotices[] = {
     "TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS "
     "SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.",
 #endif
+
+    kNewlibNotice,
+
+    // libctru's README states the terms and names no copyright holder; the other
+    // two are from each repository's LICENSE.
+    "libctru, citro3d and citro2d\n"
+    "libctru: the libctru contributors, github.com/devkitPro/libctru\n"
+    "citro3d: Copyright (C) 2014-2018 fincs\n"
+    "citro2d: Copyright (C) 2017-2018 fincs\n"
+    "\n"
+    "This software is provided 'as-is', without any express or implied warranty. In no event "
+    "will the authors be held liable for any damages arising from the use of this software.\n"
+    "\n"
+    "Permission is granted to anyone to use this software for any purpose, including commercial "
+    "applications, and to alter it and redistribute it freely, subject to the following "
+    "restrictions:\n"
+    "\n"
+    "1. The origin of this software must not be misrepresented; you must not claim that you "
+    "wrote the original software. If you use this software in a product, an acknowledgment in "
+    "the product documentation would be appreciated but is not required.\n"
+    "2. Altered source versions must be plainly marked as such, and must not be misrepresented "
+    "as being the original software.\n"
+    "3. This notice may not be removed or altered from any source distribution.",
 };
 
 }  // namespace

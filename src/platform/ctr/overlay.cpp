@@ -318,12 +318,6 @@ void Overlay::setAtlas(const texture::AtlasImage& atlas)
     // Borrowed. `empty()` is the atlas's own "not built yet", and null is what
     // the icon blit treats as "draw nothing" rather than "draw tile zero".
     sheets_.terrain = atlas.empty() ? nullptr : atlas.rgba.data();
-    dollSheets_.entity = atlas.entityRgba.size() == texture::kEntitySheetBytes
-                             ? atlas.entityRgba.data()
-                             : nullptr;
-    dollSheets_.armour = atlas.armourRgba.size() == texture::kArmourSheetBytes
-                             ? atlas.armourRgba.data()
-                             : nullptr;
     // **Optional, and its absence is not a failure.** A pack with no
     // gui/items.png leaves this null and every icon that wanted it falls back
     // to the terrain tile of the block the item places, which is what this
@@ -2479,7 +2473,7 @@ bool Overlay::drawPlayerPage(const Camera& camera, bool cleared)
         if (bodyDirty_) {
             hud::drawItemsPage(screen, *inventory_, sheets_,
                                cursorShown() && focusGrid_ ? itemsCursor_ : -1, heldSlot_,
-                               carriedCell, dollSheets_);
+                               carriedCell);
             drew = true;
         }
         break;

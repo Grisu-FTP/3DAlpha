@@ -26,18 +26,17 @@
 //     ||       | |                           | |
 //     ||       | |                           | |
 //     ||z  456 | |                           | |
-//     ||zoom x2| |                           | |
-//     ||grid 16| |                           | |
+//     ||       | |                           | |
+//     ||       | |                           | |
 //     ||3DAlpha| |                           | |
 //     |+-------+ +---------------------------+ |
 //     | [][][][][][][][][]                     |  the hotbar, hud.hpp's
 //     +----------------------------------------+
 //
 // **The d-pad belongs to this page.** Left and right cycle the grid overlay,
-// up and down zoom in and out; the two rows above the wordmark say which state
-// each is in, because a setting with no readout is one the player has to press
-// a button to discover. Nothing else in the game reads the d-pad while a
-// player's page is up, so this costs no binding -- see overlay.hpp.
+// up and down zoom in and out. Neither is named in the panel: the picture shows
+// both. Nothing else in the game reads the d-pad while a player's page is up, so
+// this costs no binding -- see overlay.hpp.
 //
 // Both used to be elsewhere. The grid was a row on the debug settings page,
 // which is a page for the maintainer, and zoom did not exist: the map was one
@@ -150,25 +149,27 @@ namespace mc::ctr {
 // beside it.
 //
 // **It is two rectangles now, because the screen is two shapes.** A gamemode
-// with a hotbar starts its pages at 48 and the window is 212 by 162; Spectator
-// has no hotbar, starts at 8, and the window is 212 by 202 -- the forty pixels
+// with a hotbar starts its pages at 48 and the window is 212 by 166; Spectator
+// has no hotbar, starts at 8, and the window is 212 by 206 -- the forty pixels
 // the band is not taking, which is the whole of what "use the space" means on
 // this page. `mapTop`/`mapHeight` answer for whichever is in force.
 //
 // **What that costs, carried forward from the one number that was measured.**
 // 36,864 pixels redrew in about 700 microseconds on a New 3DS. The banded
-// window is 34,344, so roughly 650; the bare one is 42,824, so roughly 815.
+// window is 35,192, so roughly 670; the bare one is 43,672, so roughly 830.
 // Both are estimates scaled off that single measurement and neither has been
 // run on hardware -- docs/3ds-performance.md owes this page a figure either
 // way, and the larger one is the one to take it on.
 //
 // The 4 pixels below are the margin that keeps terrain off the tab strip -- it
-// was 8, and half of it was backdrop nobody was using; the frame's two pixels
-// above put it flush with the page's top.
+// was 8, and half of it was backdrop nobody was using. The frame starts
+// `kMapRise` above the page's top, in the reserved row, which leaves the panel
+// beside it room for an edge above its first box and half the gap to the hotbar.
 inline constexpr int kMapWidth = 212;
 inline constexpr int kMapLeft = 104;
 
-constexpr int mapTopFor(int pageTop) { return pageTop + 2; }
+inline constexpr int kMapRise = 4;
+constexpr int mapTopFor(int pageTop) { return pageTop - kMapRise + 2; }
 constexpr int mapHeightFor(int pageTop) { return hud::kTabTop - mapTopFor(pageTop) - 4; }
 
 inline int mapTop() { return mapTopFor(hud::pageTop()); }
@@ -177,7 +178,7 @@ inline int mapHeight() { return mapHeightFor(hud::pageTop()); }
 // **The tallest the window can be**, which is what the chunk store has to
 // cover: sizing it for the banded window would thrash the moment a player
 // switched to Spectator. See `configure`.
-inline constexpr int kMapMaxHeight = mapHeightFor(hud::kBarePageTop);   // 202
+inline constexpr int kMapMaxHeight = mapHeightFor(hud::kBarePageTop);   // 206
 
 // How many characters wide the column beside it is. The frame around the map
 // starts at pixel 102, so twelve columns -- 96 pixels -- is the most that can
@@ -187,7 +188,7 @@ inline constexpr int kMapTextColumns = 12;
 constexpr bool mapFits(int pageTop)
 {
     return mapTopFor(pageTop) + mapHeightFor(pageTop) <= hud::kTabTop
-           && mapTopFor(pageTop) - 2 >= hud::kBannerHeight;
+           && mapTopFor(pageTop) - 2 > pageTop - hud::kBannerHeight;
 }
 static_assert(kMapTextColumns * hud::kCell + 6 <= kMapLeft,
               "the text column must stop before the map's frame");
@@ -208,8 +209,11 @@ public:
     // hardware. But a chunk grid on a map is also the single most useful
     // overlay a Minecraft player has ever been given, and burying it behind a
     // SELECT chord on a maintainer's page was answering the wrong question. It
-    // is under the d-pad now, on the map's own page, off by default, and the
-    // player is told which of the three states they are in.
+    // is under the d-pad now, on the map's own page, off by default.
+    //
+    // **The steps here are off, chunks, chunks and tiles**: `Grid::Tiles` is
+    // only the shared name of the middle one, and `drawPixels` draws the chunk
+    // grid for it.
     using Grid = map::MapControls::Grid;
 
     // Sizes the store. A chunk costs 1,536 bytes now that its drawn patch is
@@ -265,13 +269,11 @@ public:
     // than one they meant.
     void cycleGrid(int delta);
     Grid grid() const { return controls_.grid(); }
-    const char* gridName() const;
 
     // `delta > 0` magnifies. Clamped to map::kZoomMin..kZoomMax; a step that
     // would leave the range does nothing at all.
     void cycleZoom(int delta) { controls_.cycleZoom(delta > 0 ? 1 : -1); }
     int zoom() const { return controls_.zoom(); }
-    const char* zoomName() const { return controls_.zoomName(); }
 
     // **Scrolling the window off the player.** Offsets in blocks, added to the
     // camera's position everywhere the window is derived from it -- so the
@@ -415,16 +417,16 @@ private:
     // whenever something else may have painted there; see `forgetPicture`.
     map::MapPainter painter_;
 
-    // **The five rows of text as they were last printed.** libctru draws every
+    // **The three coordinates as they were last printed.** libctru draws every
     // glyph of a print on the CPU, so a row is printed when what it says or the
     // colour it says it in has changed, and all of them when the page was
-    // cleared. The three coordinates, then the zoom, then the grid.
+    // cleared.
     struct Printed {
         long value = 0;
         u32 colour = 0;
         bool valid = false;
     };
-    static constexpr int kTextRows = 5;
+    static constexpr int kTextRows = 3;
     Printed printed_[kTextRows];
     // True when row `index` has to be printed, which it then counts as.
     bool rowChanged(int index, long value, u32 colour);

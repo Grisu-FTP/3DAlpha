@@ -1537,17 +1537,17 @@ Until that exists this entry is a decision with an estimate attached, not a meas
 
 ### And the bottom screen's map redraw, which is now two sizes
 
-The map window on the bottom screen is 212 x 162 in a gamemode with a hotbar and 212 x 202 in
+The map window on the bottom screen is 212 x 166 in a gamemode with a hotbar and 212 x 206 in
 Spectator, which has no hotbar band to reserve — see `platform/ctr/map_screen.hpp`. The only
 measurement there has ever been is **36,864 pixels in about 700 microseconds on a New 3DS**, so
-scaling off it gives roughly 650 for the banded window (34,344 pixels) and roughly 815 for the bare
-one (42,824). Both are estimates from one point, and the larger one is the one worth taking to
+scaling off it gives roughly 670 for the banded window (35,192 pixels) and roughly 830 for the bare
+one (43,672). Both are estimates from one point, and the larger one is the one worth taking to
 hardware: it is the first time this screen's redraw has been asked to cost more than the number
 that was measured. The Info page already reports what a map redraw cost, so the figure is one
 session in Spectator away.
 
 **What is not an estimate** is the chunk store behind it. At zoom -1 the bare window covers
-424 x 404 blocks, which touches 28 x 27 = 756 chunk patches against the banded window's 588, so the
+424 x 412 blocks, which touches 28 x 27 = 756 chunk patches against the banded window's 588, so the
 store capacities went to 1,024 on an old 3DS (1.5 MB) and 2,048 on a New one (3 MB) — 4% of the
 newlib heap each console gets, and the same headroom over the widest window they had before. A
 store that cannot hold the window does not degrade; it thrashes, because the ring scan touches the

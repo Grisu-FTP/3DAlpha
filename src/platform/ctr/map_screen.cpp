@@ -47,15 +47,16 @@ constexpr float kMarkerLength = 6.5f;
 // every pixel it does not use is one the map does.
 //
 // **All of it hangs off the map's own top**, which moves with the hotbar band:
-// the three boxes are pitched 40 apart from the top of the panel and the
-// wordmark is anchored to its bottom, so a taller panel grows in the middle
-// rather than pushing the wordmark off the end. The panel's bottom edge is the
-// same pixel in both shapes of the screen -- the tab strip does not move -- so
+// the three boxes are pitched 40 apart from just under the top of the panel,
+// with `kPanelInset` of its face showing above the first, and the wordmark is
+// anchored to its bottom, so a taller panel grows in the middle rather than
+// pushing the wordmark off the end. The panel's bottom edge is the same pixel in both shapes of the screen -- the tab strip does not move -- so
 // the wordmark does not move either.
 constexpr int kPanelX = 0;
 constexpr int kPanelW = 96;
-constexpr int kFieldX = kPanelX + 4;
-constexpr int kFieldW = kPanelW - 8;
+constexpr int kPanelInset = 4;
+constexpr int kFieldX = kPanelX + kPanelInset;
+constexpr int kFieldW = kPanelW - 2 * kPanelInset;
 constexpr int kFieldH = 24;
 constexpr int kFieldPitch = 40;
 
@@ -63,11 +64,6 @@ struct Column {
     int panelY, panelH;
     int fieldY[3];
     int fieldRow[3];
-    // The two d-pad settings, directly under the z box. Plain text on the panel
-    // rather than boxed readouts: they are what the map is showing itself as,
-    // not measurements of the world, and a bevelled slot around each would have
-    // made the column read as six numbers instead of three.
-    int zoomRow, gridRow;
     int wordmarkRow;
 };
 
@@ -79,25 +75,26 @@ constexpr Column columnFor(int pageTop)
 {
     const int panelY = mapTopFor(pageTop) - 2;
     const int panelH = mapHeightFor(pageTop) + 4;
-    const int z = panelY + 2 * kFieldPitch;
-    // Two rows of wordmark against the bottom edge, and a blank row above them
-    // separating what the map is showing from what the program is.
+    const int x = panelY + kPanelInset;
+    const int y = x + kFieldPitch;
+    const int z = y + kFieldPitch;
+    // Two rows of wordmark against the bottom edge.
     const int wordmark = (panelY + panelH) / hud::kCell - 1;
     return Column{panelY,
                   panelH,
-                  {panelY, panelY + kFieldPitch, z},
-                  {rowCentredIn(panelY), rowCentredIn(panelY + kFieldPitch), rowCentredIn(z)},
-                  (z + kFieldH + 2) / hud::kCell + 1,
-                  (z + kFieldH + 2) / hud::kCell + 2,
+                  {x, y, z},
+                  {rowCentredIn(x), rowCentredIn(y), rowCentredIn(z)},
                   wordmark};
 }
 
 // **Everything in the panel has to stop inside it**, at both of the screen's
-// two shapes, and the settings rows have to stay clear of the wordmark.
+// two shapes, the boxes have to stay clear of the wordmark, and the first one
+// has to start on a character row or its number would not sit in the middle.
 constexpr bool columnFits(int pageTop)
 {
     const Column c = columnFor(pageTop);
-    return c.fieldY[2] + kFieldH <= c.panelY + c.panelH && c.gridRow < c.wordmarkRow
+    return c.fieldY[0] % hud::kCell == 0
+           && c.fieldY[2] + kFieldH <= (c.wordmarkRow - 1) * hud::kCell
            && (c.wordmarkRow + 1) * hud::kCell <= c.panelY + c.panelH;
 }
 static_assert(columnFits(hud::kBandedPageTop), "the map's column must fit under a hotbar");
@@ -115,16 +112,12 @@ constexpr int kLetterX = kFieldX + 4;
 constexpr int kValueColumn = 3;
 constexpr int kValueColumns = 9;
 
-// ...and the two d-pad rows under them: column 2 to column 11, pixels 8 to 88.
-constexpr int kSettingColumn = 2;
-constexpr int kSettingColumns = 10;
-
 }  // namespace
 
 void MapScreen::configure(bool isNew3DS)
 {
     // **Sized for the widest window in the tallest shape of the screen**, which
-    // is Spectator's: 212 by 202 pixels at zoom -1 is 424 by 404 blocks, and a
+    // is Spectator's: 212 by 206 pixels at zoom -1 is 424 by 412 blocks, and a
     // patch is a chunk, so the window touches 28 by 27 of them -- 756. Sizing
     // for the banded window instead (28 by 21, 588) would have meant a store
     // that thrashes the moment a player switches mode, and thrashing is the one
@@ -168,12 +161,6 @@ void MapScreen::cycleGrid(int delta)
     // Every patch has the old grid drawn into it. The zoom needs no such thing: a patch is
     // drawn at one pixel per block whatever it is, and the signature carries it.
     ++stamp_;
-}
-
-const char* MapScreen::gridName() const
-{
-    // With a slash: it stands right against its label, in the last cell there is.
-    return grid() == Grid::ChunksAndTiles ? "16/128" : controls_.gridName();
 }
 
 void MapScreen::reset()
@@ -240,7 +227,7 @@ map::MapWindow MapScreen::windowFor(const Camera& camera) const
     window.zoom = zoom();
 
     // How much ground the picture covers, which is what the centring is in
-    // terms of -- 212 by 162 blocks at 1:1 under a hotbar and 212 by 202
+    // terms of -- 212 by 166 blocks at 1:1 under a hotbar and 212 by 206
     // without one, a quarter of that magnified twice, four times it shrunk
     // once.
     const i32 blocksWide = map::mapWindowBlocks(kMapWidth, zoom());
@@ -728,10 +715,13 @@ void MapScreen::drawFurniture(const gui::Surface& surface)
     // onto it.
     hud::readout(surface, kMapLeft - 2, mapTop() - 2, kMapWidth + 4, mapHeight() + 4);
 
-    hud::textCentred(col.wordmarkRow, kPanelX, kPanelW, hud::kPanelText, hud::kPanelFace,
-                     "3DAlpha");
-    hud::textCentred(col.wordmarkRow + 1, kPanelX, kPanelW, hud::kPanelDark, hud::kPanelFace,
-                     mcver::kDisplay);
+    // **Placed by the pixel, not the character cell.** The version is 88 pixels
+    // in a 96-pixel panel, and the nearest cell to its middle puts the last
+    // letter on the panel's right-hand bevel.
+    const int wordmarkY = (col.wordmarkRow - 1) * hud::kCell;
+    hud::pixelTextCentred(surface, kPanelX, kPanelW, wordmarkY, hud::kPanelText, "3DAlpha");
+    hud::pixelTextCentred(surface, kPanelX, kPanelW, wordmarkY + hud::kCell, hud::kPanelDark,
+                          mcver::kDisplay);
 }
 
 void MapScreen::drawText(const Camera& camera, const map::MapWindow& window)
@@ -767,25 +757,6 @@ void MapScreen::drawText(const Camera& camera, const map::MapWindow& window)
                       "%*ld", kValueColumns, values[i]);
         }
     }
-
-    // What the d-pad is set to. Printed over the panel's own face rather than a
-    // readout's, so they read as labels on the panel and not as two more
-    // instruments. `hud::text` pads to the columns it is given, which is what
-    // stops "16/128" leaving a tail behind when it cycles back to "off".
-    //
-    // **Ten columns from column 2**, which is pixels 8 to 88: the same span the
-    // coordinate numbers use, and clear of the panel's own bevel at either
-    // edge. It is also the whole reason the widest state prints as `grid16/128`
-    // with no gap -- four cells of label and six of value is exactly what there
-    // is, and losing the space is better than losing a digit.
-    if (rowChanged(3, zoom(), hud::kPanelText)) {
-        hud::text(col.zoomRow, kSettingColumn, kSettingColumns, hud::kPanelText, hud::kPanelFace,
-                  "%-4s%6s", "zoom", zoomName());
-    }
-    if (rowChanged(4, long(grid()), hud::kPanelText)) {
-        hud::text(col.gridRow, kSettingColumn, kSettingColumns, hud::kPanelText, hud::kPanelFace,
-                  "%-4s%6s", "grid", gridName());
-    }
 }
 
 void MapScreen::drawPixels(const gui::Surface& surface, const Camera& camera,
@@ -803,6 +774,11 @@ void MapScreen::drawPixels(const gui::Surface& surface, const Camera& camera,
     map::MapStyle style;
     style.unexplored = kUnexplored;
     controls_.applyTo(&style, kTileGrid);
+    // **The first step of the d-pad is the chunk grid here**, and the second
+    // adds the 128-block one to it. The shared controls start with the
+    // 128-block grid alone, which at 1:1 is one or two lines on this window.
+    style.chunkGrid = grid() != Grid::None;
+    style.tileGrid = grid() == Grid::ChunksAndTiles;
 
     // The ground, or as much of it as has to be put back: under last time's
     // markers and over the chunks that changed when the window is the same one,

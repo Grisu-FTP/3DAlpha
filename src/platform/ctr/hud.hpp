@@ -87,7 +87,6 @@
 #include "core/gui/container_layout.hpp"
 #include "core/gui/paint.hpp"
 #include "core/gui/item_icon.hpp"
-#include "core/gui/player_doll.hpp"
 #include "core/item/inventory.hpp"
 #include "core/util/types.hpp"
 
@@ -220,6 +219,12 @@ void text(int row, int column, int columns, u32 fg, u32 bg, const char* fmt, ...
 // middle, since a glyph cannot start half way through one.
 void textCentred(int row, int left, int width, u32 fg, u32 bg, const char* string);
 
+// The console's font centred to the pixel, for a string too wide for its panel
+// to give up half a cell. Drawn with no background, so it is for a face that has
+// just been painted; it marks no columns changed, like every other paint here.
+void pixelTextCentred(const gui::Surface& surface, int left, int width, int y, u32 colour,
+                      const char* string);
+
 // **Seven letters drawn as pixels rather than printed**, five wide and seven
 // tall, placed anywhere rather than on the character grid.
 //
@@ -313,10 +318,8 @@ int itemsCellForSlot(int slot);
 // `carried` is where it is now. See `Overlay::carriedPosition` for how the two
 // are decided, and `drawCarried` in hud.cpp for why the stack is drawn exactly
 // once.
-// `doll` may have null sheets, which leaves the player off the page.
 void drawItemsPage(const gui::Surface& surface, const item::Inventory& inventory,
-                   const gui::IconSheets& sheets, int cursor, int held, int carried,
-                   const gui::DollSheets& doll);
+                   const gui::IconSheets& sheets, int cursor, int held, int carried);
 
 // Which cell of the Items page a touch landed on, or -1. Covers the armour
 // column as well as the backpack grid; put it through `itemsSlotForCell`.

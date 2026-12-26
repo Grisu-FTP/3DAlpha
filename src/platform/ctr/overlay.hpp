@@ -916,7 +916,6 @@ private:
     // the items one stays null for a pack that has no gui/items.png, which
     // core/gui/item_icon.hpp falls back from rather than fails on.
     gui::IconSheets sheets_;
-    gui::DollSheets dollSheets_;
 
     // **Two dirty flags rather than one**, because the hotbar and the page
     // above it change at completely different rates: a shoulder press moves the

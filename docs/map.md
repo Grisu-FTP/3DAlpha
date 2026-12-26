@@ -32,8 +32,8 @@ see [what it costs](#what-it-costs--and-the-hardware-number-that-changed-the-des
   so you can see it rather than take it on trust.
 * **It lines up with the maps of later versions.** A map at scale 0 covers the 128 blocks starting
   at `tile * 128 - 64` (`ItemMap`'s centre arithmetic, `MathHelper.floor((x + 64) / 128)`). Our
-  pixel at a given block is that map's pixel at the same block, and the red grid the same d-pad
-  cycle turns on is that 128-block boundary. Every tile edge is also
+  pixel at a given block is that map's pixel at the same block, and the red grid the second
+  step of the same d-pad cycle adds is that 128-block boundary. Every tile edge is also
   a chunk edge, which is what lets both claims be true at once — 64 is a multiple of 16.
 * **The player is an indicator on it, not the centre of a compass.** An arrowhead at their position,
   pointing where they are looking. `map::drawMarker` takes a position, a yaw and a colour, so
@@ -326,8 +326,9 @@ makes about the map — that it lines up with the chunks and with the maps of la
 a while the switch was a row on the **debug settings** page, on the reasoning that checking a claim
 is a maintainer's job. That reasoning was half right. A chunk grid over a map is also the most
 useful overlay a Minecraft player has ever been handed, and a page behind a `SELECT` chord is not
-where it belongs. It is d-pad left and right on the map's own page now, still off by default, with
-the state named in the panel so it is not something you have to press a button to find out.
+where it belongs. It is d-pad left and right on the map's own page now, still off by default: off,
+the chunk grid, both grids, and off again. The panel names neither the grid nor the zoom; the picture
+shows both.
 
 ## Zoom, four levels of it
 
@@ -416,7 +417,7 @@ what the window was last painted as and, when only markers or a few chunks chang
   the same chunks copies the whole window but does not search it for stale patches.
 
 The picture is the same to the pixel; `tests/map_painter_test.cpp` compares it with a whole redraw at
-every zoom over random walks, turns, stores and evictions. The five text rows are printed only when
+every zoom over random walks, turns, stores and evictions. The three coordinates are printed only when
 their value or colour changed, and the painter's columns are the only ones copied to the screen: see
 `bottom::changedColumns` and [the playbook](3ds-performance.md#the-bottom-screen-copies-only-the-columns-that-changed).
 

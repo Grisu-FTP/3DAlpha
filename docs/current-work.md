@@ -1,7 +1,18 @@
 # Current work
 
-Last verified: 2026-12-24. A compact handoff, not a substitute for inspecting the current diff.
+Last verified: 2026-12-26. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
+
+## Bottom screen: map page and inventory tidied (2026-12-26)
+
+Not yet tried on a console. All of it is in `src/platform/ctr`; the core did not change.
+
+- **Map panel:** the zoom and grid rows are gone. The panel, the frame and the map start 4 pixels higher
+  (`kMapRise`), so the first box has an edge above it; the map is 212 x 166, or 212 x 206 in Spectator.
+  The wordmark and version are centred to the pixel (`hud::pixelTextCentred`), clear of the right bevel.
+- **D-pad left/right:** off, chunk grid, chunk and 128-block grids. The core's `MapControls` still has the
+  128-block grid alone as its middle step; `MapScreen::drawPixels` overrides it here only.
+- **Inventory:** the player figure is not drawn on the 3DS. `gui/player_doll` stays in the core.
 
 ## Data, jar tools and behaviour docs moved to the core (2026-12-24)
 
@@ -346,8 +357,7 @@ horizon culling, self check and a1.1.2 HUD placement. The ports' Wii U and Switc
 - **Riding:** the end of the player's tick is one lambda, `finishPlayerTick`, that both branches
   reach. It used to be skipped by a `continue`.
 - **Third person:** a lone tap of SELECT cycles the view.
-- **Inventory:** `gui/player_doll` draws the player in software, because that page is a software
-  surface; `gui/stick_pointer` is the container pointer. Both are this repo's and not the ports'.
+- **Inventory:** `gui/stick_pointer` is the container pointer.
 - **Entity units:** the ports' player mesh built boxes in detail units, which silently compiled
   against 3DAlpha's `buildBox` default and drew other players at the wrong scale. Bodies and armour
   use `kEntityUnitsPerBlock`; held items are a second draw in detail units, and one past 30 blocks
@@ -3969,8 +3979,6 @@ build, 3DS build and 2192 host tests pass. **Nothing has been run on hardware.**
   yaw, guest fog easing, cloud ticks, the per-frame toggles.
 - `ctr/audio.*`: stereo pan through the ndsp mix, voice stealing by playback position.
 - `ctr/overlay.*`: drag to spread a stack, by stylus (Y held: one per slot).
-- `ctr/hud.cpp`, `core/gui/player_doll.*`: the figure's head turns and tips toward the
-  cursor.
 
 **Where the 3DS differs from the Switch, on purpose:**
 

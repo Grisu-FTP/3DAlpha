@@ -1,5 +1,4 @@
 #include "platform/ctr/hud.hpp"
-#include "core/render/player_model.hpp"
 #include "platform/ctr/bottom_screen.hpp"
 
 #include "core/block/registry.hpp"
@@ -186,6 +185,34 @@ void textCentred(int row, int left, int width, u32 fg, u32 bg, const char* strin
         column = 0;
     }
     text(row, column + 1, length, fg, bg, "%s", string);
+}
+
+void pixelTextCentred(const gui::Surface& surface, int left, int width, int y, u32 colour,
+                      const char* string)
+{
+    // The console's own font: eight bytes a character, top row first, with the
+    // leftmost pixel in the high bit.
+    const ConsoleFont& font = consoleGetDefault()->font;
+    const gui::Pixel ink = px(colour);
+    int x = left + (width - int(std::strlen(string)) * kCell) / 2;
+    for (; *string != '\0'; ++string, x += kCell) {
+        const int index = int(u8(*string)) - int(font.asciiOffset);
+        if (index < 0 || index >= int(font.numChars)) {
+            continue;
+        }
+        const u8* rows = font.gfx + index * kCell;
+        for (int row = 0; row < kCell; ++row) {
+            for (int col = 0; col < kCell; ++col) {
+                if ((rows[row] & (0x80 >> col)) == 0) {
+                    continue;
+                }
+                gui::Pixel* out = surface.at(x + col, y + row);
+                if (out != nullptr) {
+                    *out = ink;
+                }
+            }
+        }
+    }
 }
 
 void drawLetter(const gui::Surface& surface, int x, int y, Letter letter, u32 colour)
@@ -688,9 +715,8 @@ constexpr int kItemsGridWidth = kItemsColumns * kItemsSlotPixels;    // 279
 constexpr int kItemsGridX = kScreenWidth - 2 - kItemsGridWidth;      // 39
 constexpr int kItemsGridHeight = kItemsRows * kItemsSlotPixels;      // 93
 
-// The armour column is on the left, where a paper doll would be, and the
-// backpack fills what is left. Four armour slots stand taller than three rows
-// of backpack, so the panel's height is the armour's.
+// The armour column is on the left and the backpack fills the rest. Four
+// armour slots stand taller than three rows of backpack, so the panel's height is the armour's.
 constexpr int kItemsArmourX = kItemsPanelX + 4;                      // 5
 
 // **The vertical half hangs off the page's first row**, as the palette's does.
@@ -774,44 +800,11 @@ void drawArmourOutline(const gui::Surface& surface, int x, int y, int cellPixels
 }
 
 void drawItemsPage(const gui::Surface& surface, const item::Inventory& inventory,
-                   const gui::IconSheets& sheets, int cursor, int held, int carried,
-                   const gui::DollSheets& doll)
+                   const gui::IconSheets& sheets, int cursor, int held, int carried)
 {
     const ItemsLayout lay = itemsLayout(pageTop());
     panel(surface, kItemsPanelX, lay.panelY, kItemsPanelW, lay.panelH);
 
-    // **The player, in the corner the backpack leaves**, 25 pixels to the block so
-    // the 50 of them fit under the third row. a1.1.2's `lo` turns the figure toward
-    // the mouse through `atan(d / 40)`; the selected slot is the mouse here. The page
-    // repaints when the selection moves, so that is when the figure does.
-    if (doll.entity != nullptr) {
-        constexpr int kDollPixelsPerBlock = 25;
-        constexpr int kDollFootX = kItemsPanelX + kItemsPanelW - 32;
-        const int dollFootY = lay.gridY + kItemsGridHeight + 51;
-        gui::DollPose pose;
-        if (cursor >= 0 && cursor < kItemsCells) {
-            const bool armourCell = cursor >= item::kBackpackSlots;
-            const int cellX =
-                armourCell ? kItemsArmourX
-                           : kItemsGridX + (cursor % kItemsColumns) * kItemsSlotPixels;
-            const int cellY =
-                armourCell ? lay.gridY + (cursor - item::kBackpackSlots) * kItemsSlotPixels
-                           : lay.gridY + (cursor / kItemsColumns) * kItemsSlotPixels;
-            constexpr float kToDegrees = 20.0f;
-            const float dx = float(cellX + kItemsSlotPixels / 2 - kDollFootX);
-            const float dy = float(cellY + kItemsSlotPixels / 2 - (dollFootY - 42));
-            pose.bodyYaw = std::atan(dx / 40.0f) * kToDegrees;
-            pose.headYaw = pose.bodyYaw;
-            pose.headPitch = std::atan(dy / 40.0f) * kToDegrees;
-            pose.tilt = std::atan(-dy / 40.0f) * kToDegrees;
-        }
-        for (int slot = 0; slot < 4; ++slot) {
-            const item::ItemStack& piece = inventory.armour[3 - slot];
-            pose.armour[slot] = piece.empty() ? -1 : render::armourMaterialOf(piece.id);
-        }
-        gui::drawPlayerDoll(surface, kDollFootX, dollFootY, float(kDollPixelsPerBlock),
-                            kItemsPanelX, lay.panelY, kItemsPanelW, lay.panelH, doll, pose);
-    }
     textCentred(lay.titleRow, kItemsPanelX, kItemsPanelW, kPanelText, kPanelFace, "Inventory");
 
     // The backpack: slots 9..35, three rows of nine.

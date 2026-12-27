@@ -49,6 +49,7 @@
 #include "core/io/posix_file_system.hpp"
 #include "core/settings/control_scheme.hpp"
 #include "core/settings/online_privacy.hpp"
+#include "core/settings/online_status.hpp"
 #include "core/settings/sensitivity.hpp"
 #include "core/settings/stick_deadzone.hpp"
 #include "core/play/online.hpp"
@@ -333,6 +334,12 @@ public:
     // After an online session: the socket, the login and the directory entry
     // all go. Safe when there was never one.
     void endOnline();
+
+    // **The online status while a world is played alone**, every frame of the game and
+    // of its pause menu. It looks at the socket a few times a second when the world says
+    // so (`WorldSettings::showOnlineStatus`); otherwise it lets the login go, and the
+    // socket service's megabyte with it.
+    void pumpStatus();
 
     // The pause menu: Resume, World Settings, Options, Exit World, over a world
     // that is still open behind it. Owns the frame loop the same way `run`
@@ -732,6 +739,17 @@ private:
     void startOnline(bool hosting);
     void stopOnline();
     void pumpOnline();
+
+    // **The online status.** Every frame of the menu, and through `pumpStatus` of a
+    // singleplayer world: starts the login of a console that is on an account while
+    // `wanted`, starts it again `retryMs` after a failure, and lets it go otherwise.
+    // Keeps its hands off a login that a screen or a session is using.
+    void keepStatus(bool wanted, u32 retryMs);
+    // On an account, and friends may see it outside a session as well.
+    bool showsStatus() const;
+    // On the way out of the menu: what becomes of the status's login in `choice`.
+    void settleStatus(const MenuChoice& choice);
+    void forgetImportedStatus();
     void handleProfile(u32 down);
     void drawProfile();
     void buildProfileInfo(int row);
@@ -1546,6 +1564,21 @@ private:
     std::string serverUrl_;
     std::string accountHandle_;
     std::string accountName_;
+
+    // When friends see this player. See core/settings/online_status.hpp.
+    settings::OnlineStatus onlineStatus_ = settings::OnlineStatus::Show;
+    // A link code was asked for. The server says who the console became at the next login.
+    bool linkAsked_ = false;
+    // The singleplayer world being played says it may be seen.
+    bool statusWorld_ = false;
+    bool statusFailed_ = false;
+    u32 statusFailedAtMs_ = 0;
+    u32 statusPumpedAtMs_ = 0;
+    // How long after a failure it is tried again. A try reads the key off the card and
+    // derives it, which a frame of a world notices and a menu does not.
+    static constexpr u32 kStatusRetryMs = 60000;
+    static constexpr u32 kStatusRetryInWorldMs = 300000;
+    static constexpr u32 kStatusPumpMs = 200;
 
     // **The session an internet host is running from the lobby**, before the
     // world is open and before the game loop has it. Handed over by `takeHost`

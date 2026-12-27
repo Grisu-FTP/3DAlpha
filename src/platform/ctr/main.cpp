@@ -1795,6 +1795,10 @@ int runGame(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngi
         if (host != nullptr) {
             play::pumpHost(*host, *game, world, renderer.chunks(), *chat, fontWidths());
         }
+        // Alone: the online status, for a world that shows it. See `Menu::pumpStatus`.
+        if (net == nullptr && host == nullptr) {
+            menu.pumpStatus();
+        }
 
         const u64 beforeStream = svcGetSystemTick();
         world.update(renderer.chunks(), camera.chunkX(), camera.chunkZ(), budget);
@@ -2539,6 +2543,7 @@ int runShell(bool isNew3DS, bool haveCstick)
         menu.shutdown();  // closed from HOME before the loop ran once
     }
 
+    menu.endOnline();  // its goodbye needs the sockets
     ctr::stopNetwork();
     ctr::stopLocalWireless();
 

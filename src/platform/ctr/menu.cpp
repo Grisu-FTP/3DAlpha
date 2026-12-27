@@ -376,11 +376,12 @@ enum ProfileRow {
     kProfileServer = 0,
     kProfileStatus,
     kProfileAccount,
+    kProfileShown,  // when friends see this player: `settings::OnlineStatus`
     kProfileLink,
     kProfileBack,
     kProfileCount,
 };
-constexpr u8 kProfileGroups[kProfileCount] = {0, 1, 1, 2, 3};
+constexpr u8 kProfileGroups[kProfileCount] = {0, 1, 1, 2, 2, 3};
 constexpr float kProfileTop = 56.0f;
 
 const char* profileTitle(int row)
@@ -389,6 +390,7 @@ const char* profileTitle(int row)
     case kProfileServer:  return "Server";
     case kProfileStatus:  return "Status";
     case kProfileAccount: return "Account";
+    case kProfileShown:   return "Online Status";
     case kProfileLink:    return "Account Link";
     default:              return "Back";
     }
@@ -446,6 +448,7 @@ enum ExtraRow {
     kExtraFencePlacement,
     kExtraSlabPlacement,
     kExtraBridging,
+    kExtraOnline,  // only for a console on an account
     kExtraBack,
     kExtraCount,
 };
@@ -454,6 +457,11 @@ constexpr u8 kExtraRows[] = {kExtraSeed,           kExtraOreFix,        kExtraSe
                              kExtraFencePlacement, kExtraSlabPlacement, kExtraBridging,
                              kExtraBack};
 constexpr u8 kExtraGroups[] = {0, 0, 0, 1, 1, 2, 3, 3, 3, 4};
+constexpr u8 kExtraRowsOnline[] = {kExtraSeed,           kExtraOreFix,        kExtraSecret,
+                                   kExtraPack,           kExtraPanorama,      kExtraBedrockFix,
+                                   kExtraFencePlacement, kExtraSlabPlacement, kExtraBridging,
+                                   kExtraOnline,         kExtraBack};
+constexpr u8 kExtraGroupsOnline[] = {0, 0, 0, 1, 1, 2, 3, 3, 3, 4, 5};
 
 // **The same screen reached from Create World**, where three of the rows have
 // nothing to act on: the seed and the secret roll are level.dat values and
@@ -465,6 +473,10 @@ constexpr u8 kExtraRowsNew[] = {kExtraPack,           kExtraOreFix,        kExtr
                                 kExtraFencePlacement, kExtraSlabPlacement, kExtraBridging,
                                 kExtraBack};
 constexpr u8 kExtraGroupsNew[] = {0, 1, 1, 2, 2, 2, 3};
+constexpr u8 kExtraRowsNewOnline[] = {kExtraPack,           kExtraOreFix,        kExtraBedrockFix,
+                                      kExtraFencePlacement, kExtraSlabPlacement, kExtraBridging,
+                                      kExtraOnline,         kExtraBack};
+constexpr u8 kExtraGroupsNewOnline[] = {0, 1, 1, 2, 2, 2, 3, 4};
 
 // **The Create World screen's rows.** What a world is called and what it is
 // generated from first, then how it is played, then the three things that are
@@ -508,8 +520,15 @@ WorldSettingsLayout worldSettingsLayout(bool inGame)
     return {kWorldSettingsRows, kWorldSettingsGroups, int(sizeof(kWorldSettingsRows))};
 }
 
-WorldSettingsLayout extraSettingsLayout(bool creating)
+// `online`: the console is on an account whose player lets friends see it.
+WorldSettingsLayout extraSettingsLayout(bool creating, bool online)
 {
+    if (creating && online) {
+        return {kExtraRowsNewOnline, kExtraGroupsNewOnline, int(sizeof(kExtraRowsNewOnline))};
+    }
+    if (online) {
+        return {kExtraRowsOnline, kExtraGroupsOnline, int(sizeof(kExtraRowsOnline))};
+    }
     if (creating) {
         return {kExtraRowsNew, kExtraGroupsNew, int(sizeof(kExtraRowsNew))};
     }
@@ -661,6 +680,7 @@ const char* extraSettingsTitle(int row)
     case kExtraFencePlacement: return "Improved Fence Placement";
     case kExtraSlabPlacement: return "Improved Slab Placement";
     case kExtraBridging:    return "Bedrock-Style Bridging";
+    case kExtraOnline:      return "Show Online Status";
     default:                return "Back";
     }
 }
@@ -1217,6 +1237,7 @@ void Menu::loadSettings()
     accountName_ = saved.accountName;
     onlinePrivacy_ = saved.onlinePrivacy;
     privacyCursor_ = int(saved.onlinePrivacy);
+    onlineStatus_ = saved.onlineStatus;
     autosaveSeconds_ = saved.autosaveSeconds;
     chunkCacheMB_ = saved.chunkCacheMB;
     graphics_.viewBobbing = saved.viewBobbing;
@@ -1286,6 +1307,7 @@ void Menu::saveSettings()
     current.accountHandle = accountHandle_;
     current.accountName = accountName_;
     current.onlinePrivacy = onlinePrivacy_;
+    current.onlineStatus = onlineStatus_;
 
     if (!fs_.makeDirectories(kRootDir)) {
         return;
@@ -1708,6 +1730,14 @@ void Menu::buildOptionsInfo(int row)
         }
         break;
     }
+    case kOptProfile:
+        appendf(&out, "Who you are on other consoles: the\n");
+        appendf(&out, "server, your account and when your\n");
+        appendf(&out, "friends see you.\n");
+        if (inGame_) {
+            appendf(&out, "§7Only from the title screen's Options.");
+        }
+        break;
     default:
         appendf(&out, "Return to the %s.", inGame_ ? "game menu" : "title screen");
         break;
@@ -1973,7 +2003,8 @@ void Menu::printConsoleHelp()
         paintSettingInfo(profileTitle(profileCursor_),
                          profileCursor_ == kProfileStatus || profileCursor_ == kProfileAccount
                              ? RowKind::Info
-                             : RowKind::Action);
+                         : profileCursor_ == kProfileShown ? RowKind::Value
+                                                           : RowKind::Action);
         return;
     }
     if (screen_ == Screen::CreateWorld) {
@@ -1987,7 +2018,7 @@ void Menu::printConsoleHelp()
         return;
     }
     if (screen_ == Screen::ExtraSettings) {
-        const WorldSettingsLayout layout = extraSettingsLayout(extraForNewWorld_);
+        const WorldSettingsLayout layout = extraSettingsLayout(extraForNewWorld_, showsStatus());
         const int row = layout.rows[extraCursor_ < layout.count ? extraCursor_ : 0];
         buildExtraSettingsInfo(row);
         const RowKind kind = row == kExtraSeed || row == kExtraPack ||
@@ -2187,9 +2218,10 @@ MenuChoice Menu::run()
             refreshWorldOffers();
         }
         pumpSession();
-        // **Only ever a no-op when nobody is online.** `online_` is null on
-        // every path a single-player session takes.
+        // Nothing at all on a console that is on no account and on no online
+        // screen: `online_` is null there. See `keepStatus`.
         pumpOnline();
+        keepStatus(true, kStatusRetryMs);
         // The effects decoding behind the first menu, committed as they land.
         // A lock and a compare once they are all in. See runShell.
         if (sound_ != nullptr) {
@@ -2311,6 +2343,7 @@ MenuChoice Menu::run()
             choice.stickDeadzone = stickDeadzone_;
             choice.controlScheme = controlScheme_;
             choice.atlas = atlas_;
+            settleStatus(choice);
             return choice;
         }
 
@@ -2401,6 +2434,11 @@ bool Menu::stepPause(u32 down)
         refreshLocalSessions();
     }
     pumpSession();
+    // The world's loop stands still under this one; a session's does not, and it
+    // has the login.
+    if (!multiplayer_) {
+        pumpStatus();
+    }
 
     bool done = false;
     switch (screen_) {
@@ -3047,6 +3085,12 @@ void Menu::handleOptions(u32 down)
         }
         break;
     case kOptProfile:
+        if ((down & KEY_A) != 0 && inGame_) {
+            // The pause menu has no Profile screen, and a login started here would
+            // take the place of the one a session is being played over. The row's
+            // explanation says where it is.
+            return;
+        }
         if ((down & KEY_A) != 0) {
             message_ = nullptr;
             playClick();
@@ -3058,6 +3102,11 @@ void Menu::handleOptions(u32 down)
             // to see who they are online, and making them press a Connect
             // button first would be asking them to confirm the thing they just
             // chose.
+            if (online_ && online_->ready()) {
+                // The status's login may be hours old, and what the website changed
+                // since is only said at a new one.
+                stopOnline();
+            }
             startOnline(false);
             setScreen(Screen::Profile);
             return;
@@ -3760,6 +3809,13 @@ void Menu::buildExtraSettingsInfo(int row)
         appendf(&out, "§7so you can build out over a gap.\n");
         appendf(&out, "§7The outline shows where it will land.");
         break;
+    case kExtraOnline:
+        appendf(&out, "%s.\n", onOff(extraSettings().showOnlineStatus));
+        appendf(&out, "§7On lets your friends on AlphaComputer\n");
+        appendf(&out, "§7see that you are playing singleplayer.\n");
+        appendf(&out, "§7Only for this world, whose name is not\n");
+        appendf(&out, "§7sent.");
+        break;
     default:
         appendf(&out, extraForNewWorld_ ? "Return to Create World."
                                         : "Return to World Settings.");
@@ -3769,7 +3825,7 @@ void Menu::buildExtraSettingsInfo(int row)
 
 void Menu::handleExtraSettings(u32 down)
 {
-    const WorldSettingsLayout layout = extraSettingsLayout(extraForNewWorld_);
+    const WorldSettingsLayout layout = extraSettingsLayout(extraForNewWorld_, showsStatus());
     if (extraCursor_ >= layout.count) {
         extraCursor_ = 0;
     }
@@ -3854,6 +3910,11 @@ void Menu::handleExtraSettings(u32 down)
         case kExtraBridging:
             playClick();
             extraSettings().bedrockBridging = !extraSettings().bedrockBridging;
+            saveExtraSettings();
+            return;
+        case kExtraOnline:
+            playClick();
+            extraSettings().showOnlineStatus = !extraSettings().showOnlineStatus;
             saveExtraSettings();
             return;
         default:
@@ -3994,7 +4055,7 @@ void Menu::handleMovePanorama(u32 down)
 
 void Menu::drawExtraSettings()
 {
-    const WorldSettingsLayout layout = extraSettingsLayout(extraForNewWorld_);
+    const WorldSettingsLayout layout = extraSettingsLayout(extraForNewWorld_, showsStatus());
     drawLabelCentered("Extra Settings", kScreenWidth * 0.5f, 10.0f, 0.7f, kInk, true);
     // The world these belong to, which at Create is the one being filled in.
     drawLabelClipped(extraForNewWorld_ ? newWorld_.name.c_str() : selectedWorldName_.c_str(),
@@ -4070,6 +4131,11 @@ void Menu::drawExtraSettings()
             view.name = "Bridging:";
             view.value = onOff(extraSettings().bedrockBridging);
             view.dimValue = !extraSettings().bedrockBridging;
+            break;
+        case kExtraOnline:
+            view.name = "Show Online:";
+            view.value = onOff(extraSettings().showOnlineStatus);
+            view.dimValue = !extraSettings().showOnlineStatus;
             break;
         default:
             view.name = "Back";
@@ -6426,12 +6492,10 @@ MpRow mpRowAt(int index, int sessions, int* sub)
 // ---------------------------------------------------------------------------
 // The Profile screen, and the object behind it.
 //
-// **Nothing above this line exists in a single-player session.** `online_` is
-// null until `ensureOnline` is called, and it is called from exactly three
-// places: opening this screen, choosing Internet on the multiplayer menu, and
-// choosing Internet for an Import or an Export.
-// Opening a world, playing one and saving one never touch any of it, so a game
-// that is never played online never opens a socket, never looks up a name and
+// **None of it exists until somebody asks.** `online_` is null until `ensureOnline`
+// is called: by opening this screen, by choosing Internet on the multiplayer menu or
+// for an Import or an Export, and by `keepStatus` on a console that is on an account.
+// A game that is never played online never opens a socket, never looks up a name and
 // never waits a frame for either.
 // ---------------------------------------------------------------------------
 
@@ -6465,6 +6529,12 @@ void Menu::ensureOnline(bool hosting)
 void Menu::startOnline(bool hosting)
 {
     ensureOnline(hosting);
+    if (!online_->numbersFor(hosting)) {
+        // The status's login numbers its peers as a guest does, and that is settled
+        // when the socket opens.
+        online_->stop();
+        online_->setHosting(hosting);
+    }
     online_->start(serverUrl_, hosting);
     onlineMessage_ = online_->message();
     message_ = onlineMessage_.empty() ? nullptr : onlineMessage_.c_str();
@@ -6489,6 +6559,12 @@ void Menu::pumpOnline()
     if (!online_ || online_->stage() == play::Online::Stage::Off) {
         return;
     }
+    // Before the login lands, so that hiding is the first thing said over it. A session
+    // that is taken for a world keeps the answer it had here.
+    const bool playing = host_ != nullptr || (guestOnline_ && guest_ != nullptr);
+    online_->client().setShown(
+        onlineStatus_ == settings::OnlineStatus::Show
+        || (onlineStatus_ == settings::OnlineStatus::PlayingOnline && playing));
     // **One pump per frame, and the session's is the one that counts.** Once a
     // guest is in the lobby, `GuestPlay::pumpLobby` services the link itself --
     // pumping here as well would take the events before it saw them.
@@ -6514,6 +6590,7 @@ void Menu::pumpOnline()
             // **The cache, so the next visit says something before it has
             // asked.** See `settings::GameSettings::accountHandle`.
             rememberAccount();
+            linkAsked_ = false;  // a login since the code has the answer
             break;
         case net::ac::Event::Unlinked:
             rememberAccount();
@@ -6554,8 +6631,119 @@ void Menu::pumpOnline()
         }
         consoleDirty_ = true;
     }
+    if (screen_ == Screen::Profile && onlineMessage_.empty()
+        && onlineStatus_ == settings::OnlineStatus::Hidden && online_->client().cannotHide()) {
+        onlineMessage_ = "This server cannot hide you from your friends.";
+    }
     if (ours) {
         message_ = onlineMessage_.empty() ? nullptr : onlineMessage_.c_str();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The online status: a login with no screen of its own. `OnlineLobby::keepStatus` for
+// this port, which has no `OnlineLobby`. See AlphaCore/docs/online-play.md.
+// ---------------------------------------------------------------------------
+
+bool Menu::showsStatus() const
+{
+    return !accountHandle_.empty() && onlineStatus_ == settings::OnlineStatus::Show;
+}
+
+void Menu::keepStatus(bool wanted, u32 retryMs)
+{
+    // A guest's session that ended in the lobby leaves its login behind.
+    if (guestOnline_ && screen_ != Screen::Session) {
+        stopOnline();
+        guestOnline_ = false;
+    }
+    if (screen_ == Screen::Profile || screen_ == Screen::OnlineHost
+        || screen_ == Screen::OnlineJoin || screen_ == Screen::OnlineTransfer || share_
+        || host_ || guestOnline_) {
+        return;  // the login is that screen's
+    }
+    // **Stopping would wait for the lookup**, which can be seconds, so it is let finish.
+    if (online_ && online_->stage() == play::Online::Stage::Resolving) {
+        return;
+    }
+    // Local wireless and the internet do not share the radio, and `startNetwork`
+    // would take it from a scan. The offers' screen scans again and again.
+    const bool radio = localWirelessReady() || scanPending_ || offerScanPending_ || transfer_
+                       || screen_ == Screen::ImportScan;
+    wanted = wanted && !radio
+             && (showsStatus()
+                 || (linkAsked_ && onlineStatus_ == settings::OnlineStatus::Show));
+    if (!wanted) {
+        if (online_ && online_->stage() != play::Online::Stage::Off) {
+            stopOnline();
+        }
+        statusFailed_ = false;
+        return;
+    }
+    const u32 now = monotonicMillis32();
+    if (online_ && online_->stage() == play::Online::Stage::Failed) {
+        if (!statusFailed_) {
+            statusFailed_ = true;
+            statusFailedAtMs_ = now;
+        }
+        if (now - statusFailedAtMs_ < retryMs) {
+            return;
+        }
+    } else if (online_ && online_->stage() != play::Online::Stage::Off) {
+        statusFailed_ = false;
+        return;
+    }
+    statusFailed_ = false;
+    // Not `startOnline`, whose line belongs on the screens that asked for a login.
+    ensureOnline(false);
+    online_->start(serverUrl_, false);
+}
+
+void Menu::settleStatus(const MenuChoice& choice)
+{
+    statusWorld_ = false;
+    if (choice.action == MenuChoice::Action::Play) {
+        settings::WorldSettings world;
+        settings::loadWorldSettings(fs_, choice.worldPath, &world);
+        statusWorld_ = world.showOnlineStatus && showsStatus();
+        if (!statusWorld_) {
+            // **Before the world opens**, which wants the megabyte the socket service holds.
+            pumpStatus();
+        }
+        return;
+    }
+    if (choice.link != MenuChoice::Link::Online) {
+        // A Java server, the console next door, or leaving the game.
+        stopOnline();
+    }
+}
+
+void Menu::pumpStatus()
+{
+    // Nothing here is in a hurry, and every look at a socket is a call to a service.
+    const u32 now = monotonicMillis32();
+    if (statusWorld_ && now - statusPumpedAtMs_ < kStatusPumpMs) {
+        return;
+    }
+    statusPumpedAtMs_ = now;
+    pumpOnline();
+    keepStatus(statusWorld_, kStatusRetryInWorldMs);
+    if (!online_ || online_->stage() == play::Online::Stage::Off) {
+        stopNetwork();
+    } else if (statusWorld_ && online_->ready()) {
+        online_->notePlaying(now, net::BesideList());
+    }
+}
+
+// A world that has just come from another console: what was chosen there about being
+// seen is not this player's choice. `WorldMenu::imported` on the other ports.
+void Menu::forgetImportedStatus()
+{
+    const std::string dir = world::worldPath(kSavesDir, importName_);
+    settings::WorldSettings world;
+    if (settings::loadWorldSettings(fs_, dir, &world) && world.showOnlineStatus) {
+        world.showOnlineStatus = false;
+        settings::saveWorldSettings(fs_, dir, world);
     }
 }
 
@@ -6662,6 +6850,27 @@ void Menu::buildProfileInfo(int row)
             appendf(&out, "§7consoles one player.");
         }
         break;
+    case kProfileShown:
+        if (!linked) {
+            appendf(&out, "When your friends see you online.\n");
+            appendf(&out, "§7It needs an account: link this console\n");
+            appendf(&out, "§7first.");
+            break;
+        }
+        appendf(&out, "§f%s\n", settings::onlineStatusLabel(onlineStatus_));
+        if (onlineStatus_ == settings::OnlineStatus::PlayingOnline) {
+            appendf(&out, "Your friends see you while you host or\n");
+            appendf(&out, "join over the internet, and not\n");
+            appendf(&out, "otherwise.");
+        } else if (onlineStatus_ == settings::OnlineStatus::Hidden) {
+            appendf(&out, "Your friends never see you online.");
+        } else {
+            appendf(&out, "Your friends see you while the game is\n");
+            appendf(&out, "open. In singleplayer only in worlds\n");
+            appendf(&out, "with Show Online Status on, under their\n");
+            appendf(&out, "Extra Settings.");
+        }
+        break;
     case kProfileLink:
         if (linked) {
             appendf(&out, "Takes this console off the account.\n");
@@ -6702,18 +6911,35 @@ void Menu::handleProfile(u32 down)
         if ((down & KEY_A) != 0) {
             playClick();
         }
-        // **The socket closes with the screen.** Nothing else in the menu wants
-        // it, and a console holding a login open behind a single-player game is
-        // sending a keep-alive every ten seconds for nobody.
-        stopOnline();
+        // `keepStatus` has the login from here. One that asked for a code goes: only
+        // the next can say which account the console is on now.
+        if (linkAsked_) {
+            stopOnline();
+        }
         onlineMessage_.clear();
         message_ = nullptr;
         setScreen(Screen::Options);
         return;
     }
 
+    if (profileCursor_ == kProfileShown && profileCursor_ == before
+        && (down & (KEY_A | kLeft | kRight)) != 0) {
+        playClick();
+        if (accountHandle_.empty()) {
+            onlineMessage_ = "Link this console to an account first.";
+            return;
+        }
+        // `pumpOnline` tells the server and `keepStatus` does the rest.
+        const int move = (down & kLeft) != 0 ? settings::kOnlineStatusCount - 1 : 1;
+        onlineStatus_ = settings::OnlineStatus((int(onlineStatus_) + move)
+                                               % settings::kOnlineStatusCount);
+        onlineMessage_.clear();
+        infoPage_ = 0;
+        saveSettings();
+        return;
+    }
     if ((down & KEY_A) == 0) {
-        turnInfoPage(down, true);
+        turnInfoPage(down, profileCursor_ != kProfileShown);
         return;
     }
 
@@ -6732,11 +6958,13 @@ void Menu::handleProfile(u32 down)
             onlineMessage_ = "That is not an address.";
             break;
         }
-        saveSettings();
         // A different server is a different account and a different identity
-        // binding, so the cached name goes with it.
+        // binding, so the cached name goes with it -- out of the file as well, which
+        // is what the online status goes by at the next start.
         accountHandle_.clear();
         accountName_.clear();
+        linkAsked_ = false;
+        saveSettings();
         stopOnline();
         startOnline(false);
         break;
@@ -6751,6 +6979,7 @@ void Menu::handleProfile(u32 down)
         }
         if (online_->client().accountHandle().empty()) {
             online_->client().requestLinkCode();
+            linkAsked_ = true;
             onlineMessage_ = "Asking for a code...";
         } else {
             online_->client().unlink();
@@ -6793,6 +7022,12 @@ void Menu::drawProfile()
     rows[kProfileServer] = {"Server:", server.c_str(), false};
     rows[kProfileStatus] = {"Status:", profileStatusText(), false};
     rows[kProfileAccount] = {"Account:", profileAccountText(), !linked};
+    // Shorter than `onlineStatusLabel`, which the bottom screen shows in full.
+    const char* shown = !linked ? "Not linked"
+                        : onlineStatus_ == settings::OnlineStatus::PlayingOnline ? "Online play"
+                        : onlineStatus_ == settings::OnlineStatus::Hidden        ? "Offline"
+                                                                                 : "Shown";
+    rows[kProfileShown] = {"Status shown:", shown, !linked};
     rows[kProfileLink] = {linkLabel, linkValue, false};
     rows[kProfileBack] = {"Back", nullptr, false};
 
@@ -7518,6 +7753,9 @@ bool Menu::handleNetMode(u32 down, MenuChoice* choice)
         return false;
     }
 
+    // Its goodbye needs the Wi-Fi that local wireless is about to take. The same in
+    // every place below that starts it.
+    stopOnline();
     if (!localWirelessReady() && !startLocalWireless(&localError_)) {
         message_ = localError_.c_str();
         consoleDirty_ = true;
@@ -7559,6 +7797,7 @@ bool Menu::handleNetMode(u32 down, MenuChoice* choice)
 
 void Menu::refreshLocalSessions()
 {
+    stopOnline();
     message_ = nullptr;
     localError_.clear();
     std::vector<LocalSession> found;
@@ -7586,6 +7825,7 @@ void Menu::refreshLocalSessions()
 
 void Menu::beginLocalJoin(int index)
 {
+    stopOnline();
     const LocalSession session = sessions_[usize(index)];
     if (!guest_) {
         guest_ = std::make_unique<GuestPlay>();
@@ -7804,6 +8044,7 @@ bool Menu::askImportName(std::string* out)
 
 void Menu::refreshWorldOffers()
 {
+    stopOnline();
     message_ = nullptr;
     localError_.clear();
     offers_.clear();
@@ -7921,6 +8162,7 @@ void Menu::endTransfer(const char* why)
         // The world arrived, so the list has one more row in it -- and the
         // cursor should be on the new world rather than where it was.
         message_ = nullptr;
+        forgetImportedStatus();
         worldCursorName_ = importName_;
         refreshWorlds();
         setScreen(Screen::Worlds);
@@ -8220,6 +8462,7 @@ void Menu::endOnlineShare()
     message_ = nullptr;
 
     if (imported) {
+        forgetImportedStatus();
         worldCursorName_ = importName_;
         refreshWorlds();
         setScreen(Screen::Worlds);

@@ -3,6 +3,25 @@
 Last verified: 2026-12-26. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
 
+## Online status (2026-12-28), not on a console
+
+**Uncommitted.** A console on an AlphaComputer account logs in from the title screen, so its friends see it (AlphaVita's feature; the core
+half is AlphaCore `e4f4047`, `docs/online-play.md`, *The online status*). The login names the version of the game.
+**The server has to be at protocol 11 first**: an older one refuses this build at `Hello`, for all online play.
+
+* *Options > Profile > Online Status*: Show Status, Show only when Playing Online, Show Offline.
+* *Extra Settings > Show Online Status*, off by default and per world, only there on an account with Show Status: friends
+  see "singleplayer". An imported world starts with it off.
+* This port has no `OnlineLobby`, so `Menu::keepStatus`, `settleStatus` and `pumpStatus` do it over `play::Online`.
+* A world played with it off gives the socket service's 1 MB back before it opens; with it on, the socket is read five
+  times a second, and a failed login is tried again after five minutes rather than one, because a try derives the key.
+* Any use of local wireless ends the login first. Profile no longer does anything from the pause menu, where it used to
+  start a login for a screen that cannot open there.
+* To check: the status within seconds of the start; nothing connecting on a console without an account; a world with it
+  off dropping the status at once, and quitting too; all three settings; hosting, joining, Export and Import over the
+  internet straight from the title screen; linking and unlinking; local play and a local copy while
+  the status is up; the frame time in a world that shows it, and free heap in one that does not, on an Old 3DS.
+
 ## Five menu screens have a painted bottom screen (2026-12-26)
 
 **Uncommitted; the 3DSX builds, not yet tried on a console.** Delete World, Convert, a world's Texture Pack, Pick a jar and

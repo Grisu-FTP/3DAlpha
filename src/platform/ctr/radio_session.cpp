@@ -23,6 +23,13 @@ HostPlay::~HostPlay()
     close("the host closed the world");
 }
 
+bool HostPlay::startRadio(const std::string& worldName, const std::string& hostName,
+                          std::string* error)
+{
+    return startLocalWireless(error)
+           && radio_.host(worldName, hostName, LocalKind::Session, error, false);
+}
+
 bool HostPlay::open(const std::string& worldName, const std::string& hostName,
                     const net::link::GeneratorId& world, std::string* error)
 {
@@ -32,10 +39,10 @@ bool HostPlay::open(const std::string& worldName, const std::string& hostName,
     play::SessionLink* link = online_;
     online_ = nullptr;
     if (link == nullptr) {
-        if (!startLocalWireless(error)
-            || !radio_.host(worldName, hostName, LocalKind::Session, error)) {
+        if (!radio_.active() && !startRadio(worldName, hostName, error)) {
             return false;
         }
+        radio_.advertise(0);
         link = &radio_;
     }
     openOnline(*link, worldName, hostName, world);

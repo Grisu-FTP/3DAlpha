@@ -212,7 +212,7 @@ LocalLink::~LocalLink()
 }
 
 bool LocalLink::host(const std::string& worldName, const std::string& hostName,
-                     LocalKind kind, std::string* error)
+                     LocalKind kind, std::string* error, bool announce)
 {
     // Leave first: leaving the last link lets the service go, and this one is
     // about to need it.
@@ -239,7 +239,9 @@ bool LocalLink::host(const std::string& worldName, const std::string& hostName,
     hosting_ = true;
     ++openLinks;
     node_ = net::link::kHostNode;
-    advertise(0);
+    if (announce) {
+        advertise(0);
+    }
     return true;
 }
 

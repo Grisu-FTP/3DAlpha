@@ -3,6 +3,18 @@
 Last verified: 2026-12-26. A compact handoff, not a substitute for inspecting the current diff.
 Replace superseded facts here; keep detailed history in `status.md`.
 
+## Hosting over local wireless works again (2026-12-28), not on a console
+
+**Uncommitted, here and in `AlphaCore/`.** Since the move to the core on 2026-12-24 (`c174a01`) a world hosted locally opened
+with no session, and leaving it said local wireless would not start. `play::serveWorld` calls `open` on the core's `HostPlay`,
+which was not virtual, so `ctr::HostPlay::open` and the radio were never reached. It is virtual now, and an `override` here.
+
+* **The radio comes up before the world** (`ctr::HostPlay::startRadio`, from `runHosted`). When it fails the world is not
+  opened and the screen gives the radio's own error. The beacon stays blank, so no scan lists it, until the world is served.
+* The Export row of World Settings mentions the internet as well.
+* To check: hosting locally and joining from a second console; hosting with wireless off, which must not open the world;
+  hosting again after leaving; hosting over the internet, and a local session right after it.
+
 ## Online status (2026-12-28), not on a console
 
 **Uncommitted.** A console on an AlphaComputer account logs in from the title screen, so its friends see it (AlphaVita's feature; the core

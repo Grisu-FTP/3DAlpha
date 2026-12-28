@@ -1831,8 +1831,9 @@ void Menu::buildWorldSettingsInfo(int row)
         appendf(&out, "Makes a copy of this world.");
         break;
     case kRowExport:
-        appendf(&out, "Sends a copy of this world to\n");
-        appendf(&out, "another 3DS in the room.\n");
+        appendf(&out, "Sends a copy of this world to another\n");
+        appendf(&out, "3DS, in the same room or over the\n");
+        appendf(&out, "internet with a code.\n");
         appendf(&out, "§7This world is only read:\n");
         appendf(&out, "§7the copy is the one that moves.");
         break;

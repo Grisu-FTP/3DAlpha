@@ -33,11 +33,19 @@ public:
     // the radio. `link` is the menu's and outlives the session.
     void serveOnline(play::SessionLink* link) { online_ = link; }
 
+    // Puts the network on the radio **before the world opens**, so that a radio
+    // that will not start is known before anything has loaded. Scans do not list
+    // it until `open` has a world to serve. False with `*error` when it failed.
+    bool startRadio(const std::string& worldName, const std::string& hostName,
+                    std::string* error);
+
     // The lobby's session if one is up, the armed link's if there is one, and
-    // otherwise a new network on the radio. False with `*error` when the radio
-    // will not start.
+    // otherwise the network on the radio, started here if `startRadio` was not
+    // called. False with `*error` when the radio will not start.
+    //
+    // **An override and not a name of its own**: `play::serveWorld` is what calls it.
     bool open(const std::string& worldName, const std::string& hostName,
-              const net::link::GeneratorId& world, std::string* error);
+              const net::link::GeneratorId& world, std::string* error) override;
 
     void openLobby(play::SessionLink& link, const std::string& worldName,
                    const std::string& hostName, const net::link::GeneratorId& world);

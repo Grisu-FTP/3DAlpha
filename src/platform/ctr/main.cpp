@@ -2397,9 +2397,8 @@ int runJoinedLocal(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::So
 
 // **Hosting is single player with the radio on.** The world is opened exactly
 // as Play opens it -- same loop, same authority, same save -- and the session
-// beside it lets other consoles in. A failure to open the session is not a
-// failure to open the world, but it is reported before the world opens rather
-// than after: a player who chose Host and got single player without being told
+// beside it lets other consoles in. A radio that will not start is reported
+// before the world opens, and the world is then not opened at all: a player who chose Host and got single player without being told
 // would have no way to know why nobody could find them.
 int runHosted(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEngine& sound,
               ctr::NdspBackend& audio, bool isNew3DS, bool haveCstick)
@@ -2426,6 +2425,17 @@ int runHosted(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEn
         host = std::make_unique<ctr::HostPlay>();
         if (online) {
             host->serveOnline(menu.onlineLink());
+        } else {
+            // **The radio before the world.** The one thing here that fails on its
+            // own, and a player who asked for company should not sit through a
+            // world opening to be told there is none.
+            std::string error;
+            if (!host->startRadio(choice.worldName,
+                                  choice.username.empty() ? ctr::loginName() : choice.username,
+                                  &error)) {
+                menu.showDisconnected("Could not open the session", error);
+                return 0;
+            }
         }
     }
 
@@ -2439,8 +2449,8 @@ int runHosted(const ctr::MenuChoice& choice, ctr::Menu& menu, mc::audio::SoundEn
         return result;
     }
     if (!host->everOpened()) {
-        menu.showDisconnected("Could not open the session",
-                              "Local wireless would not start. Check the wireless switch.");
+        // The radio was up, so it was the world.
+        menu.showDisconnected("Could not open the session", "That world would not open.");
     } else {
         menu.showMultiplayer();
     }

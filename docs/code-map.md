@@ -8,7 +8,7 @@ together. The summary is the first sentence of the file's header comment, so if 
 row here is unhelpful, the fix is in that comment. Line counts say where the
 weight is, not what is important.
 
-**26 directories, 387 modules, 194,520 lines.**
+**26 directories, 387 modules, 194,551 lines.**
 
 ## `AlphaCore/src/core/audio/`
 
@@ -241,7 +241,7 @@ weight is, not what is important.
 | `entity_meshes.{hpp,cpp}` | 503 | **Everything alive in the world, as geometry**: one builder call per pool, in the order and with the budgets that let several sheets share a buffer. |
 | `game.{hpp,cpp}` | 2921 | A single-player session: the player's body, health, inventory and hands, and the order they are ticked in -- step 3 of docs/wiiu-port.md. |
 | `guest_play.{hpp,cpp}` | 599 | The other console's end of a session: everything a guest owns, from the link up to the stream `NetPlay` plays out of. |
-| `host_play.{hpp,cpp}` | 1765 | Hosting, as the game loop sees it: the world is the player's own, open the way it always is, with a session running beside it and a server inside it. |
+| `host_play.{hpp,cpp}` | 1766 | Hosting, as the game loop sees it: the world is the player's own, open the way it always is, with a session running beside it and a server inside it. |
 | `local_player.hpp` | 39 | The player a multiplayer session reaches into, and no more of it than that: where a server's teleport lands and which way the player faces after it, and the inventory a server rewrites. |
 | `local_profiles.{hpp,cpp}` | 255 | **The local profiles**: the names a console keeps for the people who play beside its first player without an account of their own on it. |
 | `local_transfer.{hpp,cpp}` | 317 | One console handing a copy of a world to another over a link of the port's own: `net::copy`'s two halves with a `Peer` under them, and what a screen says meanwhile. |
@@ -504,16 +504,16 @@ weight is, not what is important.
 | `gui_art.{hpp,cpp}` | 383 | What the menu draws with once a pack supplies it: the dirt backdrop and the bitmap font. |
 | `heap.{hpp,cpp}` | 377 | What is left of the heap this file's .cpp carved out at startup. |
 | `hud.{hpp,cpp}` | 1778 | The bottom screen's furniture: the hotbar along the top, the tab strip along the bottom, the panels and slots the pages are built out of, and the two pages that are nothing but furniture -- the inventory and the look pad. |
-| `local_link.{hpp,cpp}` | 518 | The console's half of a local session: the 3DS's own local wireless (UDS), the beacon a host puts on the air, and the frames the link layer talks through. |
-| `main.cpp` | 2651 | The 3DS entry point. |
+| `local_link.{hpp,cpp}` | 522 | The console's half of a local session: the 3DS's own local wireless (UDS), the beacon a host puts on the air, and the frames the link layer talks through. |
+| `main.cpp` | 2661 | The 3DS entry point. |
 | `map_screen.{hpp,cpp}` | 1482 | The map page: a picture of the world the player is standing in, with their coordinates beside it. |
-| `menu.{hpp,cpp}` | 10998 | The main menu: the title screen, the world list, and creating a world. |
+| `menu.{hpp,cpp}` | 10999 | The main menu: the title screen, the world list, and creating a world. |
 | `menu_preview.{hpp,cpp}` | 545 | **The bottom screen of the main menu's Skins, Texture Pack and World screens**: a row of players wearing the listed skins, a little scene in the pack under the cursor, and a turning diorama of the world under it. |
 | `network.{hpp,cpp}` | 353 | The console's half of multiplayer: its socket service, and the name it logs in with. |
 | `overlay.{hpp,cpp}` | 4035 | The bottom screen. |
 | `probe.{hpp,cpp}` | 940 | The M0 hardware probe, reachable by holding SELECT at boot. |
 | `progress_screen.{hpp,cpp}` | 578 | The screen the player watches while the game is busy: a green bar on the top screen, and -- while a world is being made -- a square on the bottom one that shows the chunks arriving. |
-| `radio_session.{hpp,cpp}` | 149 | The 3DS's local wireless under the core's two session objects. |
+| `radio_session.{hpp,cpp}` | 164 | The 3DS's local wireless under the core's two session objects. |
 | `renderer.{hpp,cpp}` | 6304 | The GPU half of the world renderer: citro3d state, the two eyes, and the draw loop that walks ChunkRenderer's list. |
 | `splash_defaults.{hpp,cpp}` | 70 | 3DAlpha's own splash texts, for a pack that carries no `title/splashes.txt`. |
 | `textures.{hpp,cpp}` | 1442 | The three things the world shader samples: the block atlas, the lightmap, and the fog LUT. |

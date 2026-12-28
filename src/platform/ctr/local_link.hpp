@@ -119,8 +119,10 @@ public:
     LocalLink& operator=(const LocalLink&) = delete;
     LocalLink() = default;
 
+    // `announce` false leaves the beacon blank, which a scan passes over, until
+    // the first `advertise`.
     bool host(const std::string& worldName, const std::string& hostName, LocalKind kind,
-              std::string* error);
+              std::string* error, bool announce = true);
     bool join(const LocalSession& session, std::string* error);
 
     // Tears the network down. Safe to call on a link that never came up.

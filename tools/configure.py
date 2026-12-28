@@ -188,7 +188,9 @@ def write_blocks(out: Path, m: dict) -> bool:
         # And a chest fills its cell, but the fast path cannot read a
         # *neighbour* either -- which is the whole of what its front and its
         # double-chest halves are. Same detour, same reason.
-        if entry.get("worldTexture", "none") != "none":
+        # Grass is the exception: it is most of the ground, and the one cell it
+        # asks about is above it, so the fast path asks that itself.
+        if entry.get("worldTexture", "none") not in ("none", "grass"):
             return False
         return always_unit.get(entry["id"], True)
 
@@ -359,7 +361,7 @@ def write_blocks(out: Path, m: dict) -> bool:
     lines.append("};\n")
 
     # **Faces that follow the block's own metadata**, which in a1.1.2 is the
-    # furnace's mouth. Beside the table rather than in it: two blocks out of
+    # furnace's mouth and wet farmland. Beside the table rather than in it: three blocks out of
     # 256 want sixteen rows of six, and the row the mesher's inner loop loads
     # should not grow by 192 bytes to carry them. Row 0 of the index is "none";
     # the table itself always has at least one row so it is never zero-sized.

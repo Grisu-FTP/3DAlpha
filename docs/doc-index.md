@@ -776,7 +776,7 @@ grep -n 'geometry shader' docs/*.md AlphaCore/docs/*.md   # find which section f
 
 ## `AlphaCore/docs/physics-a1.1.2.md`
 
-1,111 lines, ~17,668 tokens.
+1,113 lines, ~17,717 tokens.
 
 - **13-27** The classes
 - **28-50** Fields
@@ -801,26 +801,26 @@ grep -n 'geometry shader' docs/*.md AlphaCore/docs/*.md   # find which section f
   - **526-542** What paces a held button
   - **543-566** The selection shape is not the collision shape
   - **567-599** An entity in front of the block takes the crosshair -- `EntityRenderer`'s method
-- **600-665** Which way a placed block faces
-  - **666-689** The lever's "heading rule", which was neither
-- **690-702** Drawing the selection box
-- **703-717** What a right-click does — a method of another original class
-  - **718-751** `ItemBlock.onItemUse` — `ItemBlock`'s method
-  - **752-770** `ItemFlintAndSteel.onItemUse` — `ItemFlintAndSteel`'s method
-  - **771-798** `ItemDoor.onItemUse` — a method of another original class
-- **799-834** Ladders — `EntityLiving`'s method, and the two lines that use it
-- **835-870** Creative flight — ours, and the only invented thing in this file
-- **871-880** Survival — health, breaking, wear, and the four screens
-  - **881-914** Taking a hit — `EntityPlayer`'s method, then `EntityLiving`'s method
-  - **915-946** Per-tick harm — `Entity`'s method and `EntityLiving`'s method, in this order
-  - **947-983** Where a world starts you — `World`'s constructor, `World`'s method and `Entity`'s method
-  - **984-989** The save tags
-  - **990-1017** Breaking a block — `nj`
-  - **1018-1028** Wearing things out — `ItemStack`'s method
-  - **1029-1047** The HUD — `GuiIngame`'s method
-  - **1048-1081** The container screens — a method of another original class
-  - **1082-1096** The furnace — `TileEntityFurnace`'s method
-- **1097-1111** What is not derived yet
+- **600-667** Which way a placed block faces
+  - **668-691** The lever's "heading rule", which was neither
+- **692-704** Drawing the selection box
+- **705-719** What a right-click does — a method of another original class
+  - **720-753** `ItemBlock.onItemUse` — `ItemBlock`'s method
+  - **754-772** `ItemFlintAndSteel.onItemUse` — `ItemFlintAndSteel`'s method
+  - **773-800** `ItemDoor.onItemUse` — a method of another original class
+- **801-836** Ladders — `EntityLiving`'s method, and the two lines that use it
+- **837-872** Creative flight — ours, and the only invented thing in this file
+- **873-882** Survival — health, breaking, wear, and the four screens
+  - **883-916** Taking a hit — `EntityPlayer`'s method, then `EntityLiving`'s method
+  - **917-948** Per-tick harm — `Entity`'s method and `EntityLiving`'s method, in this order
+  - **949-985** Where a world starts you — `World`'s constructor, `World`'s method and `Entity`'s method
+  - **986-991** The save tags
+  - **992-1019** Breaking a block — `nj`
+  - **1020-1030** Wearing things out — `ItemStack`'s method
+  - **1031-1049** The HUD — `GuiIngame`'s method
+  - **1050-1083** The container screens — a method of another original class
+  - **1084-1098** The furnace — `TileEntityFurnace`'s method
+- **1099-1113** What is not derived yet
 
 ## `AlphaCore/docs/porting-to-other-versions.md`
 
